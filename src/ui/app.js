@@ -14,6 +14,10 @@ import {
 } from '../engine/floorPlanEngine.js';
 import { getVastuZoneForPoint } from '../engine/directionMapper.js';
 import { renderFloorPlanSvg } from '../renderer/svgPlanRenderer.js';
+import { Viewer3DModal } from '../viewer3d/viewerUI.js';
+import { downloadFloorImagePng, downloadMultiFloorPdf } from './exportUtils.js';
+
+const viewer3d = new Viewer3DModal();
 
 const state = {
   lastResult: null,
@@ -40,7 +44,10 @@ const els = {
   floorTabs: document.getElementById('floorTabs'),
   canvasContainer: document.getElementById('canvasContainer'),
   inspector: document.getElementById('inspectorContent'),
-  btnExportSvg: document.getElementById('btnExportSvg'),
+  planPrimaryActions: document.getElementById('planPrimaryActions'),
+  btnDownloadImage: document.getElementById('btnDownloadImage'),
+  btnDownloadPdf: document.getElementById('btnDownloadPdf'),
+  btnView3d: document.getElementById('btnView3d'),
   chkFurniture: document.getElementById('chkFurniture'),
   chkDimensions: document.getElementById('chkDimensions'),
   chkVastuGrid: document.getElementById('chkVastuGrid'),
@@ -114,7 +121,11 @@ function renderAll() {
 
   // Input validation / unimplemented building type
   if (res.validationErrors && res.validationErrors.length > 0) {
-    els.btnExportSvg.disabled = true;
+    els.planPrimaryActions.hidden = true;
+    els.btnView3d.disabled = true;
+    els.btnDownloadImage.hidden = true;
+    els.btnDownloadPdf.hidden = true;
+    if (viewer3d.isOpen) viewer3d.close();
     const isUnimpl = res.validationErrors.some((e) => e.code.includes('NOT_IMPLEMENTED'));
     els.canvasContainer.innerHTML = `
       <div class="callout ${isUnimpl ? 'callout-warn' : 'callout-err'}">
@@ -128,7 +139,11 @@ function renderAll() {
 
   // Honest infeasibility handling (§22)
   if (!res.feasible || res.candidates.length === 0) {
-    els.btnExportSvg.disabled = true;
+    els.planPrimaryActions.hidden = true;
+    els.btnView3d.disabled = true;
+    els.btnDownloadImage.hidden = true;
+    els.btnDownloadPdf.hidden = true;
+    if (viewer3d.isOpen) viewer3d.close();
     const inf = res.infeasibility;
     els.canvasContainer.innerHTML = `
       <div class="callout callout-err">
@@ -152,8 +167,15 @@ function renderAll() {
     return;
   }
 
-  els.btnExportSvg.disabled = false;
-  const cand = res.candidates[state.selectedCandidateIdx] || res.candidates[0];
+  const firstCand = res.candidates[state.selectedCandidateIdx] || res.candidates[0];
+  const isMultiFloor = firstCand.floors.length > 1;
+  els.planPrimaryActions.hidden = false;
+  els.btnView3d.disabled = false;
+  els.btnDownloadImage.hidden = isMultiFloor;
+  els.btnDownloadImage.disabled = false;
+  els.btnDownloadPdf.hidden = !isMultiFloor;
+  els.btnDownloadPdf.disabled = false;
+  const cand = firstCand;
   const floor = cand.floors[state.selectedFloorIdx] || cand.floors[0];
   const unit = els.unit.value;
 
@@ -365,21 +387,56 @@ function applyZoom() {
   els.zoomLabel.textContent = `${Math.round(state.zoom * 100)}%`;
 }
 
-function exportSvg() {
-  const svgEl = els.canvasContainer.querySelector('svg');
-  if (!svgEl) return;
-  const serialized = new XMLSerializer().serializeToString(svgEl);
-  const blob = new Blob([serialized], { type: 'image/svg+xml;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  const cand = state.lastResult.candidates[state.selectedCandidateIdx];
-  const fl = cand.floors[state.selectedFloorIdx];
-  a.href = url;
-  a.download = `vastu-plan-${cand.input.facing}-${cand.input.plotWidth}x${cand.input.plotLength}-${fl.floorName.replace(/\s+/g, '-').toLowerCase()}.svg`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+async function downloadImage() {
+  const cand = state.lastResult?.candidates?.[state.selectedCandidateIdx];
+  if (!cand || cand.floors.length !== 1) return;
+  const labelSpan = els.btnDownloadImage.querySelector('span');
+  const prevText = labelSpan ? labelSpan.textContent : '';
+  els.btnDownloadImage.disabled = true;
+  if (labelSpan) labelSpan.textContent = 'Preparing Image...';
+  try {
+    const svg = renderFloorPlanSvg(cand, 0, {
+      unit: els.unit.value,
+      showFurniture: els.chkFurniture.checked,
+      showDimensions: els.chkDimensions.checked,
+      showVastuGrid: els.chkVastuGrid.checked,
+    });
+    const filename = `vastu-plan-${cand.input.facing}-${cand.input.plotWidth}x${cand.input.plotLength}-ground-floor.png`;
+    await downloadFloorImagePng(svg, filename);
+  } catch (err) {
+    alert(`Could not download image: ${err.message || err}`);
+  } finally {
+    els.btnDownloadImage.disabled = false;
+    if (labelSpan) labelSpan.textContent = prevText || 'Download Image';
+  }
+}
+
+async function downloadPdf() {
+  const cand = state.lastResult?.candidates?.[state.selectedCandidateIdx];
+  if (!cand || cand.floors.length <= 1) return;
+  const labelSpan = els.btnDownloadPdf.querySelector('span');
+  const prevText = labelSpan ? labelSpan.textContent : '';
+  els.btnDownloadPdf.disabled = true;
+  if (labelSpan) labelSpan.textContent = 'Preparing PDF...';
+  try {
+    const unit = els.unit.value;
+    const svgs = cand.floors.map((_, idx) =>
+      renderFloorPlanSvg(cand, idx, {
+        unit,
+        showFurniture: els.chkFurniture.checked,
+        showDimensions: els.chkDimensions.checked,
+        showVastuGrid: els.chkVastuGrid.checked,
+      })
+    );
+    const floorsSlug = cand.input.floors.toLowerCase().replace(/\+/g, '-plus-');
+    const filename = `vastu-plan-${cand.input.facing}-${cand.input.plotWidth}x${cand.input.plotLength}-${floorsSlug}-${cand.input.bhk}bhk.pdf`;
+    await downloadMultiFloorPdf({ candidate: cand, unit, svgs, filename });
+  } catch (err) {
+    alert(`Could not download PDF: ${err.message || err}`);
+  } finally {
+    els.btnDownloadPdf.disabled = false;
+    if (labelSpan) labelSpan.textContent = prevText || 'Download PDF';
+  }
 }
 
 function getStairToCompoundGapFt(ext, geom) {
@@ -446,7 +503,14 @@ els.btnZoomReset.addEventListener('click', () => {
 window.addEventListener('resize', () => {
   if (state.lastResult?.feasible) fitToViewport();
 });
-els.btnExportSvg.addEventListener('click', exportSvg);
+els.btnDownloadImage.addEventListener('click', downloadImage);
+els.btnDownloadPdf.addEventListener('click', downloadPdf);
+els.btnView3d.addEventListener('click', () => {
+  const cand = state.lastResult?.candidates?.[state.selectedCandidateIdx] || state.lastResult?.candidates?.[0];
+  if (cand && state.lastResult?.feasible) {
+    viewer3d.open(cand, els.unit.value);
+  }
+});
 
 // Initialize default dropdowns and auto-generate initial preview!
 populateBhkDropdown(els.floors.value);

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Vastu Floor Plan Studio — Constraint-Based Residential Engine</title>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="src/viewer3d/viewer3d.css" />
 </head>
 <body>
   <header class="app-header">
@@ -21,9 +22,7 @@
         <p class="subtitle">Constraint-based residential layout &amp; validation engine</p>
       </div>
     </div>
-    <div class="header-actions">
-      <button id="btnExportSvg" class="btn btn-secondary" type="button" disabled>Export SVG</button>
-    </div>
+    <div class="header-actions"></div>
   </header>
 
   <main class="workspace">
@@ -129,6 +128,34 @@
             <button id="btnZoomReset" class="icon-btn" type="button" title="Fit view">Fit</button>
           </div>
         </div>
+      </div>
+
+      <div id="planPrimaryActions" class="plan-primary-actions" hidden>
+        <button id="btnView3d" class="btn btn-3d btn-spotlight" type="button" disabled>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/>
+            <path d="M3 7l9 5 9-5"/>
+            <path d="M12 12v10"/>
+          </svg>
+          <span>View in 3D</span>
+        </button>
+        <button id="btnDownloadImage" class="btn btn-download btn-spotlight" type="button" hidden>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          <span>Download Image</span>
+        </button>
+        <button id="btnDownloadPdf" class="btn btn-download btn-spotlight" type="button" hidden>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <path d="M12 18v-6"/>
+            <polyline points="9 15 12 18 15 15"/>
+          </svg>
+          <span>Download PDF</span>
+        </button>
       </div>
 
       <div id="canvasViewport" class="canvas-viewport">
