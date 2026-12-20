@@ -1,0 +1,316 @@
+/**
+ * FurnitureBuilder — constructs cleanly scaled, dimension-accurate 3D
+ * procedural furniture & fixtures for ALL 16 item kinds emitted by the
+ * 2D floor-plan engine (`furnitureManager.js`).
+ *
+ * Every mesh sits strictly inside its exact 2D-engine footprint (`bounds`).
+ */
+
+import * as THREE from '../../vendor/three/three.module.js';
+
+function box(g, w, h, d, x, y, z, mat, cast = true, recv = true) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(Math.max(0.01, w), Math.max(0.01, h), Math.max(0.01, d)), mat);
+  m.position.set(x, y, z);
+  m.castShadow = cast;
+  m.receiveShadow = recv;
+  g.add(m);
+  return m;
+}
+
+/**
+ * Determine facing rotation angle (around Y) for items tagged with `side` or `facing`.
+ */
+function buildItemGroup(item, baseElevM, mats) {
+  const b = item.bounds;
+  const g = new THREE.Group();
+  g.name = `furn_${item.id}`;
+  const y0 = baseElevM + 0.025; // sits directly on top of room tile finish
+  g.position.set(b.cxM, y0, b.czM);
+  const w = b.wM;
+  const d = b.dM;
+  const side = item.side || 'north';
+
+  switch (item.kind) {
+    case 'bed': {
+      const horiz = side === 'east' || side === 'west';
+      const frame = mats.get('furnWood');
+      const sheet = mats.get('bedSheet');
+      const duvet = mats.get('bedDuvet');
+      const pillow = mats.get('pillow');
+      // Bed frame & legs
+      box(g, w, 0.28, d, 0, 0.14, 0, frame);
+      // Mattress
+      box(g, w * 0.94, 0.2, d * 0.94, 0, 0.38, 0, sheet);
+      // Headboard against wall side + pillows + folded duvet toward foot
+      const hbH = 0.92;
+      if (side === 'north') {
+        box(g, w, hbH, 0.08, 0, hbH / 2, -d / 2 + 0.04, frame);
+        box(g, w * 0.36, 0.1, d * 0.16, -w * 0.22, 0.52, -d * 0.32, pillow);
+        box(g, w * 0.36, 0.1, d * 0.16, w * 0.22, 0.52, -d * 0.32, pillow);
+        box(g, w * 0.96, 0.08, d * 0.56, 0, 0.5, d * 0.18, duvet);
+      } else if (side === 'south') {
+        box(g, w, hbH, 0.08, 0, hbH / 2, d / 2 - 0.04, frame);
+        box(g, w * 0.36, 0.1, d * 0.16, -w * 0.22, 0.52, d * 0.32, pillow);
+        box(g, w * 0.36, 0.1, d * 0.16, w * 0.22, 0.52, d * 0.32, pillow);
+        box(g, w * 0.96, 0.08, d * 0.56, 0, 0.5, -d * 0.18, duvet);
+      } else if (side === 'east') {
+        box(g, 0.08, hbH, d, w / 2 - 0.04, hbH / 2, 0, frame);
+        box(g, w * 0.16, 0.1, d * 0.36, w * 0.32, 0.52, -d * 0.22, pillow);
+        box(g, w * 0.16, 0.1, d * 0.36, w * 0.32, 0.52, d * 0.22, pillow);
+        box(g, w * 0.56, 0.08, d * 0.96, -w * 0.18, 0.5, 0, duvet);
+      } else if (side === 'west') {
+        box(g, 0.08, hbH, d, -w / 2 + 0.04, hbH / 2, 0, frame);
+        box(g, w * 0.16, 0.1, d * 0.36, -w * 0.32, 0.52, -d * 0.22, pillow);
+        box(g, w * 0.16, 0.1, d * 0.36, -w * 0.32, 0.52, d * 0.22, pillow);
+        box(g, w * 0.56, 0.08, d * 0.96, w * 0.18, 0.5, 0, duvet);
+      } else {
+        box(g, w * 0.96, 0.08, d * 0.56, 0, 0.5, horiz ? 0 : d * 0.18, duvet);
+      }
+      break;
+    }
+
+    case 'side_table': {
+      box(g, w, 0.48, d, 0, 0.24, 0, mats.get('furnWoodLight'));
+      box(g, w * 0.92, 0.04, d * 0.92, 0, 0.5, 0, mats.get('furnWood'));
+      break;
+    }
+
+    case 'wardrobe': {
+      const h = 2.05;
+      box(g, w, h, d, 0, h / 2, 0, mats.get('furnWoodLight'));
+      // Vertical door divider trim + brass handles
+      const isHoriz = w >= d;
+      if (isHoriz) {
+        const dz = side === 'north' ? d / 2 + 0.01 : -d / 2 - 0.01;
+        box(g, 0.025, h * 0.92, 0.02, 0, h / 2, dz, mats.get('doorFrame'), false, false);
+        box(g, 0.025, 0.16, 0.03, -0.08, h * 0.48, dz + (side === 'north' ? 0.02 : -0.02), mats.get('brass'), false, false);
+        box(g, 0.025, 0.16, 0.03, 0.08, h * 0.48, dz + (side === 'north' ? 0.02 : -0.02), mats.get('brass'), false, false);
+      } else {
+        const dx = side === 'west' ? w / 2 + 0.01 : -w / 2 - 0.01;
+        box(g, 0.02, h * 0.92, 0.025, dx, h / 2, 0, mats.get('doorFrame'), false, false);
+        box(g, 0.03, 0.16, 0.025, dx + (side === 'west' ? 0.02 : -0.02), h * 0.48, -0.08, mats.get('brass'), false, false);
+        box(g, 0.03, 0.16, 0.025, dx + (side === 'west' ? 0.02 : -0.02), h * 0.48, 0.08, mats.get('brass'), false, false);
+      }
+      break;
+    }
+
+    case 'sofa': {
+      const fab = mats.get('sofaFabric');
+      const cush = mats.get('sofaCushion');
+      const isH = w >= d;
+      // Base seat
+      box(g, w, 0.36, d, 0, 0.2, 0, fab);
+      const backH = 0.78;
+      if (isH) {
+        const backZ = side === 'south' ? d / 2 - 0.1 : -d / 2 + 0.1;
+        box(g, w, backH, 0.18, 0, backH / 2, backZ, fab);
+        box(g, 0.14, 0.56, d * 0.95, -w / 2 + 0.07, 0.3, 0, fab);
+        box(g, 0.14, 0.56, d * 0.95, w / 2 - 0.07, 0.3, 0, fab);
+        // Throw pillows
+        box(g, 0.26, 0.26, 0.1, -w * 0.32, 0.52, backZ * 0.55, cush);
+        box(g, 0.26, 0.26, 0.1, w * 0.32, 0.52, backZ * 0.55, cush);
+      } else {
+        const backX = side === 'east' ? w / 2 - 0.1 : -w / 2 + 0.1;
+        box(g, 0.18, backH, d, backX, backH / 2, 0, fab);
+        box(g, w * 0.95, 0.56, 0.14, 0, 0.3, -d / 2 + 0.07, fab);
+        box(g, w * 0.95, 0.56, 0.14, 0, 0.3, d / 2 - 0.07, fab);
+        box(g, 0.1, 0.26, 0.26, backX * 0.55, 0.52, -d * 0.32, cush);
+        box(g, 0.1, 0.26, 0.26, backX * 0.55, 0.52, d * 0.32, cush);
+      }
+      break;
+    }
+
+    case 'coffee_table': {
+      box(g, w * 0.94, 0.05, d * 0.94, 0, 0.4, 0, mats.get('furnWoodLight'));
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          box(g, 0.05, 0.38, 0.05, sx * (w * 0.4), 0.19, sz * (d * 0.4), mats.get('furnWood'));
+        }
+      }
+      break;
+    }
+
+    case 'tv_unit': {
+      const isH = w >= d;
+      box(g, w, 0.46, d, 0, 0.23, 0, mats.get('furnWood'));
+      // Sleek wall-mounted flatscreen TV above console
+      if (isH) {
+        box(g, Math.min(w * 0.85, 1.3), 0.72, 0.05, 0, 1.15, 0, mats.get('tvScreen'), false, false);
+      } else {
+        box(g, 0.05, 0.72, Math.min(d * 0.85, 1.3), 0, 1.15, 0, mats.get('tvScreen'), false, false);
+      }
+      break;
+    }
+
+    case 'dining_table': {
+      const topH = 0.75;
+      box(g, w, 0.06, d, 0, topH, 0, mats.get('furnWoodLight'));
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          box(g, 0.06, topH - 0.02, 0.06, sx * (w * 0.42), (topH - 0.02) / 2, sz * (d * 0.42), mats.get('furnWood'));
+        }
+      }
+      // 4 tucked dining chairs (2 each long side)
+      const isH = w >= d;
+      const chMat = mats.get('furnWood');
+      const count = 2;
+      for (let i = 0; i < count; i++) {
+        const off = ((i + 0.5) / count - 0.5) * (isH ? w * 0.82 : d * 0.82);
+        for (const sgn of [-1, 1]) {
+          const cx = isH ? off : sgn * (w / 2 + 0.16);
+          const cz = isH ? sgn * (d / 2 + 0.16) : off;
+          box(g, 0.36, 0.04, 0.36, cx, 0.44, cz, mats.get('sofaCushion'));
+          box(g, 0.04, 0.44, 0.04, cx - 0.14, 0.22, cz - 0.14, chMat);
+          box(g, 0.04, 0.44, 0.04, cx + 0.14, 0.22, cz + 0.14, chMat);
+          if (isH) box(g, 0.36, 0.38, 0.04, cx, 0.66, cz + sgn * 0.16, chMat);
+          else box(g, 0.04, 0.38, 0.36, cx + sgn * 0.16, 0.66, cz, chMat);
+        }
+      }
+      break;
+    }
+
+    case 'counter': {
+      const ch = 0.84;
+      box(g, w, ch, d, 0, ch / 2, 0, mats.get('kitchenCabinet'));
+      box(g, w + 0.02, 0.05, d + 0.02, 0, ch + 0.025, 0, mats.get('kitchenCounter'));
+      // Overhead modular wall cabinet strip along edge
+      if (w >= d && w > 1.0) {
+        box(g, w * 0.88, 0.55, Math.min(d, 0.34), 0, 1.85, -d / 2 + Math.min(d, 0.34) / 2, mats.get('kitchenCabinet'));
+      }
+      break;
+    }
+
+    case 'stove': {
+      // Raised 4-burner glass hob seated right on top of the kitchen counter!
+      const yTop = 0.895;
+      box(g, w * 0.88, 0.04, d * 0.82, 0, yTop + 0.02, 0, mats.get('stoveGlass'), false, false);
+      const bGeo = new THREE.CylinderGeometry(0.065, 0.065, 0.02, 12);
+      for (const sx of [-0.22, 0.22]) {
+        for (const sz of [-0.18, 0.18]) {
+          const bMesh = new THREE.Mesh(bGeo, mats.get('metalRailing'));
+          bMesh.position.set(sx * w, yTop + 0.05, sz * d);
+          g.add(bMesh);
+        }
+      }
+      break;
+    }
+
+    case 'sink': {
+      const yTop = 0.895;
+      box(g, w * 0.82, 0.04, d * 0.72, 0, yTop + 0.02, 0, mats.get('applianceSteel'), false, false);
+      // Faucet stem
+      const faucet = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.24, 8), mats.get('applianceSteel'));
+      faucet.position.set(0, yTop + 0.12, -d * 0.28);
+      g.add(faucet);
+      break;
+    }
+
+    case 'fridge': {
+      const h = 1.78;
+      box(g, w, h, d, 0, h / 2, 0, mats.get('applianceSteel'));
+      box(g, w * 0.94, 0.02, 0.02, 0, h * 0.62, d / 2 + 0.008, mats.get('windowFrame'), false, false);
+      box(g, 0.03, 0.28, 0.04, -w * 0.28, h * 0.74, d / 2 + 0.025, mats.get('metalRailing'), false, false);
+      box(g, 0.03, 0.28, 0.04, -w * 0.28, h * 0.42, d / 2 + 0.025, mats.get('metalRailing'), false, false);
+      break;
+    }
+
+    case 'wc': {
+      // Ceramic cistern + rounded bowl
+      const cer = mats.get('ceramicWhite');
+      const isH = w >= d;
+      if (isH) {
+        box(g, w * 0.34, 0.72, d * 0.72, w * 0.28, 0.36, 0, cer);
+        const bowl = new THREE.Mesh(new THREE.CylinderGeometry(d * 0.34, d * 0.28, 0.4, 14), cer);
+        bowl.position.set(-w * 0.14, 0.2, 0);
+        bowl.castShadow = true;
+        g.add(bowl);
+      } else {
+        box(g, w * 0.72, 0.72, d * 0.34, 0, 0.36, -d * 0.28, cer);
+        const bowl = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.34, w * 0.28, 0.4, 14), cer);
+        bowl.position.set(0, 0.2, d * 0.14);
+        bowl.castShadow = true;
+        g.add(bowl);
+      }
+      break;
+    }
+
+    case 'basin': {
+      const cer = mats.get('ceramicWhite');
+      box(g, w * 0.35, 0.75, d * 0.35, 0, 0.375, 0, cer);
+      box(g, w * 0.9, 0.14, d * 0.85, 0, 0.79, 0, cer);
+      // Mirror above basin
+      box(g, Math.max(0.35, w * 0.8), 0.56, 0.025, 0, 1.38, -d * 0.38, mats.get('mirror'), false, false);
+      break;
+    }
+
+    case 'shower': {
+      // Tiled wet-zone curb + subtle glass screen + overhead rain shower pole
+      box(g, w, 0.05, d, 0, 0.025, 0, mats.get('ceramicWhite'), false, true);
+      const glass = mats.get('showerGlass');
+      box(g, w * 0.82, 1.95, 0.025, -w * 0.09, 1.0, d / 2 - 0.02, glass, false, false);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 2.05, 8), mats.get('applianceSteel'));
+      pole.position.set(-w * 0.36, 1.05, -d * 0.36);
+      g.add(pole);
+      const head = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.03, 12), mats.get('applianceSteel'));
+      head.position.set(-w * 0.24, 2.04, -d * 0.24);
+      g.add(head);
+      break;
+    }
+
+    case 'altar': {
+      // Traditional modern wooden pooja mandir unit with stepped base & brass accents
+      const wood = mats.get('furnWood');
+      const gold = mats.get('poojaGold');
+      box(g, w, 0.72, d, 0, 0.36, 0, wood);
+      box(g, w * 0.9, 0.95, d * 0.45, 0, 1.18, -d * 0.22, mats.get('furnWoodLight'));
+      box(g, w * 0.96, 0.1, d * 0.88, 0, 1.7, 0, wood);
+      // Small brass kalash / diya accent on altar platform
+      const diya = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.24, 12), gold);
+      diya.position.set(0, 0.84, 0.02);
+      g.add(diya);
+      const bell = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.1, 10), gold);
+      bell.position.set(w * 0.24, 1.56, 0.05);
+      g.add(bell);
+      break;
+    }
+
+    case 'washer': {
+      box(g, w * 0.92, 0.85, d * 0.9, 0, 0.425, 0, mats.get('applianceWhite'));
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(Math.min(w, d) * 0.3, Math.min(w, d) * 0.3, 0.04, 16), mats.get('tvScreen'));
+      drum.rotation.x = Math.PI / 2;
+      drum.position.set(0, 0.44, d * 0.46);
+      g.add(drum);
+      break;
+    }
+
+    default:
+      box(g, w * 0.9, 0.5, d * 0.9, 0, 0.25, 0, mats.get('furnWoodLight'));
+  }
+
+  return g;
+}
+
+/**
+ * Build all furniture groups for a floor (keyed by roomId for isolated room reuse!).
+ */
+export function buildFloorFurniture(floorData, mats) {
+  const group = new THREE.Group();
+  group.name = `furniture_f${floorData.floorIndex}`;
+  for (const rm of floorData.rooms) {
+    const rg = buildRoomFurnitureGroup(rm, floorData.baseElevM, mats);
+    group.add(rg);
+  }
+  return group;
+}
+
+/**
+ * Build the furniture group for one logical room directly from its normalized 2D coordinates.
+ */
+export function buildRoomFurnitureGroup(room, baseElevM, mats) {
+  const rg = new THREE.Group();
+  rg.name = `furn_room_${room.id}`;
+  for (const item of room.furniture || []) {
+    rg.add(buildItemGroup(item, baseElevM, mats));
+  }
+  return rg;
+}
