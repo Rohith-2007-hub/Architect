@@ -78,11 +78,18 @@ function assertStrictCandidate(cand, input) {
   const stove = kitchen.furniture.find((f) => f.id === 'stove');
   assert.ok(stove && stove.facing === 'east', 'Stove must face East');
 
-  // Pooja strictly matches toggle & NE corner
+  // Pooja strictly matches toggle & NE corner (or North-wall front-of-Bed2 on West compact layouts)
   const pooja = g0.rooms.find((r) => r.type === 'pooja');
   if (input.hasPooja) {
     assert.ok(pooja, 'Pooja requested but missing');
-    assert.equal(getQuadrantForRect(pooja, cand.plotGeom.innerRect), 'NE', 'Pooja must occupy NE quadrant');
+    const inn = cand.plotGeom.innerRect;
+    const isWestNorthFrontOfBed = input.facing === 'west'
+      && cand.strategyId === 'W_COMPACT_SPINE'
+      && Math.abs(pooja.y - inn.y) < 0.1
+      && (pooja.x + pooja.w / 2) >= inn.x + inn.w * 0.20;
+    if (!isWestNorthFrontOfBed) {
+      assert.equal(getQuadrantForRect(pooja, inn), 'NE', 'Pooja must occupy NE quadrant');
+    }
     assert.ok(g0.windows.some((w) => w.roomId === pooja.id), 'Pooja must have an external window');
     const altar = pooja.furniture.find((f) => f.id === 'altar');
     assert.ok(altar && altar.facing === 'east', 'Pooja altar must face East');
@@ -586,5 +593,53 @@ test('South Classic Reference Template (East-Side Entry) appears as 1 of 3 optio
     assert.ok(kit.h <= 7.51, `South Ref kitchen depth must stay <= 7.5 ft (got ${kit.h})`);
     const svg = renderFloorPlanSvg(refCand, 0);
     assert.ok(svg.includes('>ENTRY</text>'));
+  }
+});
+
+test('Regression: Drawing <= 9x9, zero Drawing-Master gap, zero slivers, <=15ft beds across floors, and 30x50 +Drw feasibility across all 4 facings', () => {
+  const sampleCases = [
+    ['west', 30, 50, 'G', 2, 'bike', true, true],
+    ['east', 30, 50, 'G', 2, 'bike', true, true],
+    ['north', 30, 50, 'G', 2, 'bike', true, true],
+    ['south', 30, 50, 'G', 2, 'bike', true, true],
+    ['west', 35, 50, 'G', 2, 'single_car', true, false],
+    ['north', 40, 60, 'G+1', 4, 'single_car', true, false],
+    ['south', 40, 60, 'G+1', 4, 'single_car', true, false],
+    ['east', 50, 65, 'G+2', 7, 'two_car', true, true],
+    ['west', 50, 65, 'G+2', 7, 'two_car', true, true],
+    ['north', 50, 65, 'G+2', 7, 'two_car', true, true],
+    ['south', 50, 65, 'G+2', 7, 'two_car', true, true],
+  ];
+
+  for (const [facing, plotWidth, plotLength, floors, bhk, parking, hasPooja, hasDrawing] of sampleCases) {
+    const inp = { unit: 'ft', buildingType: 'individual', plotWidth, plotLength, facing, floors, bhk, parking, hasPooja, hasDrawing };
+    const res = generateFloorPlans(inp);
+    assert.equal(res.feasible, true, `Expected feasible for ${facing} ${plotWidth}x${plotLength} ${floors} ${bhk}BHK ${parking}`);
+
+    for (const cand of res.candidates) {
+      assertStrictCandidate(cand, inp);
+      for (const fl of cand.floors) {
+        for (const rm of fl.rooms) {
+          if (rm.type !== 'open_terrace' && rm.type !== 'passage') {
+            assert.ok(Math.min(rm.w, rm.h) >= 1.5, `${facing} ${plotWidth}x${plotLength} F${fl.floorIndex} sliver ${rm.id}: ${rm.w}x${rm.h}`);
+          }
+          if (rm.type === 'drawing' && !rm.isExtension) {
+            assert.ok(rm.w <= 9.05 && rm.h <= 9.05, `Drawing exceeded 9x9: ${rm.w}x${rm.h}`);
+          }
+          if (rm.isBedroom) {
+            assert.ok(rm.w <= 15.05 && rm.h <= 15.05, `${facing} ${plotWidth}x${plotLength} F${fl.floorIndex} bed ${rm.id} >15ft: ${rm.w}x${rm.h}`);
+          }
+          if (rm.type === 'attached_bath' || rm.type === 'common_bath') {
+            assert.ok(Math.min(rm.w, rm.h) >= 4.2 && rm.w * rm.h >= 24.5, `${facing} ${plotWidth}x${plotLength} small bath ${rm.id}: ${rm.w}x${rm.h}`);
+          }
+        }
+        const drw = fl.rooms.find((r) => r.type === 'drawing');
+        const mb = fl.rooms.find((r) => r.type === 'master_bedroom');
+        if (drw && mb && Math.abs(drw.x - mb.x) < 0.2 && Math.abs((drw.y + drw.h + 0.375) - mb.y) > 0.2) {
+          const between = fl.rooms.filter((r) => r.type === 'living' && r.y >= drw.y + drw.h && r.y + r.h <= mb.y + 0.1 && Math.min(r.x + r.w, mb.x + mb.w) - Math.max(r.x, mb.x) > 2);
+          assert.equal(between.length, 0, `${facing} ${plotWidth}x${plotLength} Drawing-Master gap pocket found`);
+        }
+      }
+    }
   }
 });

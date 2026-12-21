@@ -146,3 +146,65 @@ test('3D room model matches source house coordinates & dimensions identically', 
     assert.ok(Math.abs(room.bbox.dM - expectedDM) < 0.005, `Depth mismatch for ${room.id}`);
   }
 });
+
+test('Open-plan dining, kitchen access, door-free passages, and grounded TV units hold on ALL 4 facings', () => {
+  const configs = [
+    { plotWidth: 35, plotLength: 55, facing: 'east', floors: 'G', bhk: 2, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { plotWidth: 40, plotLength: 65, facing: 'west', floors: 'G+1', bhk: 4, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { plotWidth: 30, plotLength: 50, facing: 'north', floors: 'G', bhk: 2, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { plotWidth: 30, plotLength: 50, facing: 'south', floors: 'G', bhk: 2, parking: 'single_car', hasPooja: true, hasDrawing: false },
+  ];
+
+  for (const cfg of configs) {
+    const cand = generateFloorPlans({ unit: 'ft', buildingType: 'individual', ...cfg }).candidates[0];
+    const sd = adaptFloorPlanTo3D(cand);
+
+    for (const fl of sd.floors) {
+      const partType = new Map(fl.parts.map((p) => [p.id, p.type]));
+      // 1. No internal walls boxing in dining, blocking kitchen access, or cutting passages
+      for (const w of fl.walls) {
+        if (w.kind !== 'internal') continue;
+        const tA = partType.get(w.roomA);
+        const tB = partType.get(w.roomB);
+        const badDining = (tA === 'dining' && ['living', 'kitchen', 'passage', 'dining', 'family_lounge'].includes(tB))
+          || (tB === 'dining' && ['living', 'kitchen', 'passage', 'dining', 'family_lounge'].includes(tA));
+        const badKitchen = (tA === 'kitchen' && ['living', 'dining', 'passage', 'family_lounge'].includes(tB))
+          || (tB === 'kitchen' && ['living', 'dining', 'passage', 'family_lounge'].includes(tA));
+        const badPassage = (tA === 'passage' && ['living', 'dining', 'passage', 'family_lounge'].includes(tB))
+          || (tB === 'passage' && ['living', 'dining', 'passage', 'family_lounge'].includes(tA));
+        assert.equal(badDining, false, `${cfg.facing} F${fl.floorIndex} still has wall between ${w.roomA}(${tA}) and ${w.roomB}(${tB})`);
+        assert.equal(badKitchen, false, `${cfg.facing} F${fl.floorIndex} still blocks kitchen between ${w.roomA}(${tA}) and ${w.roomB}(${tB})`);
+        assert.equal(badPassage, false, `${cfg.facing} F${fl.floorIndex} still has wall/door on passage between ${w.roomA}(${tA}) and ${w.roomB}(${tB})`);
+      }
+
+      // 2. Every TV unit must either be backed by a real solid wall or explicitly flagged as stand-panel
+      for (const rm of fl.rooms) {
+        for (const f of rm.furniture) {
+          if (f.kind === 'tv_unit') {
+            assert.equal(
+              Boolean(f.mountedOnSolidWall || f.needsStandPanel),
+              true,
+              `${cfg.facing} ${rm.id} TV unit must never float unanchored`
+            );
+          }
+        }
+      }
+
+      // 3. No window/ventilator may ever overlap a door on the same external wall
+      for (const w of fl.walls) {
+        const ops = w.openings;
+        for (let i = 0; i < ops.length; i++) {
+          for (let j = i + 1; j < ops.length; j++) {
+            const a = ops[i];
+            const b = ops[j];
+            const oneDoor = (a.kind !== 'window' && a.kind !== 'ventilator') || (b.kind !== 'window' && b.kind !== 'ventilator');
+            const oneWin = (a.kind === 'window' || a.kind === 'ventilator') || (b.kind === 'window' || b.kind === 'ventilator');
+            if (!oneDoor || !oneWin) continue;
+            const ov = Math.min(a.localEndM, b.localEndM) - Math.max(a.localStartM, b.localStartM);
+            assert.ok(ov <= 0.05, `${cfg.facing} F${fl.floorIndex} wall ${w.id}: ${a.id} overlaps ${b.id} by ${ov.toFixed(2)}m`);
+          }
+        }
+      }
+    }
+  }
+});
