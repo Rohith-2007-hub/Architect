@@ -67,23 +67,25 @@
             <span>Building Type</span>
             <select id="buildingType" name="buildingType">
               <option value="individual" selected>Individual House</option>
+              <option value="rental">Rental Building</option>
               <option value="duplex">Duplex House (Not Available Yet)</option>
-              <option value="rental">Rental Building (Not Available Yet)</option>
             </select>
           </label>
-          <div class="field-row">
-            <label class="field">
-              <span>Floors</span>
-              <select id="floorsSelect" name="floors">
-                <option value="G" selected>G (Ground)</option>
-                <option value="G+1">G+1 (Two)</option>
-                <option value="G+2">G+2 (Three)</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Total BHK</span>
-              <select id="bhkSelect" name="bhk"></select>
-            </label>
+          <div id="individualProgramFields">
+            <div class="field-row">
+              <label class="field">
+                <span>Floors</span>
+                <select id="floorsSelect" name="floors">
+                  <option value="G" selected>G (Ground)</option>
+                  <option value="G+1">G+1 (Two)</option>
+                  <option value="G+2">G+2 (Three)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Total BHK</span>
+                <select id="bhkSelect" name="bhk"></select>
+              </label>
+            </div>
           </div>
           <label class="field">
             <span>Parking Requirement</span>
@@ -95,7 +97,92 @@
           </label>
         </section>
 
-        <section class="form-section">
+        <section id="rentalConfigSection" class="form-section" hidden>
+          <h2>Rental Building Details</h2>
+          <div class="field-row">
+            <label class="field">
+              <span>Number of Floors</span>
+              <select id="rentalFloors" name="rentalFloors">
+                <option value="1">1 (Ground)</option>
+                <option value="2" selected>2 (G+1)</option>
+                <option value="3">3 (G+2)</option>
+                <option value="4">4 (G+3)</option>
+                <option value="5">5 (G+4)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Units / Floor</span>
+              <select id="rentalUnitsPerFloor" name="rentalUnitsPerFloor">
+                <option value="1">1 Unit</option>
+                <option value="2" selected>2 Units</option>
+                <option value="3">3 Units</option>
+                <option value="4">4 Units</option>
+              </select>
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Total Rental Units</span>
+              <input id="rentalTotalUnits" name="rentalTotalUnits" type="number" readonly value="4" />
+            </label>
+            <label class="field">
+              <span>Entrance Type</span>
+              <select id="rentalEntranceConfig" name="rentalEntranceConfig">
+                <option value="separate" selected>Separate Entrances</option>
+                <option value="common">Common Entrance</option>
+              </select>
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Staircase Configuration</span>
+              <select id="rentalStairConfig" name="rentalStairConfig">
+                <option value="internal_common" selected>Internal Common Staircase</option>
+                <option value="external_common">External Common Staircase</option>
+                <option value="rear_common">Rear Common Staircase</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Default Unit Type</span>
+              <select id="rentalDefaultUnitType" name="rentalDefaultUnitType">
+                <option value="studio">Studio</option>
+                <option value="1bhk" selected>1BHK</option>
+                <option value="2bhk">2BHK</option>
+                <option value="3bhk">3BHK</option>
+              </select>
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Lift (Elevator)</span>
+              <select id="rentalHasLift" name="rentalHasLift">
+                <option value="no" selected>No Lift</option>
+                <option value="yes">Yes (Aligned Shaft)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Open Space</span>
+              <select id="rentalOpenSpace" name="rentalOpenSpace">
+                <option value="standard" selected>Standard Setback</option>
+                <option value="generous">Generous Open Space</option>
+              </select>
+            </label>
+          </div>
+          <div class="rental-prefs-grid">
+            <label class="toggle-field"><input id="rentalWantBalcony" type="checkbox" checked /><span>Front Balcony (Upper Floors)</span></label>
+            <label class="toggle-field"><input id="rentalWantUtility" type="checkbox" checked /><span>Separate Utility / Wash</span></label>
+            <label class="toggle-field"><input id="rentalPreferAttachedBath" type="checkbox" checked /><span>Attached Bath Preference</span></label>
+            <label class="toggle-field"><input id="rentalWantCommonTerrace" type="checkbox" checked /><span>Common Roof Terrace</span></label>
+            <label class="toggle-field"><input id="rentalSeparateMeters" type="checkbox" checked /><span>Separate Elec/Water Meters</span></label>
+          </div>
+          <div class="rental-units-header">
+            <span>Rental Unit Details</span>
+            <small>Configure per floor</small>
+          </div>
+          <div id="rentalUnitsEditor" class="rental-units-editor"></div>
+        </section>
+
+        <section id="individualOptionalSection" class="form-section">
           <h2>Optional Rooms</h2>
           <label class="toggle-field">
             <input id="hasPooja" type="checkbox" checked />

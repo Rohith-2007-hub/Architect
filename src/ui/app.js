@@ -11,6 +11,12 @@ import {
   formatArea,
   formatLength,
   PLOT_LIMITS,
+  RENTAL_PLOT_LIMITS,
+  RENTAL_FLOOR_NAMES,
+  RENTAL_MAX_UNITS_PER_FLOOR,
+  UNIT_TYPE_SPECS,
+  buildDefaultRentalFloors,
+  getUnitPalette,
 } from '../engine/floorPlanEngine.js';
 import { getVastuZoneForPoint } from '../engine/directionMapper.js';
 import { renderFloorPlanSvg } from '../renderer/svgPlanRenderer.js';
@@ -25,6 +31,7 @@ const state = {
   selectedFloorIdx: 0,
   zoom: 1,
   unit: 'ft',
+  rentalFloorConfigs: buildDefaultRentalFloors(2, 2),
 };
 
 const els = {
@@ -35,6 +42,23 @@ const els = {
   widthHint: document.getElementById('widthHint'),
   lengthHint: document.getElementById('lengthHint'),
   buildingType: document.getElementById('buildingType'),
+  individualProgramFields: document.getElementById('individualProgramFields'),
+  individualOptionalSection: document.getElementById('individualOptionalSection'),
+  rentalConfigSection: document.getElementById('rentalConfigSection'),
+  rentalFloors: document.getElementById('rentalFloors'),
+  rentalUnitsPerFloor: document.getElementById('rentalUnitsPerFloor'),
+  rentalTotalUnits: document.getElementById('rentalTotalUnits'),
+  rentalEntranceConfig: document.getElementById('rentalEntranceConfig'),
+  rentalStairConfig: document.getElementById('rentalStairConfig'),
+  rentalDefaultUnitType: document.getElementById('rentalDefaultUnitType'),
+  rentalHasLift: document.getElementById('rentalHasLift'),
+  rentalOpenSpace: document.getElementById('rentalOpenSpace'),
+  rentalWantBalcony: document.getElementById('rentalWantBalcony'),
+  rentalWantUtility: document.getElementById('rentalWantUtility'),
+  rentalPreferAttachedBath: document.getElementById('rentalPreferAttachedBath'),
+  rentalWantCommonTerrace: document.getElementById('rentalWantCommonTerrace'),
+  rentalSeparateMeters: document.getElementById('rentalSeparateMeters'),
+  rentalUnitsEditor: document.getElementById('rentalUnitsEditor'),
   floors: document.getElementById('floorsSelect'),
   bhk: document.getElementById('bhkSelect'),
   parking: document.getElementById('parkingSelect'),
@@ -68,34 +92,199 @@ function populateBhkDropdown(floorKey, keepValue = null) {
   }
   if (keepValue && allowed.includes(Number(keepValue))) {
     els.bhk.value = String(keepValue);
+  } else if (floorKey === 'G' && allowed.includes(2)) {
+    els.bhk.value = '2';
   } else {
     els.bhk.value = String(allowed[0]);
   }
 }
 
 function updateUnitHints(prevUnit, nextUnit) {
-  const wFt = toFeet(Number(els.plotWidth.value) || 35, prevUnit);
-  const lFt = toFeet(Number(els.plotLength.value) || 55, prevUnit);
-  els.plotWidth.value = fromFeet(wFt, nextUnit).toFixed(nextUnit === 'ft' ? 0 : 2);
-  els.plotLength.value = fromFeet(lFt, nextUnit).toFixed(nextUnit === 'ft' ? 0 : 2);
+  if (prevUnit !== nextUnit) {
+    const wFt = toFeet(Number(els.plotWidth.value) || 35, prevUnit);
+    const lFt = toFeet(Number(els.plotLength.value) || 55, prevUnit);
+    els.plotWidth.value = fromFeet(wFt, nextUnit).toFixed(nextUnit === 'ft' ? 0 : 2);
+    els.plotLength.value = fromFeet(lFt, nextUnit).toFixed(nextUnit === 'ft' ? 0 : 2);
+  }
 
+  const limits = els.buildingType.value === 'rental' ? RENTAL_PLOT_LIMITS : PLOT_LIMITS;
   const uLabel = nextUnit === 'm' ? 'm' : nextUnit === 'yd' ? 'yd' : 'ft';
-  const minW = fromFeet(PLOT_LIMITS.minWidth, nextUnit).toFixed(nextUnit === 'ft' ? 0 : 1);
-  const maxW = fromFeet(PLOT_LIMITS.maxWidth, nextUnit).toFixed(nextUnit === 'ft' ? 0 : 1);
-  const minL = fromFeet(PLOT_LIMITS.minLength, nextUnit).toFixed(nextUnit === 'ft' ? 0 : 1);
-  const maxL = fromFeet(PLOT_LIMITS.maxLength, nextUnit).toFixed(nextUnit === 'ft' ? 0 : 1);
+  const minW = fromFeet(limits.minWidth, nextUnit).toFixed(nextUnit === 'ft' ? 0 : 1);
+  const maxW = fromFeet(limits.maxWidth, nextUnit).toFixed(nextUnit === 'ft' ? 0 : 1);
+  const minL = fromFeet(limits.minLength, nextUnit).toFixed(nextUnit === 'ft' ? 0 : 1);
+  const maxL = fromFeet(limits.maxLength, nextUnit).toFixed(nextUnit === 'ft' ? 0 : 1);
   els.widthHint.textContent = `(${minW}–${maxW} ${uLabel})`;
   els.lengthHint.textContent = `(${minL}–${maxL} ${uLabel})`;
 }
 
+function updateRentalTotalUnitsDisplay() {
+  const total = state.rentalFloorConfigs.reduce((sum, fl) => sum + fl.units.length, 0);
+  if (els.rentalTotalUnits) els.rentalTotalUnits.value = String(total);
+}
+
+function syncRentalFloorCount(newCount) {
+  const count = Math.max(1, Math.min(5, Number(newCount) || 2));
+  const defUpf = Math.max(1, Math.min(RENTAL_MAX_UNITS_PER_FLOOR, Number(els.rentalUnitsPerFloor.value) || 2));
+  const defType = els.rentalDefaultUnitType?.value || '1bhk';
+  const next = [];
+  for (let i = 0; i < count; i++) {
+    if (state.rentalFloorConfigs[i]) {
+      next.push(state.rentalFloorConfigs[i]);
+    } else {
+      next.push({
+        floorIndex: i,
+        floorName: RENTAL_FLOOR_NAMES[i] || `Floor ${i + 1}`,
+        units: Array.from({ length: defUpf }, () => ({ unitType: defType })),
+      });
+    }
+  }
+  state.rentalFloorConfigs = next;
+  renderRentalUnitsEditor();
+}
+
+function applyRentalUnitsPerFloor(newUpf) {
+  const upf = Math.max(1, Math.min(RENTAL_MAX_UNITS_PER_FLOOR, Number(newUpf) || 2));
+  const defType = els.rentalDefaultUnitType?.value || '1bhk';
+  state.rentalFloorConfigs = state.rentalFloorConfigs.map((fl) => {
+    const nextUnits = [];
+    for (let u = 0; u < upf; u++) {
+      nextUnits.push(fl.units[u] || { unitType: fl.units[0]?.unitType || defType });
+    }
+    return { ...fl, units: nextUnits };
+  });
+  renderRentalUnitsEditor();
+}
+
+function applyRentalDefaultUnitType(newType) {
+  const type = UNIT_TYPE_SPECS[newType] ? newType : '1bhk';
+  state.rentalFloorConfigs = state.rentalFloorConfigs.map((fl) => ({
+    ...fl,
+    units: fl.units.map(() => ({ unitType: type })),
+  }));
+  renderRentalUnitsEditor();
+}
+
+function renderRentalUnitsEditor() {
+  if (!els.rentalUnitsEditor) return;
+  const typeKeys = Object.keys(UNIT_TYPE_SPECS);
+  els.rentalUnitsEditor.innerHTML = '';
+
+  state.rentalFloorConfigs.forEach((fl, fIdx) => {
+    const card = document.createElement('div');
+    card.className = 'rental-floor-card';
+
+    const head = document.createElement('div');
+    head.className = 'rental-floor-head';
+    const title = document.createElement('strong');
+    title.textContent = fl.floorName;
+    const countSel = document.createElement('select');
+    countSel.setAttribute('aria-label', `${fl.floorName} unit count`);
+    for (let n = 1; n <= RENTAL_MAX_UNITS_PER_FLOOR; n++) {
+      const opt = document.createElement('option');
+      opt.value = String(n);
+      opt.textContent = `${n} Unit${n > 1 ? 's' : ''}`;
+      if (n === fl.units.length) opt.selected = true;
+      countSel.appendChild(opt);
+    }
+    countSel.addEventListener('change', () => {
+      const n = Number(countSel.value);
+      const nextUnits = [];
+      for (let u = 0; u < n; u++) {
+        nextUnits.push(fl.units[u] || { unitType: fl.units[0]?.unitType || '1bhk' });
+      }
+      state.rentalFloorConfigs[fIdx] = { ...fl, units: nextUnits };
+      renderRentalUnitsEditor();
+    });
+    head.appendChild(title);
+    head.appendChild(countSel);
+    card.appendChild(head);
+
+    fl.units.forEach((uObj, uIdx) => {
+      const pal = getUnitPalette(uIdx);
+      const row = document.createElement('div');
+      row.className = 'rental-unit-row';
+
+      const dot = document.createElement('span');
+      dot.className = 'unit-color-dot';
+      dot.style.background = pal.border;
+
+      const lbl = document.createElement('span');
+      lbl.textContent = `Unit ${uIdx + 1}`;
+      lbl.style.fontWeight = '600';
+      lbl.style.fontSize = '11.5px';
+
+      const sel = document.createElement('select');
+      sel.setAttribute('aria-label', `${fl.floorName} Unit ${uIdx + 1} type`);
+      for (const tk of typeKeys) {
+        const opt = document.createElement('option');
+        opt.value = tk;
+        opt.textContent = UNIT_TYPE_SPECS[tk].label;
+        if (tk === uObj.unitType) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      sel.addEventListener('change', () => {
+        state.rentalFloorConfigs[fIdx].units[uIdx] = { unitType: sel.value };
+      });
+
+      row.appendChild(dot);
+      row.appendChild(lbl);
+      row.appendChild(sel);
+      card.appendChild(row);
+    });
+
+    els.rentalUnitsEditor.appendChild(card);
+  });
+
+  updateRentalTotalUnitsDisplay();
+}
+
+function updateBuildingTypeUi() {
+  const isRental = els.buildingType.value === 'rental';
+  if (els.individualProgramFields) els.individualProgramFields.hidden = isRental;
+  if (els.individualOptionalSection) els.individualOptionalSection.hidden = isRental;
+  if (els.rentalConfigSection) els.rentalConfigSection.hidden = !isRental;
+  if (isRental) {
+    renderRentalUnitsEditor();
+  }
+  updateUnitHints(state.unit, els.unit.value);
+}
+
 function readRawInput() {
   const facing = document.querySelector('input[name="facing"]:checked')?.value || 'east';
+  const buildingType = els.buildingType.value;
+  if (buildingType === 'rental') {
+    return {
+      unit: els.unit.value,
+      plotWidth: Number(els.plotWidth.value),
+      plotLength: Number(els.plotLength.value),
+      facing,
+      buildingType: 'rental',
+      parking: els.parking.value,
+      rentalFloors: Number(els.rentalFloors.value),
+      unitsPerFloor: Number(els.rentalUnitsPerFloor.value),
+      totalUnits: state.rentalFloorConfigs.reduce((s, fl) => s + fl.units.length, 0),
+      stairConfig: els.rentalStairConfig.value,
+      entranceConfig: els.rentalEntranceConfig.value,
+      hasLift: els.rentalHasLift?.value === 'yes',
+      openSpaceMode: els.rentalOpenSpace?.value || 'standard',
+      wantBalcony: els.rentalWantBalcony ? els.rentalWantBalcony.checked : true,
+      wantUtility: els.rentalWantUtility ? els.rentalWantUtility.checked : true,
+      preferAttachedBath: els.rentalPreferAttachedBath ? els.rentalPreferAttachedBath.checked : true,
+      wantCommonTerrace: els.rentalWantCommonTerrace ? els.rentalWantCommonTerrace.checked : true,
+      separateMeters: els.rentalSeparateMeters ? els.rentalSeparateMeters.checked : true,
+      rentalFloorConfigs: state.rentalFloorConfigs.map((fl) => ({
+        floorIndex: fl.floorIndex,
+        floorName: fl.floorName,
+        units: fl.units.map((u) => ({ unitType: u.unitType })),
+      })),
+    };
+  }
   return {
     unit: els.unit.value,
     plotWidth: Number(els.plotWidth.value),
     plotLength: Number(els.plotLength.value),
     facing,
-    buildingType: els.buildingType.value,
+    buildingType,
     floors: els.floors.value,
     bhk: Number(els.bhk.value),
     parking: els.parking.value,
@@ -169,8 +358,10 @@ function renderAll() {
 
   const firstCand = res.candidates[state.selectedCandidateIdx] || res.candidates[0];
   const isMultiFloor = firstCand.floors.length > 1;
+  const isRentalCand = firstCand.buildingType === 'rental';
   els.planPrimaryActions.hidden = false;
   els.btnView3d.disabled = false;
+  els.btnView3d.title = 'Open interactive 3D model';
   els.btnDownloadImage.hidden = isMultiFloor;
   els.btnDownloadImage.disabled = false;
   els.btnDownloadPdf.hidden = !isMultiFloor;
@@ -287,21 +478,44 @@ function renderAll() {
       </tr>`;
     })
     .join('');
-  const scheduleRows = floor.rooms
-    .filter((r) => !r.isExtension && !['passage', 'open_terrace'].includes(r.type))
-    .map((r) => {
-      const zone = getVastuZoneForPoint(r.x + r.w / 2, r.y + r.h / 2, geom.innerRect);
-      const isMerged = r.mergeGroup && (mergedCounts.get(r.mergeGroup) || 0) > 1;
-      const areaVal = isMerged ? mergedTotals.get(r.mergeGroup) : r.w * r.h;
-      const dimsTxt = isMerged ? 'L/Open shape' : formatDims(r.w, r.h, unit);
-      return `<tr>
-        <td>${escHtml(r.name)}</td>
-        <td><strong>${zone}</strong></td>
-        <td>${escHtml(dimsTxt)}</td>
-        <td>${escHtml(formatArea(areaVal, unit))}</td>
-      </tr>`;
-    })
-    .join('') + terraceRow + parkingRow + rearBathRow + stairRow;
+  const scheduleRows = isRentalCand && Array.isArray(floor.units)
+    ? floor.units.map((u) => {
+        const pal = u.palette || getUnitPalette(u.unitIndex);
+        const header = `<tr class="unit-group-row"><td colspan="4"><span class="unit-color-dot" style="background:${pal.border};margin-right:6px;"></span>${escHtml(u.unitLabel)} · ${escHtml(u.typeLabel)} (${escHtml(formatArea(u.carpetAreaSqFt, unit))})</td></tr>`;
+        const uRows = u.rooms.map((r) => {
+          const zone = getVastuZoneForPoint(r.x + r.w / 2, r.y + r.h / 2, geom.innerRect);
+          return `<tr>
+            <td>${escHtml(r.name)}</td>
+            <td><strong>${zone}</strong></td>
+            <td>${escHtml(formatDims(r.w, r.h, unit))}</td>
+            <td>${escHtml(formatArea(r.w * r.h, unit))}</td>
+          </tr>`;
+        }).join('');
+        return header + uRows;
+      }).join('') + floor.rooms.filter((r) => r.isCommon).map((r) => {
+        const zone = getVastuZoneForPoint(r.x + r.w / 2, r.y + r.h / 2, geom.innerRect);
+        return `<tr>
+          <td>${escHtml(r.name)}</td>
+          <td><strong>${zone}</strong></td>
+          <td>${escHtml(formatDims(r.w, r.h, unit))}</td>
+          <td>${escHtml(formatArea(r.w * r.h, unit))}</td>
+        </tr>`;
+      }).join('') + parkingRow + stairRow
+    : floor.rooms
+        .filter((r) => !r.isExtension && !['passage', 'open_terrace'].includes(r.type))
+        .map((r) => {
+          const zone = getVastuZoneForPoint(r.x + r.w / 2, r.y + r.h / 2, geom.innerRect);
+          const isMerged = r.mergeGroup && (mergedCounts.get(r.mergeGroup) || 0) > 1;
+          const areaVal = isMerged ? mergedTotals.get(r.mergeGroup) : r.w * r.h;
+          const dimsTxt = isMerged ? 'L/Open shape' : formatDims(r.w, r.h, unit);
+          return `<tr>
+            <td>${escHtml(r.name)}</td>
+            <td><strong>${zone}</strong></td>
+            <td>${escHtml(dimsTxt)}</td>
+            <td>${escHtml(formatArea(areaVal, unit))}</td>
+          </tr>`;
+        })
+        .join('') + terraceRow + parkingRow + rearBathRow + stairRow;
 
   const devs = cand.deviations || [];
   els.inspector.innerHTML = `
@@ -320,6 +534,7 @@ function renderAll() {
       ${rows.map(([k, v]) => `<div class="score-row"><span>${k}</span><div class="bar"><span style="width:${v}%"></span></div><strong>${v}</strong></div>`).join('')}
     </div>
     <div class="section-title">Envelope &amp; Setbacks</div>
+    ${isRentalCand ? `<div class="form-note" style="margin:0 0 8px;"><strong>Provisions:</strong> ${cand.input.hasLift ? 'Lift shaft aligned across floors · ' : ''}${cand.input.wantCommonTerrace ? 'Common roof terrace · ' : ''}${cand.input.separateMeters ? 'Separate elec/water meters per unit · ' : ''}Building-code &amp; structural approval required separately.</div>` : ''}
     <div class="kv-grid">
       <div class="kv-card"><small>Plot Size</small><strong>${formatDims(geom.plotWidth, geom.plotLength, unit)}</strong></div>
       ${(() => {
@@ -429,7 +644,10 @@ async function downloadPdf() {
       })
     );
     const floorsSlug = cand.input.floors.toLowerCase().replace(/\+/g, '-plus-');
-    const filename = `vastu-plan-${cand.input.facing}-${cand.input.plotWidth}x${cand.input.plotLength}-${floorsSlug}-${cand.input.bhk}bhk.pdf`;
+    const typeSlug = cand.buildingType === 'rental'
+      ? `rental-${cand.input.totalUnits}units`
+      : `${cand.input.bhk}bhk`;
+    const filename = `vastu-plan-${cand.input.facing}-${cand.input.plotWidth}x${cand.input.plotLength}-${floorsSlug}-${typeSlug}.pdf`;
     await downloadMultiFloorPdf({ candidate: cand, unit, svgs, filename });
   } catch (err) {
     alert(`Could not download PDF: ${err.message || err}`);
@@ -473,10 +691,31 @@ els.floors.addEventListener('change', () => {
 });
 
 els.buildingType.addEventListener('change', () => {
-  if (els.buildingType.value !== 'individual') {
+  updateBuildingTypeUi();
+  if (els.buildingType.value === 'individual') {
+    runGeneration();
+  } else if (els.buildingType.value === 'rental') {
+    runGeneration();
+  } else {
     runGeneration();
   }
 });
+
+if (els.rentalFloors) {
+  els.rentalFloors.addEventListener('change', () => {
+    syncRentalFloorCount(els.rentalFloors.value);
+  });
+}
+if (els.rentalUnitsPerFloor) {
+  els.rentalUnitsPerFloor.addEventListener('change', () => {
+    applyRentalUnitsPerFloor(els.rentalUnitsPerFloor.value);
+  });
+}
+if (els.rentalDefaultUnitType) {
+  els.rentalDefaultUnitType.addEventListener('change', () => {
+    applyRentalDefaultUnitType(els.rentalDefaultUnitType.value);
+  });
+}
 
 els.form.addEventListener('submit', (e) => {
   e.preventDefault();
@@ -514,4 +753,5 @@ els.btnView3d.addEventListener('click', () => {
 
 // Initialize default dropdowns and auto-generate initial preview!
 populateBhkDropdown(els.floors.value);
+updateBuildingTypeUi();
 runGeneration();

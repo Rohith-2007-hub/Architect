@@ -597,3 +597,112 @@ select:focus {
     max-height: none;
   }
 }
+
+/* Rental Building dynamic configuration controls */
+#rentalConfigSection[hidden],
+#individualProgramFields[hidden],
+#individualOptionalSection[hidden] {
+  display: none !important;
+}
+
+#rentalTotalUnits[readonly] {
+  background: var(--surface-subtle);
+  color: var(--accent-dark);
+  font-weight: 800;
+}
+
+.rental-units-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 10px 0 6px;
+}
+
+.rental-units-header span {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.rental-units-header small {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.rental-units-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rental-floor-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  padding: 8px;
+}
+
+.rental-floor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.rental-floor-head strong {
+  font-size: 11.5px;
+  color: var(--text);
+}
+
+.rental-floor-head select {
+  width: auto;
+  padding: 3px 6px;
+  font-size: 11px;
+}
+
+.rental-unit-row {
+  display: grid;
+  grid-template-columns: 10px 1fr 94px;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+.rental-unit-row select {
+  padding: 4px 6px;
+  font-size: 11.5px;
+}
+
+.unit-color-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.unit-group-row td {
+  background: #f1f5f9;
+  font-weight: 700;
+  font-size: 11px;
+  color: #0f172a;
+  padding: 5px 6px;
+}
+
+.rental-prefs-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-subtle);
+}
+
+.rental-prefs-grid .toggle-field {
+  margin-bottom: 2px;
+  font-size: 11.5px;
+}

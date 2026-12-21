@@ -89,8 +89,9 @@ export function validate3DSceneData(sceneData, sourceCandidate = null) {
     }
   }
 
-  // External staircase check
-  if (sceneData.floorCount > 1 && !sceneData.externalStair) {
+  // Staircase check (external attached stair OR internal staircase room on rental buildings)
+  const hasInternalStair = sceneData.floors.some((fl) => fl.rooms.some((r) => r.type === 'staircase'));
+  if (sceneData.floorCount > 1 && !sceneData.externalStair && !hasInternalStair) {
     errors.push('Multi-floor house is missing staircase geometry connecting floors.');
   }
   if (sceneData.externalStair) {

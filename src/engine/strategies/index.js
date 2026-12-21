@@ -5,10 +5,11 @@
  */
 
 import { runIndividualHouseStrategy } from './individualStrategy.js';
+import { runRentalBuildingStrategy } from './rentalStrategy.js';
 
 export const STRATEGY_REGISTRY = Object.freeze({
   individual: runIndividualHouseStrategy,
-  rental: null,
+  rental: runRentalBuildingStrategy,
   duplex: null,
 });
 

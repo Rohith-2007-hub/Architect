@@ -318,7 +318,14 @@ function extractNormalizedWalls(floorPlan, roomsById, originX, originZ, clearHei
     const b = roomsById.get(w.roomB);
     const sameMerge = Boolean(a?.mergeGroup && b?.mergeGroup && a.mergeGroup === b.mergeGroup);
     const bothTerrace = a?.type === 'open_terrace' && b?.type === 'open_terrace';
-    const openSeam = isOpenPlanSeam(a?.type, b?.type);
+    // NEVER suppress demising walls separating independent rental units from each other or common corridor!
+    const isUnitBoundary = Boolean(
+      w.isUnitBoundary ||
+      (a?.unitId && b?.unitId && a.unitId !== b.unitId) ||
+      (a?.unitId && b?.isCommon) ||
+      (b?.unitId && a?.isCommon)
+    );
+    const openSeam = !isUnitBoundary && isOpenPlanSeam(a?.type, b?.type);
     if (sameMerge || bothTerrace || openSeam) continue;
 
     const wallRectFt = wallSegmentToRectFt(w);

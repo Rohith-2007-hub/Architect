@@ -9,6 +9,7 @@ export const FLOOR_OPTIONS = Object.freeze({
     floorCount: 1,
     floorNames: ['Ground Floor'],
     bhkMap: Object.freeze({
+      1: [1],
       2: [2],
       3: [3],
     }),
@@ -19,6 +20,7 @@ export const FLOOR_OPTIONS = Object.freeze({
     floorCount: 2,
     floorNames: ['Ground Floor', 'First Floor'],
     bhkMap: Object.freeze({
+      2: [1, 1],
       3: [2, 1],
       4: [2, 2],
       5: [3, 2],
@@ -31,6 +33,7 @@ export const FLOOR_OPTIONS = Object.freeze({
     floorCount: 3,
     floorNames: ['Ground Floor', 'First Floor', 'Second Floor'],
     bhkMap: Object.freeze({
+      3: [1, 1, 1],
       5: [2, 2, 1],
       6: [2, 2, 2],
       7: [3, 2, 2],
@@ -50,8 +53,8 @@ export const BUILDING_TYPES = Object.freeze({
   rental: {
     id: 'rental',
     label: 'Rental Building',
-    implemented: false,
-    description: 'Multi-tenant independent units — strategy slot reserved for future phase.',
+    implemented: true,
+    description: 'Multi-unit residential building with independent rental units across floors.',
   },
   duplex: {
     id: 'duplex',

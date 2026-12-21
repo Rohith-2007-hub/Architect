@@ -8,6 +8,7 @@
 
 import { formatLength, formatDims, formatArea, roundFt } from '../engine/config/units.js';
 import { getVastuZoneForPoint } from '../engine/directionMapper.js';
+import { getUnitPalette } from '../engine/rental/rentalConfig.js';
 
 const ROOM_FILLS = Object.freeze({
   living:         '#f4f8fc',
@@ -26,6 +27,7 @@ const ROOM_FILLS = Object.freeze({
   family_lounge:  '#f2f5fa',
   open_terrace:   '#eef3e9',
   shaft:          '#e2e6ea',
+  lift:           '#dbeafe',
 });
 
 function esc(str) {
@@ -134,6 +136,7 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
   const fp = candidate.floors[floorIndex] || candidate.floors[0];
   const geom = candidate.plotGeom;
   const isGround = fp.floorIndex === 0;
+  const isRental = candidate.buildingType === 'rental' || Boolean(fp.isRentalFloor);
 
   const vt = createViewTransform(geom.facing, geom.plotW, geom.plotH);
 
@@ -142,7 +145,7 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
   const padLeft = 112;
   const padRight = 112;
   const padTop = 104;
-  const padBottom = 198; // Always includes bottom road strip + non-overlapping blueprint title footer
+  const padBottom = isRental ? 228 : 198; // Extra room for rental unit legend strip
 
   const plotPxW = vt.viewW * S;
   const plotPxH = vt.viewH * S;
@@ -291,8 +294,31 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
     const vr = vt.toViewRect(room);
     const fill = ROOM_FILLS[room.type] || '#f8fafc';
     out.push(`<rect x="${px(vr.x)}" y="${py(vr.y)}" width="${ps(vr.w)}" height="${ps(vr.h)}" fill="${fill}"/>`);
+    if (isRental && room.unitIndex != null) {
+      const pal = getUnitPalette(room.unitIndex);
+      out.push(`<rect x="${px(vr.x)}" y="${py(vr.y)}" width="${ps(vr.w)}" height="${ps(vr.h)}" fill="${pal.tint}" fill-opacity="0.34"/>`);
+    } else if (isRental && room.isCommon && room.type === 'passage') {
+      out.push(`<rect x="${px(vr.x)}" y="${py(vr.y)}" width="${ps(vr.w)}" height="${ps(vr.h)}" fill="#e2e8f0" fill-opacity="0.45"/>`);
+    }
     if (room.type === 'staircase' && room.stairInfo) {
       drawStaircase(out, room, px, py, ps, vt);
+    } else if (room.type === 'lift') {
+      const lx0 = px(vr.x);
+      const ly0 = py(vr.y);
+      const lx1 = px(vr.x + vr.w);
+      const ly1 = py(vr.y + vr.h);
+      out.push(`<rect x="${lx0 + 2}" y="${ly0 + 2}" width="${Math.max(4, ps(vr.w) - 4)}" height="${Math.max(4, ps(vr.h) - 4)}" fill="#e0f2fe" stroke="#0369a1" stroke-width="1.4"/>`);
+      out.push(`<line x1="${lx0 + 2}" y1="${ly0 + 2}" x2="${lx1 - 2}" y2="${ly1 - 2}" stroke="#0284c7" stroke-width="1.1"/>`);
+      out.push(`<line x1="${lx1 - 2}" y1="${ly0 + 2}" x2="${lx0 + 2}" y2="${ly1 - 2}" stroke="#0284c7" stroke-width="1.1"/>`);
+    }
+  }
+
+  // 5a. Rental unit boundaries (distinct dashed/solid colored perimeter around each independent unit)
+  if (isRental && Array.isArray(fp.units) && fp.units.length > 0) {
+    for (const unit of fp.units) {
+      const pal = unit.palette || getUnitPalette(unit.unitIndex);
+      const vb = vt.toViewRect(unit.worldBounds);
+      out.push(`<rect class="rental-unit-boundary" data-unit="${esc(unit.unitId)}" x="${px(vb.x) - 1.5}" y="${py(vb.y) - 1.5}" width="${ps(vb.w) + 3}" height="${ps(vb.h) + 3}" fill="none" stroke="${pal.border}" stroke-width="2.6" stroke-dasharray="9 4" rx="2"/>`);
     }
   }
 
@@ -437,7 +463,7 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
   const terraceCompInfo = computeTerraceLabelAnchors(terraceRooms);
   for (const room of fp.rooms) {
     if (room.isExtension) continue;
-    if (room.type === 'passage' && largestPassage && room.id !== largestPassage.id) continue;
+    if (!isRental && room.type === 'passage' && largestPassage && room.id !== largestPassage.id) continue;
     if (room.type === 'open_terrace' && !terraceCompInfo.anchors.has(room.id)) continue;
     const vr = vt.toViewRect(room);
     if (vr.w < 2.2 || vr.h < 2.2) continue;
@@ -511,6 +537,33 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
       <text x="${cx}" y="${cy + (zone ? 5.5 : 8)}" text-anchor="middle" font-size="${dimSize}" font-weight="500" fill="#475569">${esc(dimStr)}</text>
       ${zone ? `<text x="${cx}" y="${cy + 13.5}" text-anchor="middle" font-size="6.8" font-weight="700" fill="#7c3aed">${zone}</text>` : ''}
     </g>`);
+  }
+
+  // 10b. Rental unit identifier badges (Unit 1 · 1BHK, etc.) & unit entry indicators
+  if (isRental && Array.isArray(fp.units) && fp.units.length > 0) {
+    for (const unit of fp.units) {
+      const pal = unit.palette || getUnitPalette(unit.unitIndex);
+      const vb = vt.toViewRect(unit.worldBounds);
+      const labelTxt = `${unit.unitLabel.toUpperCase()} · ${unit.typeLabel.toUpperCase()}`;
+      const badgeW = Math.min(ps(vb.w) - 10, Math.max(76, labelTxt.length * 5.8 + 14));
+      const bx = px(vb.x) + 6;
+      const by = py(vb.y) + 5;
+      out.push(`<g class="rental-unit-badge" pointer-events="none">
+        <rect x="${bx}" y="${by}" width="${badgeW}" height="16" rx="4" fill="${pal.badgeBg}" stroke="#ffffff" stroke-width="0.9"/>
+        <text x="${bx + badgeW / 2}" y="${by + 11}" text-anchor="middle" font-size="8" font-weight="800" fill="${pal.badgeText}" letter-spacing="0.4">${esc(labelTxt)}</text>
+      </g>`);
+    }
+    for (const d of fp.connectivity?.doors || []) {
+      if (!d.isUnitEntry || !d.unitEntryLabel) continue;
+      const vd = wallSegToViewRect(d, vt);
+      const dx = px(vd.x + vd.w / 2);
+      const dy = py(vd.y + vd.h / 2);
+      const lw = Math.max(26, d.unitEntryLabel.length * 5.2 + 8);
+      out.push(`<g pointer-events="none">
+        <rect x="${dx - lw / 2}" y="${dy - 7}" width="${lw}" height="13" rx="3" fill="#92400e" stroke="#ffffff" stroke-width="0.7"/>
+        <text x="${dx}" y="${dy + 2.5}" text-anchor="middle" font-size="6.8" font-weight="800" fill="#ffffff">${esc(d.unitEntryLabel)}</text>
+      </g>`);
+    }
   }
 
   // 11. Dimension lines & Setback callouts (all text upright!)
@@ -589,7 +642,7 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
   // 13. Blueprint Title Block Footer (ALWAYS neatly below bottom road strip; swatches never collide!)
   const footerY = padTop + plotPxH + 88;
   const compactFooter = plotPxW < 600;
-  const footerH = compactFooter ? 80 : 68;
+  const footerH = isRental ? (compactFooter ? 106 : 94) : (compactFooter ? 80 : 68);
   const swatchX = compactFooter ? padLeft + 14 : padLeft + plotPxW - 216;
   const swatchY = compactFooter ? footerY + 64 : footerY + 14;
   const baseOuterArea = geom.outerUv.du * geom.outerUv.dv;
@@ -601,9 +654,26 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
   const plinthText = geom.frontWingRect
     ? `${formatDims(bldgW, bldgH, unit)} L-shape (${formatArea(plinthArea, unit)})`
     : `${formatDims(geom.outerUv.du, geom.outerUv.dv, unit)} (${formatArea(plinthArea, unit)})`;
+  const titleText = isRental
+    ? `${fp.floorName.toUpperCase()} — ${candidate.input.facing.toUpperCase()}-FACING RENTAL BUILDING (${candidate.input.totalUnits} UNITS · ${candidate.input.floors})`
+    : `${fp.floorName.toUpperCase()} — ${candidate.input.facing.toUpperCase()}-FACING ${candidate.input.floors} ${candidate.input.bhk}BHK`;
+  let rentalLegendSvg = '';
+  if (isRental && Array.isArray(fp.units) && fp.units.length > 0) {
+    let lx = padLeft + 14;
+    const ly = footerY + (compactFooter ? 86 : 74);
+    for (const u of fp.units) {
+      const pal = u.palette || getUnitPalette(u.unitIndex);
+      const txt = `${u.unitLabel}: ${u.typeLabel} (${formatArea(u.carpetAreaSqFt, unit)})`;
+      rentalLegendSvg += `<g transform="translate(${lx}, ${ly})">
+        <rect x="0" y="-8" width="10" height="10" rx="2" fill="${pal.tint}" stroke="${pal.border}" stroke-width="1.5"/>
+        <text x="14" y="0" font-size="8.2" font-weight="700" fill="#1e293b">${esc(txt)}</text>
+      </g>`;
+      lx += Math.max(105, txt.length * 5.2 + 28);
+    }
+  }
   out.push(`<g>
     <rect x="${padLeft}" y="${footerY}" width="${plotPxW}" height="${footerH}" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
-    <text x="${padLeft + 14}" y="${footerY + 22}" font-size="13" font-weight="800" fill="#0f172a">${esc(fp.floorName.toUpperCase())} — ${esc(candidate.input.facing.toUpperCase())}-FACING ${candidate.input.floors} ${candidate.input.bhk}BHK</text>
+    <text x="${padLeft + 14}" y="${footerY + 22}" font-size="13" font-weight="800" fill="#0f172a">${esc(titleText)}</text>
     <text x="${padLeft + 14}" y="${footerY + 39}" font-size="10" fill="#475569">Plot: ${formatDims(geom.plotWidth, geom.plotLength, unit)} (${formatArea(geom.plotWidth * geom.plotLength, unit)})  ·  Plinth: ${plinthText}  ·  Score: ${candidate.scores.overall}/100</text>
     <text x="${padLeft + 14}" y="${footerY + 54}" font-size="8.5" fill="#64748b">Strategy: ${esc(candidate.strategyLabel)}  ·  Ext wall: 9"  ·  Int wall: 4.5"${terraceRooms.length > 0 ? '  ·  Parapet: 6"' : ''}  ·  Facing viewer (Road at bottom).</text>
     <g transform="translate(${swatchX}, ${swatchY})">
@@ -614,6 +684,7 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
       <rect x="128" y="0" width="12" height="6" fill="#b45309"/>
       <text x="144" y="6" font-size="8" fill="#334155">Door</text>
     </g>
+    ${rentalLegendSvg}
   </g>`);
 
   out.push(`</svg>`);

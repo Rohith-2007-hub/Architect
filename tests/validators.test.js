@@ -29,13 +29,12 @@ test('Input validation enforces plot bounds, floor-dependent BHK, and building t
   assert.equal(validateAndNormalizeInput({ plotWidth: 20, plotLength: 40, facing: 'east', floors: 'G', bhk: 2 }).ok, false);
   assert.equal(validateAndNormalizeInput({ plotWidth: 30, plotLength: 75, facing: 'east', floors: 'G', bhk: 2 }).ok, false);
   assert.equal(validateAndNormalizeInput({ plotWidth: 30, plotLength: 50, facing: 'east', floors: 'G', bhk: 4 }).ok, false);
-  assert.equal(validateAndNormalizeInput({ plotWidth: 30, plotLength: 50, facing: 'east', floors: 'G+1', bhk: 2 }).ok, false);
+  assert.equal(validateAndNormalizeInput({ plotWidth: 30, plotLength: 50, facing: 'east', floors: 'G+1', bhk: 1 }).ok, false);
   assert.equal(validateAndNormalizeInput({ plotWidth: 30, plotLength: 50, facing: 'east', floors: 'G+2', bhk: 4 }).ok, false);
-  assert.equal(validateAndNormalizeInput({ plotWidth: 30, plotLength: 50, facing: 'east', floors: 'G', bhk: 2, buildingType: 'rental' }).ok, false);
   assert.equal(validateAndNormalizeInput({ plotWidth: 30, plotLength: 50, facing: 'east', floors: 'G', bhk: 2, buildingType: 'duplex' }).ok, false);
-  assert.deepEqual(getAllowedBhks('G'), [2, 3]);
-  assert.deepEqual(getAllowedBhks('G+1'), [3, 4, 5, 6]);
-  assert.deepEqual(getAllowedBhks('G+2'), [5, 6, 7, 8, 9]);
+  assert.deepEqual(getAllowedBhks('G'), [1, 2, 3]);
+  assert.deepEqual(getAllowedBhks('G+1'), [2, 3, 4, 5, 6]);
+  assert.deepEqual(getAllowedBhks('G+2'), [3, 5, 6, 7, 8, 9]);
 
   // Meter input accepted properly (10 m × 16 m ≈ 32.81 × 52.49 ft)
   const mRes = validateAndNormalizeInput({

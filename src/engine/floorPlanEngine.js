@@ -5,11 +5,15 @@
  */
 
 import { validateAndNormalizeInput } from './inputValidator.js';
+import { validateAndNormalizeRentalInput } from './rental/rentalValidator.js';
 import { getStrategy } from './strategies/index.js';
 
 export function generateFloorPlans(rawInput) {
   // Stage A: Input validation & unit normalization
-  const validation = validateAndNormalizeInput(rawInput);
+  const isRental = String(rawInput?.buildingType || '').toLowerCase() === 'rental';
+  const validation = isRental
+    ? validateAndNormalizeRentalInput(rawInput)
+    : validateAndNormalizeInput(rawInput);
   if (!validation.ok) {
     return {
       ok: false,
@@ -75,3 +79,19 @@ export {
   ROOM_WIDTH_PROFILES,
   getPlotWidthCategory,
 } from './config/widthProfiles.js';
+export {
+  RENTAL_FLOOR_NAMES,
+  RENTAL_PLOT_LIMITS,
+  RENTAL_MAX_FLOORS,
+  RENTAL_MAX_UNITS_PER_FLOOR,
+  RENTAL_STAIR_CONFIGS,
+  RENTAL_ENTRANCE_CONFIGS,
+  UNIT_TYPE_SPECS,
+  UNIT_PALETTE,
+  buildDefaultRentalFloors,
+  getUnitPalette,
+  getUnitTypeLabel,
+} from './rental/rentalConfig.js';
+export {
+  validateAndNormalizeRentalInput,
+} from './rental/rentalValidator.js';
