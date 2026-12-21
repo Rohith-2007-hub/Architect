@@ -66,6 +66,11 @@ export class WalkthroughController {
   enter(startRoom = null) {
     this.active = true;
     this._keys.clear();
+    // Save exterior FOV and switch to natural wide human-eye interior FOV (72°)
+    this._prevFov = this.camera.fov || 45;
+    this.camera.fov = 72;
+    this.camera.near = 0.08;
+    this.camera.updateProjectionMatrix();
     const fl0 = this.sceneData.floors[0];
     if (startRoom) {
       const p = startRoom.parts.find((x) => !x.isExtension) || startRoom.parts[0];
@@ -83,7 +88,7 @@ export class WalkthroughController {
       this.footY = fl0.baseElevM;
       this.camera.position.set(me.cxM + into.x, this.footY + this.eyeHeight, me.czM + into.z);
       this.yaw = into.yaw;
-      this.pitch = -0.04;
+      this.pitch = 0.0;
     } else {
       const r0 = fl0.rooms[0];
       this.footY = fl0.baseElevM;
@@ -104,6 +109,10 @@ export class WalkthroughController {
     this.active = false;
     this._dragging = false;
     this._keys.clear();
+    if (this._prevFov) {
+      this.camera.fov = this._prevFov;
+      this.camera.updateProjectionMatrix();
+    }
     if (document.pointerLockElement === this.domElement) {
       document.exitPointerLock?.();
     }

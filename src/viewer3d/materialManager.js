@@ -101,28 +101,29 @@ export class MaterialManager {
   }
 
   _init() {
-    // Procedural textures
+    // Procedural textures — use 1×1 repeat here so FloorBuilder scales UVs to REAL-WORLD metric size!
+    // (1 repeat = 1.2 m vitrified tiles / 1.5 m wood planks / 1.0 m paving -> big rooms visibly show more tiles!)
     const livingTile = this._trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
       drawTileGrid(ctx, w, h, '#f2eee6', '#d8d0c2', 2, 0.03);
-    }, 3, 3));
+    }, 1, 1));
     const diningTile = this._trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
       drawTileGrid(ctx, w, h, '#efe8dc', '#d2c7b5', 2, 0.035);
-    }, 3, 3));
+    }, 1, 1));
     const kitchenTile = this._trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
-      drawTileGrid(ctx, w, h, '#e8e4dc', '#c6bfb2', 4, 0.04);
-    }, 2, 2));
+      drawTileGrid(ctx, w, h, '#e8e4dc', '#c6bfb2', 2, 0.04);
+    }, 1, 1));
     const bathTile = this._trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
-      drawTileGrid(ctx, w, h, '#dde6eb', '#b8c7d1', 6, 0.04);
-    }, 2, 2));
+      drawTileGrid(ctx, w, h, '#dde6eb', '#b8c7d1', 3, 0.04);
+    }, 1, 1));
     const terraceTile = this._trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
-      drawTileGrid(ctx, w, h, '#cfc9be', '#aba395', 4, 0.06);
-    }, 4, 4));
+      drawTileGrid(ctx, w, h, '#cfc9be', '#aba395', 2, 0.06);
+    }, 1, 1));
     const woodFloor = this._trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
       drawWoodPlanks(ctx, w, h, '#c9a47a', '#9c7751', 'rgba(120,76,38,0.16)');
-    }, 2, 2));
+    }, 1, 1));
     const poojaFloor = this._trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
       drawTileGrid(ctx, w, h, '#f6e7cb', '#dbc39b', 2, 0.035);
-    }, 2, 2));
+    }, 1, 1));
     const doorWood = this._trackTex(makeCanvasTexture(128, 256, (ctx, w, h) => {
       drawWoodPlanks(ctx, w, h, '#8c5a34', '#5b361c', 'rgba(40,20,8,0.2)');
     }, 1, 1));

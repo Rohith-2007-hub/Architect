@@ -86,8 +86,16 @@ export class CameraController {
     this.controls.autoRotate = Boolean(on);
   }
 
+  setFov(fovDeg) {
+    const next = THREE.MathUtils.clamp(Number(fovDeg) || 45, 32, 85);
+    if (Math.abs(this.persp.fov - next) < 0.01) return;
+    this.persp.fov = next;
+    this.persp.updateProjectionMatrix();
+  }
+
   setInteriorLimits(isInterior) {
     if (isInterior) {
+      this.setFov(70); // natural wide human-eye interior architectural perspective!
       this.controls.minDistance = 0.05;
       this.controls.maxDistance = 0.25;
       this.controls.maxPolarAngle = Math.PI * 0.92;
@@ -95,6 +103,7 @@ export class CameraController {
       this.controls.enablePan = false;
       this.controls.rotateSpeed = -0.45; // natural look-around drag!
     } else {
+      this.setFov(45); // crisp architectural exterior/cutaway perspective
       this.controls.minDistance = 0.4;
       this.controls.maxDistance = 120;
       this.controls.maxPolarAngle = Math.PI * 0.495;

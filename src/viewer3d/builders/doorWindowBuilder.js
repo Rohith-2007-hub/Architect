@@ -62,10 +62,11 @@ function buildDoorUnit(group, op, thickM, baseElevM, mats) {
   const isMain = op.kind === 'main_door' || op.isMainEntrance;
   const panelMat = mats.get(isMain ? 'mainDoorPanel' : 'doorPanel');
   const brass = mats.get('brass');
+  const sillMat = mats.get('windowSill');
 
   const isHoriz = op.orientation === 'h';
-  const fT = 0.055; // frame width
-  const fD = thickM + 0.03;
+  const fT = isMain ? 0.075 : 0.055; // chunkier carved frame for main door
+  const fD = thickM + (isMain ? 0.07 : 0.03);
   const h = op.heightM;
   const w = op.widthM;
 
@@ -73,60 +74,116 @@ function buildDoorUnit(group, op, thickM, baseElevM, mats) {
   if (isHoriz) {
     addBox(group, fT, h, fD, op.cxM - w / 2 + fT / 2, baseElevM + h / 2, op.czM, frameMat);
     addBox(group, fT, h, fD, op.cxM + w / 2 - fT / 2, baseElevM + h / 2, op.czM, frameMat);
-    addBox(group, w, fT, fD, op.cxM, baseElevM + h - fT / 2, op.czM, frameMat);
-    // Subtle granite threshold for exterior doors
-    if (isMain || op.isRearDoor || op.isStairAccess) {
-      addBox(group, w + 0.04, 0.035, thickM + 0.08, op.cxM, baseElevM + 0.017, op.czM, mats.get('windowSill'), false, true);
+    addBox(group, w + (isMain ? 0.14 : 0), isMain ? 0.095 : fT, fD + (isMain ? 0.03 : 0), op.cxM, baseElevM + h - (isMain ? 0.0475 : fT / 2), op.czM, frameMat);
+    // Decorative outer architrave surround & exterior entrance canopy + steps for Main Door
+    if (isMain) {
+      const extSign = op.side === 'north' ? -1 : 1;
+      // Wide granite threshold + welcoming porch steps down toward front yard
+      addBox(group, w + 0.24, 0.045, thickM + 0.16, op.cxM, baseElevM + 0.022, op.czM, sillMat, false, true);
+      const stepH = baseElevM / 3;
+      for (let s = 1; s <= 2; s++) {
+        const sTop = baseElevM - s * stepH;
+        const depthOut = s * 0.34;
+        addBox(group, w + 0.4 + s * 0.12, Math.max(0.08, sTop), 0.34, op.cxM, Math.max(0.04, sTop) / 2, op.czM + extSign * (thickM / 2 + depthOut - 0.14), sillMat, true, true);
+      }
+      // Subtle modern exterior entrance canopy (chajja) over main door
+      addBox(group, w + 0.65, 0.09, 0.68, op.cxM, baseElevM + h + 0.12, op.czM + extSign * (thickM / 2 + 0.3), mats.get('wallTrim'), true, true);
+      // Warm teak side architrave moulding
+      addBox(group, 0.08, h + 0.08, 0.04, op.cxM - w / 2 - 0.035, baseElevM + h / 2, op.czM + extSign * (thickM / 2 + 0.02), frameMat, false, true);
+      addBox(group, 0.08, h + 0.08, 0.04, op.cxM + w / 2 + 0.035, baseElevM + h / 2, op.czM + extSign * (thickM / 2 + 0.02), frameMat, false, true);
+    } else if (op.isRearDoor || op.isStairAccess) {
+      addBox(group, w + 0.04, 0.035, thickM + 0.08, op.cxM, baseElevM + 0.017, op.czM, sillMat, false, true);
     }
   } else {
     addBox(group, fD, h, fT, op.cxM, baseElevM + h / 2, op.czM - w / 2 + fT / 2, frameMat);
     addBox(group, fD, h, fT, op.cxM, baseElevM + h / 2, op.czM + w / 2 - fT / 2, frameMat);
-    addBox(group, fD, fT, w, op.cxM, baseElevM + h - fT / 2, op.czM, frameMat);
-    if (isMain || op.isRearDoor || op.isStairAccess) {
-      addBox(group, thickM + 0.08, 0.035, w + 0.04, op.cxM, baseElevM + 0.017, op.czM, mats.get('windowSill'), false, true);
+    addBox(group, fD + (isMain ? 0.03 : 0), isMain ? 0.095 : fT, w + (isMain ? 0.14 : 0), op.cxM, baseElevM + h - (isMain ? 0.0475 : fT / 2), op.czM, frameMat);
+    if (isMain) {
+      const extSign = op.side === 'west' ? -1 : 1;
+      addBox(group, thickM + 0.16, 0.045, w + 0.24, op.cxM, baseElevM + 0.022, op.czM, sillMat, false, true);
+      const stepH = baseElevM / 3;
+      for (let s = 1; s <= 2; s++) {
+        const sTop = baseElevM - s * stepH;
+        const depthOut = s * 0.34;
+        addBox(group, 0.34, Math.max(0.08, sTop), w + 0.4 + s * 0.12, op.cxM + extSign * (thickM / 2 + depthOut - 0.14), Math.max(0.04, sTop) / 2, op.czM, sillMat, true, true);
+      }
+      addBox(group, 0.68, 0.09, w + 0.65, op.cxM + extSign * (thickM / 2 + 0.3), baseElevM + h + 0.12, op.czM, mats.get('wallTrim'), true, true);
+      addBox(group, 0.04, h + 0.08, 0.08, op.cxM + extSign * (thickM / 2 + 0.02), baseElevM + h / 2, op.czM - w / 2 - 0.035, frameMat, false, true);
+      addBox(group, 0.04, h + 0.08, 0.08, op.cxM + extSign * (thickM / 2 + 0.02), baseElevM + h / 2, op.czM + w / 2 + 0.035, frameMat, false, true);
+    } else if (op.isRearDoor || op.isStairAccess) {
+      addBox(group, thickM + 0.08, 0.035, w + 0.04, op.cxM, baseElevM + 0.017, op.czM, sillMat, false, true);
     }
   }
 
-  // Slightly ajar wooden door leaf (pivoted around hinge so openings stay readable & walkable!)
+  // Door leaf: main door uses dignified modern teakwood horizontal-panelled design with brass pull bars!
   const leafW = Math.max(0.4, w - 2 * fT);
-  const leafH = Math.max(1.5, h - fT - 0.02);
-  const leafT = 0.045;
-  const openAngle = isMain ? 0.55 : 0.48; // ~28–32 deg ajar
+  const leafH = Math.max(1.5, h - (isMain ? 0.095 : fT) - 0.025);
+  const leafT = isMain ? 0.055 : 0.045;
+  const openAngle = isMain ? 0.2 : 0.42; // welcoming ~11.5° for main door so it never slashes across the hall!
 
   const pivot = new THREE.Group();
   let dirSign = 1;
   if (isHoriz) {
     const intoSouth = op.swingDir === 'south';
     dirSign = intoSouth ? 1 : -1;
-    pivot.position.set(op.cxM - leafW / 2, baseElevM + 0.02, op.czM + dirSign * (thickM * 0.2));
+    pivot.position.set(op.cxM - leafW / 2, baseElevM + 0.025, op.czM + dirSign * (thickM * 0.18));
     const leaf = new THREE.Mesh(new THREE.BoxGeometry(leafW, leafH, leafT), panelMat);
     leaf.position.set(leafW / 2, leafH / 2, 0);
     leaf.castShadow = true;
     leaf.receiveShadow = true;
     pivot.add(leaf);
-    // Handle both sides
-    const handle = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), brass);
-    handle.position.set(leafW - 0.1, leafH * 0.45, 0.042);
-    pivot.add(handle);
-    const handle2 = handle.clone();
-    handle2.position.z = -0.042;
-    pivot.add(handle2);
+    if (isMain) {
+      // Architectural teak horizontal plank accents & sleek brass inlay strips on BOTH faces
+      for (const yf of [0.22, 0.44, 0.66, 0.84]) {
+        addBox(pivot, leafW * 0.86, 0.028, leafT + 0.012, leafW / 2, leafH * yf, 0, frameMat, false, false);
+        addBox(pivot, leafW * 0.72, 0.01, leafT + 0.016, leafW / 2, leafH * (yf + 0.03), 0, brass, false, false);
+      }
+      // Long vertical brass/steel architectural pull-bar handles on both sides
+      for (const sz of [-1, 1]) {
+        const pull = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.48, 10), brass);
+        pull.position.set(leafW - 0.14, leafH * 0.48, sz * (leafT / 2 + 0.04));
+        pivot.add(pull);
+        addBox(pivot, 0.03, 0.024, 0.04, leafW - 0.14, leafH * 0.48 + 0.18, sz * (leafT / 2 + 0.02), brass, false, false);
+        addBox(pivot, 0.03, 0.024, 0.04, leafW - 0.14, leafH * 0.48 - 0.18, sz * (leafT / 2 + 0.02), brass, false, false);
+      }
+    } else {
+      const handle = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8), brass);
+      handle.position.set(leafW - 0.1, leafH * 0.45, 0.04);
+      pivot.add(handle);
+      const handle2 = handle.clone();
+      handle2.position.z = -0.04;
+      pivot.add(handle2);
+    }
     pivot.rotation.y = intoSouth ? -openAngle : openAngle;
   } else {
     const intoEast = op.swingDir === 'east';
     dirSign = intoEast ? 1 : -1;
-    pivot.position.set(op.cxM + dirSign * (thickM * 0.2), baseElevM + 0.02, op.czM - leafW / 2);
+    pivot.position.set(op.cxM + dirSign * (thickM * 0.18), baseElevM + 0.025, op.czM - leafW / 2);
     const leaf = new THREE.Mesh(new THREE.BoxGeometry(leafT, leafH, leafW), panelMat);
     leaf.position.set(0, leafH / 2, leafW / 2);
     leaf.castShadow = true;
     leaf.receiveShadow = true;
     pivot.add(leaf);
-    const handle = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), brass);
-    handle.position.set(0.042, leafH * 0.45, leafW - 0.1);
-    pivot.add(handle);
-    const handle2 = handle.clone();
-    handle2.position.x = -0.042;
-    pivot.add(handle2);
+    if (isMain) {
+      for (const yf of [0.22, 0.44, 0.66, 0.84]) {
+        addBox(pivot, leafT + 0.012, 0.028, leafW * 0.86, 0, leafH * yf, leafW / 2, frameMat, false, false);
+        addBox(pivot, leafT + 0.016, 0.01, leafW * 0.72, 0, leafH * (yf + 0.03), leafW / 2, brass, false, false);
+      }
+      for (const sx of [-1, 1]) {
+        const pull = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.48, 10), brass);
+        pull.position.set(sx * (leafT / 2 + 0.04), leafH * 0.48, leafW - 0.14);
+        pivot.add(pull);
+        addBox(pivot, 0.04, 0.024, 0.03, sx * (leafT / 2 + 0.02), leafH * 0.48 + 0.18, leafW - 0.14, brass, false, false);
+        addBox(pivot, 0.04, 0.024, 0.03, sx * (leafT / 2 + 0.02), leafH * 0.48 - 0.18, leafW - 0.14, brass, false, false);
+      }
+    } else {
+      const handle = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8), brass);
+      handle.position.set(0.04, leafH * 0.45, leafW - 0.1);
+      pivot.add(handle);
+      const handle2 = handle.clone();
+      handle2.position.x = -0.04;
+      pivot.add(handle2);
+    }
     pivot.rotation.y = intoEast ? openAngle : -openAngle;
   }
   group.add(pivot);

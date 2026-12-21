@@ -132,12 +132,47 @@ function buildItemGroup(item, baseElevM, mats) {
 
     case 'tv_unit': {
       const isH = w >= d;
-      box(g, w, 0.46, d, 0, 0.23, 0, mats.get('furnWood'));
-      // Sleek wall-mounted flatscreen TV above console
+      const wood = mats.get('furnWood');
+      const woodLight = mats.get('furnWoodLight');
+      const screenMat = mats.get('tvScreen');
+      const brass = mats.get('brass');
+
+      // Base low console cabinet with recessed trim & drawer handles
+      box(g, w, 0.46, d, 0, 0.23, 0, wood);
+      box(g, w + 0.02, 0.03, d + 0.02, 0, 0.465, 0, woodLight);
+
+      // Grounded vertical wooden feature backdrop panel rising cleanly from console (zero floating gap!)
+      const panelH = 1.18;
+      const panelY = 0.48 + panelH / 2;
+      const screenW = Math.min(Math.max(w, d) * 0.82, 1.32);
+      const screenH = 0.72;
+      const screenY = 0.48 + 0.64;
+
       if (isH) {
-        box(g, Math.min(w * 0.85, 1.3), 0.72, 0.05, 0, 1.15, 0, mats.get('tvScreen'), false, false);
+        const backZ = side === 'south' ? d / 2 - 0.035 : -d / 2 + 0.035;
+        const frontDir = side === 'south' ? -1 : 1;
+        // Full-backed teak feature panel sitting squarely on console
+        box(g, w * 0.96, panelH, 0.055, 0, panelY, backZ, woodLight);
+        // Subtle vertical slatted side accents
+        box(g, 0.06, panelH, 0.075, -w * 0.45, panelY, backZ, wood);
+        box(g, 0.06, panelH, 0.075, w * 0.45, panelY, backZ, wood);
+        // Flatscreen TV mounted flush against panel
+        box(g, screenW, screenH, 0.04, 0, screenY, backZ + frontDir * 0.048, screenMat, false, false);
+        // Sleek soundbar sitting on console directly below TV
+        box(g, screenW * 0.72, 0.065, 0.08, 0, 0.515, backZ + frontDir * 0.14, mats.get('metalRailing'), false, false);
+        // Console brass drawer pulls
+        box(g, 0.14, 0.022, 0.025, -w * 0.24, 0.3, frontDir * (d / 2 + 0.012), brass, false, false);
+        box(g, 0.14, 0.022, 0.025, w * 0.24, 0.3, frontDir * (d / 2 + 0.012), brass, false, false);
       } else {
-        box(g, 0.05, 0.72, Math.min(d * 0.85, 1.3), 0, 1.15, 0, mats.get('tvScreen'), false, false);
+        const backX = side === 'east' ? w / 2 - 0.035 : -w / 2 + 0.035;
+        const frontDir = side === 'east' ? -1 : 1;
+        box(g, 0.055, panelH, d * 0.96, backX, panelY, 0, woodLight);
+        box(g, 0.075, panelH, 0.06, backX, panelY, -d * 0.45, wood);
+        box(g, 0.075, panelH, 0.06, backX, panelY, d * 0.45, wood);
+        box(g, 0.04, screenH, screenW, backX + frontDir * 0.048, screenY, 0, screenMat, false, false);
+        box(g, 0.08, 0.065, screenW * 0.72, backX + frontDir * 0.14, 0.515, 0, mats.get('metalRailing'), false, false);
+        box(g, 0.025, 0.022, 0.14, frontDir * (w / 2 + 0.012), 0.3, -d * 0.24, brass, false, false);
+        box(g, 0.025, 0.022, 0.14, frontDir * (w / 2 + 0.012), 0.3, d * 0.24, brass, false, false);
       }
       break;
     }

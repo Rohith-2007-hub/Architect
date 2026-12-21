@@ -6,6 +6,88 @@
 
 import * as THREE from '../../vendor/three/three.module.js';
 
+/**
+ * Scale top-face UVs of a horizontal BoxGeometry in real-world metres so
+ * every room (small or huge) displays consistent physical tile/plank dimensions!
+ */
+export function scaleFloorTileUVs(geometry, wM, dM, tileSpanM = 1.2) {
+  const uv = geometry.attributes?.uv;
+  if (!uv) return;
+  const rx = Math.max(0.5, wM / tileSpanM);
+  const ry = Math.max(0.5, dM / tileSpanM);
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i, uv.getX(i) * rx, uv.getY(i) * ry);
+  }
+  uv.needsUpdate = true;
+}
+
+function getTileSpanM(roomType) {
+  if (roomType === 'master_bedroom' || roomType === 'other_bedroom') return 1.5;
+  if (roomType === 'attached_bath' || roomType === 'common_bath') return 0.9;
+  if (roomType === 'kitchen' || roomType === 'utility') return 1.0;
+  if (roomType === 'open_terrace') return 1.1;
+  return 1.2;
+}
+
+function formatFtInShort(ft) {
+  const totalIn = Math.round(ft * 12);
+  const f = Math.floor(totalIn / 12);
+  const i = totalIn % 12;
+  return i === 0 ? `${f}'` : `${f}'-${i}"`;
+}
+
+/**
+ * Create a clean, flat floor-decal mesh displaying room name + exact 2D clear dimensions.
+ * Safe no-op in Node (headless tests) when `document` is unavailable.
+ */
+function makeFloorLabelMesh(name, dimsText, cx, y, cz, maxW, maxD) {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 192;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, c.width, c.height);
+
+  // Subtle translucent pill background so label reads cleanly on wood/tile
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+  const rx = 24;
+  ctx.beginPath();
+  ctx.roundRect(18, 22, c.width - 36, c.height - 44, rx);
+  ctx.fill();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 48px Inter, Segoe UI, sans-serif';
+  ctx.fillText(name, c.width / 2, 76, c.width - 68);
+  ctx.fillStyle = '#1e3a8a';
+  ctx.font = '600 38px Inter, Segoe UI, sans-serif';
+  ctx.fillText(dimsText, c.width / 2, 128, c.width - 68);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  const planeW = Math.min(Math.max(1.1, maxW * 0.62), 2.5);
+  const planeH = planeW * (c.height / c.width);
+  if (planeH > maxD * 0.65) {
+    const s = (maxD * 0.62) / planeH;
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(planeW * s, planeH * s),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false })
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(cx, y, cz);
+    return mesh;
+  }
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(planeW, planeH),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false })
+  );
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.set(cx, y, cz);
+  return mesh;
+}
+
 function addBox(group, w, h, d, cx, cy, cz, mat, castShadow = false, receiveShadow = true) {
   if (w <= 0.004 || h <= 0.004 || d <= 0.004) return null;
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
@@ -36,6 +118,17 @@ export function buildSiteAndPlot(sceneData, mats) {
 
   // Plot grass/lawn base
   addBox(group, pb.wM, 0.06, pb.dM, pb.cxM, -0.02, pb.czM, mats.get('lawn'), false, true);
+
+  // Real-world 1 m metric architectural ground grid (fixed spacing on EVERY plot so
+  // large plots like 55×70 visibly span far more squares than compact 30×50 plots!)
+  const gridSpanM = Math.ceil(Math.max(pb.wM, pb.dM) + 14);
+  const grid = new THREE.GridHelper(gridSpanM, gridSpanM, 0x94a3b8, 0xcbd5e1);
+  grid.position.set(0, -0.045, 0);
+  if (grid.material) {
+    const gm = Array.isArray(grid.material) ? grid.material : [grid.material];
+    for (const m of gm) { m.transparent = true; m.opacity = 0.4; }
+  }
+  group.add(grid);
 
   // Road strip with white dashed centerline
   addBox(group, rb.wM, 0.08, rb.dM, rb.cxM, -0.03, rb.czM, mats.get('road'), false, true);
@@ -202,14 +295,35 @@ export function buildFloorSlabsAndSurfaces(floorData, envelope, mats) {
     }
   }
 
-  // Room-specific floor tiles/wood (including merged seams filled seamlessly!)
+  // Room-specific floor tiles/wood scaled to TRUE real-world metric tile size!
+  // (So big rooms visibly contain far more tiles/planks than small rooms!)
   const tileT = 0.025;
   for (const p of floorData.parts) {
     const b = p.bounds;
     const mat = mats.getFloorMaterial(p.type);
-    // Slight padding on merged seams so zero thin sliver gap appears between merged wings
     const pad = p.mergeGroup ? 0.14 : 0.04;
-    addBox(surfaceGroup, b.wM + pad, tileT, b.dM + pad, b.cxM, yTop + tileT / 2, b.czM, mat, false, true);
+    const fw = b.wM + pad;
+    const fd = b.dM + pad;
+    const geo = new THREE.BoxGeometry(fw, tileT, fd);
+    scaleFloorTileUVs(geo, fw, fd, getTileSpanM(p.type));
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(b.cxM, yTop + tileT / 2, b.czM);
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    surfaceGroup.add(mesh);
+  }
+
+  // Subtle floor dimension decals matching the EXACT 2D plan clear dimensions
+  for (const rm of floorData.rooms || []) {
+    if (rm.type === 'passage' || rm.type === 'open_terrace') continue;
+    const primary = rm.parts.find((x) => !x.isExtension) || rm.parts[0];
+    if (!primary) continue;
+    const pb = primary.bounds;
+    const dimsText = rm.isMergedShape
+      ? `${Math.round(rm.areaSqFt)} sq ft`
+      : `${formatFtInShort(rm.bbox.wFt)} × ${formatFtInShort(rm.bbox.dFt)}`;
+    const lbl = makeFloorLabelMesh(rm.name, dimsText, pb.cxM, yTop + tileT + 0.008, pb.czM, pb.wM, pb.dM);
+    if (lbl) surfaceGroup.add(lbl);
   }
 
   return { slabGroup, surfaceGroup };
