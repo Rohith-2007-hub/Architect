@@ -470,13 +470,15 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
     const groupKey = room.mergeGroup ? `mg:${room.mergeGroup}` : `id:${room.id}`;
     const totalArea = mergedAreas.get(groupKey) || (room.w * room.h);
     const isMergedMulti = room.mergeGroup && fp.rooms.filter((x) => x.mergeGroup === room.mergeGroup).length > 1;
-    // Display exact room clear dims (or total combined area for merged L/T halls and unified Open Terrace!)
+    // Display exact room clear dims (for merged bedrooms, show MAIN W×D + total area instead of hiding dims!)
     const terraceArea = room.type === 'open_terrace' ? terraceCompInfo.anchors.get(room.id) : null;
     const dimStr = terraceArea != null
       ? formatArea(terraceArea, unit)
-      : isMergedMulti
-        ? `${formatArea(totalArea, unit)} total`
-        : formatDims(room.w, room.h, unit);
+      : isMergedMulti && room.isBedroom
+        ? `${formatDims(room.w, room.h, unit)} (${formatArea(totalArea, unit)})`
+        : isMergedMulti
+          ? `${formatArea(totalArea, unit)} total`
+          : formatDims(room.w, room.h, unit);
 
     if (room.type === 'staircase') {
       const isTopFloor = fp.floorIndex === candidate.floors.length - 1;
