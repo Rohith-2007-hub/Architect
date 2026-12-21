@@ -14,6 +14,7 @@ import {
   buildPlinth,
   buildFloorSlabsAndSurfaces,
   buildFloorCeilingAndRoof,
+  scaleFloorTileUVs,
 } from './floorBuilder.js';
 import { buildExternalStaircase3D } from './staircaseBuilder.js';
 import { buildRoomFurnitureGroup } from './furnitureBuilder.js';
@@ -185,7 +186,14 @@ export function buildRoomIsolatedModel(sceneData, roomId, mats) {
     sub.receiveShadow = true;
     floorGroup.add(sub);
 
-    const tile = new THREE.Mesh(new THREE.BoxGeometry(b.wM + pad, 0.025, b.dM + pad), tileMat);
+    const fw = b.wM + pad;
+    const fd = b.dM + pad;
+    const tileGeo = new THREE.BoxGeometry(fw, 0.025, fd);
+    const tileSpan = (room.type === 'master_bedroom' || room.type === 'other_bedroom') ? 1.5
+      : (room.type === 'attached_bath' || room.type === 'common_bath') ? 0.9
+        : (room.type === 'kitchen' || room.type === 'utility') ? 1.0 : 1.2;
+    scaleFloorTileUVs(tileGeo, fw, fd, tileSpan);
+    const tile = new THREE.Mesh(tileGeo, tileMat);
     tile.position.set(b.cxM, room.baseElevM + 0.0125, b.czM);
     tile.receiveShadow = true;
     floorGroup.add(tile);

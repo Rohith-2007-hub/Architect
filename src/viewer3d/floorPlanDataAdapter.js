@@ -261,9 +261,18 @@ function extractNormalizedWalls(floorPlan, roomsById, originX, originZ, clearHei
     const wallRectFt = wallSegmentToRectFt(w);
     const heightFt = isParapet ? parapetHeightFt : clearHeightFt;
     const matched = matchingOpeningsForWall(w);
-    const normOps = matched
+    let normOps = matched
       .filter((op) => !(isParapet && (op.kind === 'window' || op.kind === 'ventilator')))
       .map((op) => normalizeOpening(op, rm?.type || 'living', wallRectFt, w.orientation, originX, originZ));
+
+    // Never allow a window or ventilator to overlap a door (e.g. main_door!) on the same wall
+    const doorSpans = normOps
+      .filter((op) => op.kind !== 'window' && op.kind !== 'ventilator')
+      .map((op) => [op.localStartM - 0.08, op.localEndM + 0.08]);
+    normOps = normOps.filter((op) => {
+      if (op.kind !== 'window' && op.kind !== 'ventilator') return true;
+      return !doorSpans.some(([d0, d1]) => Math.min(op.localEndM, d1) - Math.max(op.localStartM, d0) > 0.05);
+    });
 
     for (const no of normOps) pushOpening(w.id, no);
 
@@ -285,13 +294,32 @@ function extractNormalizedWalls(floorPlan, roomsById, originX, originZ, clearHei
     });
   }
 
-  // 2. Internal walls (suppress seam walls between same mergeGroup OR between two open_terrace cells!)
+  // 2. Internal walls:
+  //    - Suppress seam walls between same mergeGroup OR between two open_terrace cells.
+  //    - Suppress non-private open-plan walls across ALL 4 facings (dining, kitchen access, passage):
+  //      * Dining needs NO enclosing walls toward living, dining, kitchen, passage, or family lounge.
+  //      * Kitchen stays easily accessible without blocking walls/doors toward living/dining/passage.
+  //      * Passage stays open circulation with zero extra doors/arches toward living/dining/passage.
+  //    - Private rooms (bedrooms, baths, pooja, drawing, utility, open_terrace boundaries) ALWAYS keep full walls!
+  const OPEN_PLAN_TYPES = new Set(['living', 'dining', 'passage', 'family_lounge']);
+  const isOpenPlanSeam = (typeA, typeB) => {
+    if (!typeA || !typeB) return false;
+    if (typeA === 'dining' && (OPEN_PLAN_TYPES.has(typeB) || typeB === 'kitchen')) return true;
+    if (typeB === 'dining' && (OPEN_PLAN_TYPES.has(typeA) || typeA === 'kitchen')) return true;
+    if (typeA === 'kitchen' && OPEN_PLAN_TYPES.has(typeB)) return true;
+    if (typeB === 'kitchen' && OPEN_PLAN_TYPES.has(typeA)) return true;
+    if (typeA === 'passage' && OPEN_PLAN_TYPES.has(typeB)) return true;
+    if (typeB === 'passage' && OPEN_PLAN_TYPES.has(typeA)) return true;
+    return false;
+  };
+
   for (const w of conn.internalWalls || []) {
     const a = roomsById.get(w.roomA);
     const b = roomsById.get(w.roomB);
     const sameMerge = Boolean(a?.mergeGroup && b?.mergeGroup && a.mergeGroup === b.mergeGroup);
     const bothTerrace = a?.type === 'open_terrace' && b?.type === 'open_terrace';
-    if (sameMerge || bothTerrace) continue;
+    const openSeam = isOpenPlanSeam(a?.type, b?.type);
+    if (sameMerge || bothTerrace || openSeam) continue;
 
     const wallRectFt = wallSegmentToRectFt(w);
     const matched = matchingOpeningsForWall(w);
@@ -322,6 +350,189 @@ function extractNormalizedWalls(floorPlan, roomsById, originX, originZ, clearHei
   }
 
   return walls;
+}
+
+/**
+ * Ensure no `tv_unit` floats in front of a suppressed open-plan wall or archway.
+ * If its backing wall was removed or overlapped by an opening, automatically relocate
+ * the TV unit flush against the best solid wall segment of the same room (never floating!).
+ */
+function relocateFloatingTvUnits(logicalRooms) {
+  const rangesOverlap = (a0, a1, b0, b1, pad = 0.05) =>
+    Math.min(a1, b1) - Math.max(a0, b0) > pad;
+
+  const findSolidRuns = (wall, roomBox) => {
+    const isH = wall.orientation === 'h';
+    const w0 = isH ? Math.max(wall.bounds.minXM, roomBox.minXM + 0.05) : Math.max(wall.bounds.minZM, roomBox.minZM + 0.05);
+    const w1 = isH ? Math.min(wall.bounds.maxXM, roomBox.maxXM - 0.05) : Math.min(wall.bounds.maxZM, roomBox.maxZM - 0.05);
+    if (w1 - w0 < 0.7) return [];
+
+    // Subtract openings (doors, arches, full windows) to obtain truly solid wall spans
+    const blocked = (wall.openings || []).map((op) => {
+      const half = op.widthM / 2 + 0.12;
+      const c = isH ? op.cxM : op.czM;
+      return [c - half, c + half];
+    }).sort((a, b) => a[0] - b[0]);
+
+    const runs = [];
+    let cur = w0;
+    for (const [b0, b1] of blocked) {
+      if (b0 > cur + 0.35) runs.push([cur, Math.min(b0, w1)]);
+      cur = Math.max(cur, b1);
+    }
+    if (w1 > cur + 0.35) runs.push([cur, w1]);
+    return runs;
+  };
+
+  const getWallSideForRoom = (wall, roomBox) => {
+    if (wall.orientation === 'h') {
+      return wall.bounds.czM < roomBox.czM ? 'north' : 'south';
+    }
+    return wall.bounds.cxM < roomBox.cxM ? 'west' : 'east';
+  };
+
+  const isBackedBySolidWall = (item, walls, roomBox) => {
+    const b = item.bounds;
+    const isH = b.wM >= b.dM;
+    for (const w of walls) {
+      if (w.isParapet || w.orientation !== (isH ? 'h' : 'v')) continue;
+      const dist = isH
+        ? Math.min(Math.abs(b.minZM - w.bounds.maxZM), Math.abs(b.maxZM - w.bounds.minZM), Math.abs(b.czM - w.bounds.czM))
+        : Math.min(Math.abs(b.minXM - w.bounds.maxXM), Math.abs(b.maxXM - w.bounds.minXM), Math.abs(b.cxM - w.bounds.cxM));
+      if (dist > 0.36) continue;
+      const runs = findSolidRuns(w, roomBox);
+      const i0 = isH ? b.minXM : b.minZM;
+      const i1 = isH ? b.maxXM : b.maxZM;
+      for (const [r0, r1] of runs) {
+        if (Math.min(i1, r1) - Math.max(i0, r0) >= (i1 - i0) * 0.72) {
+          return { wall: w, side: getWallSideForRoom(w, roomBox) };
+        }
+      }
+    }
+    return null;
+  };
+
+  for (const room of logicalRooms) {
+    const sofas = room.furniture.filter((f) => f.kind === 'sofa');
+    const mainSofa = sofas[0] || null;
+    const others = room.furniture.filter((f) => f.kind !== 'tv_unit');
+
+    for (const item of room.furniture) {
+      if (item.kind !== 'tv_unit') continue;
+      const backed = isBackedBySolidWall(item, room.walls, room.bbox);
+      if (backed) {
+        item.side = backed.side;
+        item.mountedOnSolidWall = true;
+        continue;
+      }
+
+      // Search all solid wall spans touching this room (including wing parts!)
+      const consoleLen = Math.min(1.55, Math.max(1.05, Math.max(item.bounds.wM, item.bounds.dM)));
+      const consoleDepth = 0.38;
+      const candidates = [];
+
+      for (const w of room.walls) {
+        if (w.isParapet) continue;
+        // Pick the room part actually adjacent to this wall
+        const part = room.parts.find((p) => w.roomIds.includes(p.id));
+        if (!part) continue;
+        const pb = part.bounds;
+        const isH = w.orientation === 'h';
+        const side = getWallSideForRoom(w, pb);
+        const runs = findSolidRuns(w, pb);
+
+        for (const [r0, r1] of runs) {
+          const runLen = r1 - r0;
+          if (runLen < Math.min(consoleLen, 0.95)) continue;
+          const useLen = Math.min(consoleLen, runLen - 0.1);
+          // Evaluate 3 candidate positions along this run (center, start, end)
+          const positions = runLen > useLen + 0.5
+            ? [(r0 + r1) / 2, r0 + useLen / 2 + 0.08, r1 - useLen / 2 - 0.08]
+            : [(r0 + r1) / 2];
+
+          for (const mid of positions) {
+            let cxM;
+            let czM;
+            let wM;
+            let dM;
+            if (isH) {
+              wM = useLen;
+              dM = consoleDepth;
+              cxM = mid;
+              czM = side === 'north'
+                ? w.bounds.maxZM + dM / 2 + 0.03
+                : w.bounds.minZM - dM / 2 - 0.03;
+              // Ensure it lies strictly inside this room part
+              if (czM - dM / 2 < pb.minZM + 0.01 || czM + dM / 2 > pb.maxZM - 0.01) continue;
+            } else {
+              wM = consoleDepth;
+              dM = useLen;
+              czM = mid;
+              cxM = side === 'west'
+                ? w.bounds.maxXM + wM / 2 + 0.03
+                : w.bounds.minXM - wM / 2 - 0.03;
+              if (cxM - wM / 2 < pb.minXM + 0.01 || cxM + wM / 2 > pb.maxXM - 0.01) continue;
+            }
+
+            const minXM = cxM - wM / 2;
+            const maxXM = cxM + wM / 2;
+            const minZM = czM - dM / 2;
+            const maxZM = czM + dM / 2;
+
+            // Avoid colliding with sofa / wardrobe / altar / other furniture
+            let clashes = false;
+            for (const o of others) {
+              if (rangesOverlap(minXM, maxXM, o.bounds.minXM, o.bounds.maxXM, 0.05)
+                && rangesOverlap(minZM, maxZM, o.bounds.minZM, o.bounds.maxZM, 0.05)) {
+                clashes = true;
+                break;
+              }
+            }
+            if (clashes) continue;
+
+            // Score: strongly prefer opposite wall from main sofa, then clean long wall, avoid tiny edges
+            let score = runLen * 10;
+            if (mainSofa) {
+              const oppMap = { north: 'south', south: 'north', east: 'west', west: 'east' };
+              if (side === oppMap[mainSofa.side]) score += 45;
+              else if (side !== mainSofa.side) score += 20;
+              // Closer alignment to sofa centerline
+              const dAlign = isH
+                ? Math.abs(cxM - mainSofa.bounds.cxM)
+                : Math.abs(czM - mainSofa.bounds.czM);
+              score -= dAlign * 4;
+            }
+            if (w.kind === 'internal') score += 8; // interior wall avoids exterior glare
+            if (useLen >= 1.25) score += 12;
+            candidates.push({ score, side, wM, dM, cxM, czM, minXM, maxXM, minZM, maxZM });
+          }
+        }
+      }
+
+      if (candidates.length > 0) {
+        candidates.sort((a, b) => b.score - a.score);
+        const best = candidates[0];
+        item.side = best.side;
+        item.mountedOnSolidWall = true;
+        item.needsStandPanel = false;
+        item.bounds = {
+          ...item.bounds,
+          wM: round(best.wM, 4),
+          dM: round(best.dM, 4),
+          cxM: round(best.cxM, 4),
+          czM: round(best.czM, 4),
+          minXM: round(best.minXM, 4),
+          maxXM: round(best.maxXM, 4),
+          minZM: round(best.minZM, 4),
+          maxZM: round(best.maxZM, 4),
+        };
+      } else {
+        // Fallback: floor-anchored sleek wooden TV console divider so it never floats!
+        item.mountedOnSolidWall = false;
+        item.needsStandPanel = true;
+      }
+    }
+  }
 }
 
 /**
@@ -373,7 +584,12 @@ function extractExternalStair(extStair, floorCount, originX, originZ, baseElevFt
     wallThicknessM: round(ftToM(extStair.wallThickness || 0.5), 4),
     outerBounds: rectFtTo3D(extStair.rect, originX, originZ),
     innerBounds: rectFtTo3D(extStair.innerRect, originX, originZ),
-    sharedEdge: extStair.sharedEdge ? { ...extStair.sharedEdge } : null,
+    sharedEdge: extStair.sharedEdge ? {
+      ...extStair.sharedEdge,
+      wallPosM: round(ftToM(extStair.sharedEdge.wallPos - (extStair.sharedEdge.orientation === 'v' ? originX : originZ)), 4),
+      startM: round(ftToM(extStair.sharedEdge.start - (extStair.sharedEdge.orientation === 'v' ? originZ : originX)), 4),
+      endM: round(ftToM(extStair.sharedEdge.end - (extStair.sharedEdge.orientation === 'v' ? originZ : originX)), 4),
+    } : null,
     entryEdge: si.entryEdge ? { ...si.entryEdge } : null,
     risers: si.risers || STAIR_CONFIG.preferredRisers,
     riserHeightM: round(ftToM(ARCH_CONSTANTS_FT.floorToFloor / (si.risers || STAIR_CONFIG.preferredRisers)), 4),
@@ -542,6 +758,9 @@ export function adaptFloorPlanTo3D(candidate) {
         allLogicalRooms.push(lr);
       }
     }
+
+    // Relocate any TV unit that would otherwise float across a suppressed open-plan wall/archway!
+    relocateFloatingTvUnits(logicalRooms);
 
     // All doors & windows on this floor
     const doors = [];
