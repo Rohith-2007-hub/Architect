@@ -144,6 +144,14 @@ export function validatePlanGeometry(candidate) {
           });
         }
       }
+      if (r.type === 'drawing' && !r.isExtension && (r.w > 9.05 || r.h > 9.05)) {
+        hardFailures.push({
+          code: 'DRAWING_TOO_LARGE',
+          roomId: r.id,
+          floor: fp.floorIndex,
+          message: `Drawing room (${roundFt(r.w, 2)}'×${roundFt(r.h, 2)}') exceeds maximum 9'×9'.`,
+        });
+      }
       roomAreaSum += r.w * r.h;
 
       // Check architectural proportions to prevent tunnel rooms/baths (skip seamless wing sub-rects & unified open terrace bays)

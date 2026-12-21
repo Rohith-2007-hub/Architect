@@ -129,12 +129,19 @@ export function evaluateFloorVastu(floorPlan, plotGeom, isGroundFloor = true, ex
     }
 
     // 2. Pooja room — MANDATORY NE corner when selected on ground floor
+    //    (On West-facing plots where the rear-left NE corner is given to a bigger Bedroom 2
+    //    sharing a common wall with Kitchen, a North-exterior-wall Pooja placed directly
+    //    in front of Bedroom 2 facing East is accepted with an explicit soft-rule deviation!)
     if (room.type === 'pooja' && isGroundFloor) {
       const neRatio = getZoneOverlapRatio(room, 'NE', envBounds);
       const inNeCorner = (edges.east && edges.north) || (quadrant === 'NE' && neRatio >= 0.5 && (edges.east || edges.north));
+      const inWestNorthFrontOfBed = plotGeom.facing === 'west'
+        && edges.north
+        && (cy < envBounds.y + envBounds.h * 0.5)
+        && (cx >= envBounds.x + envBounds.w * 0.20);
       totalWeight += 25;
 
-      if (!inNeCorner || !(edges.east || edges.north)) {
+      if ((!inNeCorner && !inWestNorthFrontOfBed) || !(edges.east || edges.north)) {
         hardFailures.push({
           code: 'POOJA_NOT_IN_NE',
           roomId: room.id,
@@ -142,7 +149,7 @@ export function evaluateFloorVastu(floorPlan, plotGeom, isGroundFloor = true, ex
           message: `Pooja room is in ${zone} (quadrant ${quadrant}), not in the required Northeast corner.`,
         });
         item.status = 'hard_fail';
-      } else {
+      } else if (inNeCorner) {
         const eastPrefBonus = edges.east ? 25 : 20;
         weightedPoints += eastPrefBonus;
         if (!edges.east) {
@@ -152,6 +159,13 @@ export function evaluateFloorVastu(floorPlan, plotGeom, isGroundFloor = true, ex
             message: 'Pooja room is in NE zone but not along the preferred Eastern edge.',
           });
         }
+      } else {
+        weightedPoints += 19;
+        deviations.push({
+          roomId: room.id,
+          floor: floorPlan.floorIndex,
+          message: 'Pooja sits on the North exterior wall directly in front of rear-left Bedroom 2 (East-facing) rather than behind the bedroom at the rear wall.',
+        });
       }
       details.push(item);
       continue;

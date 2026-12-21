@@ -356,10 +356,12 @@ function classifyConnection(roomA, roomB, isUpperFloor = false) {
   }
   if (has('family_lounge') && has('passage')) return { kind: 'open_arch', width: 3.0, swingInto: null, priority: 98 };
 
-  // Bedrooms connect to passage, living, dining, family_lounge (NEVER another bedroom or kitchen/bath)
-  if (roomA.isBedroom || roomB.isBedroom) {
-    if (roomA.isBedroom && roomB.isBedroom) return null;
-    const bed = roomA.isBedroom ? roomA : roomB;
+  // Bedrooms (including seamless merged bedroom entry alcoves!) connect to passage, living, dining, family_lounge
+  // (NEVER another bedroom or kitchen/bath)
+  const isBedLike = (rm) => rm.isBedroom || (rm.isExtension && ['master_bedroom', 'other_bedroom'].includes(rm.type));
+  if (isBedLike(roomA) || isBedLike(roomB)) {
+    if (isBedLike(roomA) && isBedLike(roomB)) return null;
+    const bed = isBedLike(roomA) ? roomA : roomB;
     const other = bed === roomA ? roomB : roomA;
     if (other.type === 'passage') {
       return { kind: 'door', width: ENTRANCE_CONFIG.internalDoorWidthFt, swingInto: bed.id, priority: 96 };
@@ -367,11 +369,12 @@ function classifyConnection(roomA, roomB, isUpperFloor = false) {
     if (other.type === 'family_lounge') {
       return { kind: 'door', width: ENTRANCE_CONFIG.internalDoorWidthFt, swingInto: bed.id, priority: 94 };
     }
-    if (other.type === 'dining') {
-      return { kind: 'door', width: ENTRANCE_CONFIG.internalDoorWidthFt, swingInto: bed.id, priority: 68 };
-    }
     if (other.type === 'living') {
-      return { kind: 'door', width: ENTRANCE_CONFIG.internalDoorWidthFt, swingInto: bed.id, priority: 60 };
+      return { kind: 'door', width: ENTRANCE_CONFIG.internalDoorWidthFt, swingInto: bed.id, priority: bed.isExtension ? 86 : 60 };
+    }
+    if (other.type === 'dining') {
+      if (bed.isExtension) return null; // never use a bedroom entry alcove as a pass-through to Dining!
+      return { kind: 'door', width: ENTRANCE_CONFIG.internalDoorWidthFt, swingInto: bed.id, priority: 68 };
     }
     return null;
   }
@@ -1043,6 +1046,12 @@ function hasKitchenDining(doors, roomsById) {
 }
 
 function pickOffsetPreference(cand, existingDoors, roomsById) {
+  // Keep Master Bedroom door away from main entrance (place toward the interior/rear end of wall!)
+  const isMasterLiving = (cand.a.type === 'master_bedroom' && cand.b.type === 'living')
+    || (cand.b.type === 'master_bedroom' && cand.a.type === 'living');
+  if (isMasterLiving) {
+    return 'end';
+  }
   // If bedroom or bath, prefer corner-side offset for better wall space for beds/fixtures
   if (cand.a.isBedroom || cand.b.isBedroom || cand.a.type === 'pooja' || cand.b.type === 'pooja') {
     return 'start';

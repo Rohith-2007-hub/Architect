@@ -73,12 +73,7 @@ export function computeFunctionalDepthRange(roomType, assignedWidthFt = 10, opti
       return { min: roundHalf(min), preferred: roundHalf(preferred), max: roundHalf(max) };
     }
     case 'drawing': {
-      const sofa = spec.items.find((i) => i.id === 'sofa_main');
-      const coffee = spec.items.find((i) => i.id === 'coffee');
-      const min = Math.max(sofa.d + coffee.d + spec.minWalkAisle + DOOR_CLEARANCE_DEPTH - 0.5, 9.0);
-      const preferred = Math.max(min + 2.0, 11.5);
-      const max = preferred + DEPTH_POLICY.drawingMaxExtraFt;
-      return { min: roundHalf(min), preferred: roundHalf(preferred), max: roundHalf(max) };
+      return { min: 7.0, preferred: 8.5, max: 9.0 };
     }
     case 'dining': {
       const t4 = spec.items.find((i) => i.id === 'table_4');

@@ -48,12 +48,12 @@ export const FURNITURE_SPECS = Object.freeze({
   }),
   drawing: Object.freeze({
     items: Object.freeze([
-      { id: 'sofa_main', label: 'Sofa',        w: 6.0, d: 2.6, required: true },
-      { id: 'chair_1',   label: 'Accent Chair', w: 2.25, d: 2.25, required: false },
-      { id: 'coffee',    label: 'Coffee Table', w: 3.0, d: 1.75, required: true },
-      { id: 'side_cons', label: 'Console',     w: 3.5, d: 1.25, required: false },
+      { id: 'sofa_main', label: 'Sofa',        w: 5.25, d: 2.35, required: true },
+      { id: 'chair_1',   label: 'Accent Chair', w: 2.1, d: 2.1, required: false },
+      { id: 'coffee',    label: 'Coffee Table', w: 2.6, d: 1.5, required: true },
+      { id: 'side_cons', label: 'Console',     w: 3.0, d: 1.15, required: false },
     ]),
-    minWalkAisle: 2.5,
+    minWalkAisle: 2.0,
   }),
   dining: Object.freeze({
     items: Object.freeze([
