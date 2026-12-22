@@ -179,10 +179,11 @@ function subdivideUnitZone(plotGeom, zoneUv, unitSpec, floorIdx, prefs = {}) {
   const rooms = [];
   const uType = unitSpec.unitType;
   const aspect = zoneUv.dv / Math.max(1, zoneUv.du); // > 1 means taller (front-to-back) wing
-  const isDeepWing = aspect >= 1.35;
+  const isDeepWing = aspect >= 1.35 && zoneUv.du <= 22.0;
   const bathSideLeft = unitSpec.unitIndex % 2 === 0; // mirror left/right units symmetrically!
   const allowBalcony = prefs.wantBalcony !== false;
   const allowUtility = prefs.wantUtility !== false;
+  const putLivingAtRear = Boolean(prefs.putLivingAtRear);
 
   const pushRoom = (rect, localId, name, type, isBedroom = false) => {
     rooms.push(makeRoomUv(plotGeom, rect, {
@@ -315,18 +316,31 @@ function subdivideUnitZone(plotGeom, zoneUv, unitSpec, floorIdx, prefs = {}) {
         pushRoom(mB, 'att_bath', 'Att. Bath', 'attached_bath');
       }
     } else {
-      // Wide/square 2BHK
-      const [pubBand, privBand] = splitV(zoneUv, [0.46, 0.54]);
+      // Wide/square 2BHK (flip pubBand to rear edge touching pathway when putLivingAtRear!)
+      const [firstBand, secondBand] = splitV(zoneUv, putLivingAtRear ? [0.54, 0.46] : [0.46, 0.54]);
+      const pubBand = putLivingAtRear ? secondBand : firstBand;
+      const privBand = putLivingAtRear ? firstBand : secondBand;
       const [livRect, kRect] = splitUClamp(pubBand, pubBand.du * 0.34, 7.0, 10.5, false);
-      const [mSuite, b2Suite] = splitU(privBand, [0.52, 0.48]);
-      const [mBed, mBath] = splitVClamp(mSuite, 5.5, 4.2, 6.8, false);
-      const [b2, cBath] = splitVClamp(b2Suite, 5.5, 4.2, 6.8, false);
       pushRoom(livRect, 'living', 'Living Hall', 'living');
       pushRoom(kRect, 'kitchen', 'Kitchen', 'kitchen');
-      pushRoom(mBed, 'bed1', 'Master Bed', 'master_bedroom', true);
-      pushRoom(mBath, 'att_bath', 'Att. Bath', 'attached_bath');
-      pushRoom(b2, 'bed2', 'Bedroom 2', 'other_bedroom', true);
-      pushRoom(cBath, 'bath', 'Common Bath', 'common_bath');
+      const [mSuite, b2Suite] = splitU(privBand, [0.52, 0.48]);
+      if (putLivingAtRear) {
+        // Put compact baths at the outer top edge (first 4.5–5.5 ft), spacious bedrooms below!
+        const [mBath, mBed] = splitVClamp(mSuite, 5.0, 4.2, 5.8, true);
+        const [cBath, b2] = splitVClamp(b2Suite, 5.0, 4.2, 5.8, true);
+        pushRoom(mBath, 'att_bath', 'Att. Bath', 'attached_bath');
+        pushRoom(mBed, 'bed1', 'Master Bed', 'master_bedroom', true);
+        pushRoom(cBath, 'bath', 'Common Bath', 'common_bath');
+        pushRoom(b2, 'bed2', 'Bedroom 2', 'other_bedroom', true);
+      } else {
+        // Put spacious bedrooms first, compact baths (4.2–5.8 ft) at the bottom edge!
+        const [mBed, mBath] = splitVClamp(mSuite, 5.0, 4.2, 5.8, false);
+        const [b2, cBath] = splitVClamp(b2Suite, 5.0, 4.2, 5.8, false);
+        pushRoom(mBed, 'bed1', 'Master Bed', 'master_bedroom', true);
+        pushRoom(mBath, 'att_bath', 'Att. Bath', 'attached_bath');
+        pushRoom(b2, 'bed2', 'Bedroom 2', 'other_bedroom', true);
+        pushRoom(cBath, 'bath', 'Common Bath', 'common_bath');
+      }
     }
   } else {
     // 3BHK: Living & Dining + Kitchen | Master Bed + Att. Bath + Bedroom 2 | Bedroom 3 + Common Bath
@@ -567,17 +581,30 @@ function buildRentalFloorConnectivity(floorPlan, plotGeom, input, externalStair)
       }
     }
 
+    // Allow non-bathroom preferred entry; only fall back if strictly needed
     if (!unitHasEntry) {
+      const rankEntryRoom = (r) => {
+        if (!r) return -1;
+        if (r.type === 'living') return 5;
+        if (r.type === 'dining') return 4;
+        if (r.type === 'open_terrace') return 3;
+        if (r.isBedroom) return 2;
+        if (r.type === 'kitchen' || r.type === 'utility') return 1;
+        return 0; // avoid bathroom doors, keep as last-resort only for compact rear_common
+      };
       const entryWalls = internalWalls
         .filter((w) => {
           const a = roomsById.get(w.roomA);
           const b = roomsById.get(w.roomB);
-          return ((a?.unitId === unit.unitId && b?.isCommon) || (b?.unitId === unit.unitId && a?.isCommon)) && w.length >= 2.4;
+          const unitRoom = a?.unitId === unit.unitId ? a : b?.unitId === unit.unitId ? b : null;
+          const isPair = ((a?.unitId === unit.unitId && b?.isCommon) || (b?.unitId === unit.unitId && a?.isCommon));
+          return isPair && rankEntryRoom(unitRoom) >= 0 && w.length >= 2.4;
         })
         .sort((w1, w2) => {
-          const r1Living = w1.roomA === unitLiving.id || w1.roomB === unitLiving.id ? 1 : 0;
-          const r2Living = w2.roomA === unitLiving.id || w2.roomB === unitLiving.id ? 1 : 0;
-          if (r2Living !== r1Living) return r2Living - r1Living;
+          const r1 = roomsById.get(w1.roomA)?.unitId === unit.unitId ? roomsById.get(w1.roomA) : roomsById.get(w1.roomB);
+          const r2 = roomsById.get(w2.roomA)?.unitId === unit.unitId ? roomsById.get(w2.roomA) : roomsById.get(w2.roomB);
+          const diff = rankEntryRoom(r2) - rankEntryRoom(r1);
+          if (diff !== 0) return diff;
           return w2.length - w1.length;
         });
       if (entryWalls.length > 0) {
@@ -699,57 +726,64 @@ function buildFloorRoomsAndUnits(plotGeom, floorCfg, innerUv, input, variantSpec
     return { rooms: [...u0.rooms, ...u1.rooms], units: [u0, u1] };
   }
 
-  // Case A: Central Longitudinal Corridor Spine (default for 2 & 4 units with external stair!)
+  // Case A: Authentic Indian Front-House + Back-House with LEFT-SIDE walkthrough (ZERO middle corridor!)
+  //   - Side walkthrough runs along the LEFT edge directly beside the flush external staircase.
+  //   - Front House (A1/B1) gets a direct FRONT entrance (facing the road on Ground Floor) or side corner entrance.
+  //   - Back House (A2/B2) gets a direct SIDE entrance off the left-side walkthrough.
+  //   - Solid demising wall directly separates Front House and Back House (no middle corridor!).
   if (extStairActive && (nUnits === 2 || nUnits === 4) && variantSpec.unitLayout !== 'front_rear') {
-    const netSides = innerUv.du - corrW - 2 * INT_WALL;
+    const netDepth = innerUv.dv - INT_WALL;
     const weights = nUnits === 2
       ? [UNIT_TYPE_SPECS[floorCfg.units[0].unitType].weight, UNIT_TYPE_SPECS[floorCfg.units[1].unitType].weight]
       : [
-          UNIT_TYPE_SPECS[floorCfg.units[0].unitType].weight + UNIT_TYPE_SPECS[floorCfg.units[2].unitType].weight,
-          UNIT_TYPE_SPECS[floorCfg.units[1].unitType].weight + UNIT_TYPE_SPECS[floorCfg.units[3].unitType].weight,
+          UNIT_TYPE_SPECS[floorCfg.units[0].unitType].weight + UNIT_TYPE_SPECS[floorCfg.units[1].unitType].weight,
+          UNIT_TYPE_SPECS[floorCfg.units[2].unitType].weight + UNIT_TYPE_SPECS[floorCfg.units[3].unitType].weight,
         ];
-    const leftDu = roundFt(clamp(netSides * (weights[0] / (weights[0] + weights[1])), 10.5, netSides - 10.5), 3);
-    const rightDu = roundFt(netSides - leftDu, 3);
-    if (leftDu < 10 || rightDu < 10) return null;
+    const frontDv = roundFt(clamp(netDepth * (weights[0] / (weights[0] + weights[1])), 12.0, netDepth - 12.0), 3);
+    const backDv = roundFt(netDepth - frontDv, 3);
+    if (frontDv < 11.0 || backDv < 11.0) return null;
 
-    const corrU = roundFt(innerUv.u + leftDu + INT_WALL, 3);
+    const unitU = roundFt(innerUv.u + corrW + INT_WALL, 3);
+    const unitDu = roundFt(innerUv.du - corrW - INT_WALL, 3);
+    if (unitDu < 11.0) return null;
+
+    // Left-side walkthrough (with aligned Lift tucked at the rear end when Lift is enabled)
     if (useLift && innerUv.dv >= 18) {
       const liftD = 5.25;
-      const corrDv = roundFt(innerUv.dv - liftD - INT_WALL, 3);
-      rooms.push(makeRoomUv(plotGeom, { u: corrU, v: innerUv.v, du: corrW, dv: corrDv }, {
+      const walkDv = roundFt(innerUv.dv - liftD - INT_WALL, 3);
+      rooms.push(makeRoomUv(plotGeom, { u: innerUv.u, v: innerUv.v, du: corrW, dv: walkDv }, {
         id: `f${fi}_corridor`,
-        name: 'Common Corridor',
+        name: 'Side Walkthrough',
         type: 'passage',
         isCommon: true,
       }));
-      rooms.push(makeRoomUv(plotGeom, { u: corrU, v: roundFt(innerUv.v + corrDv + INT_WALL, 3), du: corrW, dv: liftD }, {
+      rooms.push(makeRoomUv(plotGeom, { u: innerUv.u, v: roundFt(innerUv.v + walkDv + INT_WALL, 3), du: corrW, dv: liftD }, {
         id: `f${fi}_lift`,
         name: 'Lift',
         type: 'lift',
         isCommon: true,
       }));
     } else {
-      const corrUv = { u: corrU, v: innerUv.v, du: corrW, dv: innerUv.dv };
-      rooms.push(makeRoomUv(plotGeom, corrUv, {
+      rooms.push(makeRoomUv(plotGeom, { u: innerUv.u, v: innerUv.v, du: corrW, dv: innerUv.dv }, {
         id: `f${fi}_corridor`,
-        name: 'Common Corridor',
+        name: 'Side Walkthrough',
         type: 'passage',
         isCommon: true,
       }));
     }
 
-    const leftZone = { u: innerUv.u, v: innerUv.v, du: leftDu, dv: innerUv.dv };
-    const rightZone = { u: roundFt(corrU + corrW + INT_WALL, 3), v: innerUv.v, du: rightDu, dv: innerUv.dv };
+    const frontZone = { u: unitU, v: innerUv.v, du: unitDu, dv: frontDv };
+    const backZone = { u: unitU, v: roundFt(innerUv.v + frontDv + INT_WALL, 3), du: unitDu, dv: backDv };
 
     if (nUnits === 2) {
-      const u0 = subdivideUnitZone(plotGeom, leftZone, floorCfg.units[0], fi, prefs);
-      const u1 = subdivideUnitZone(plotGeom, rightZone, floorCfg.units[1], fi, prefs);
+      const u0 = subdivideUnitZone(plotGeom, frontZone, floorCfg.units[0], fi, prefs);
+      const u1 = subdivideUnitZone(plotGeom, backZone, floorCfg.units[1], fi, prefs);
       units.push(u0, u1);
       rooms.push(...u0.rooms, ...u1.rooms);
     } else {
-      const [l0, l1] = splitV(leftZone, [UNIT_TYPE_SPECS[floorCfg.units[0].unitType].weight, UNIT_TYPE_SPECS[floorCfg.units[2].unitType].weight]);
-      const [r0, r1] = splitV(rightZone, [UNIT_TYPE_SPECS[floorCfg.units[1].unitType].weight, UNIT_TYPE_SPECS[floorCfg.units[3].unitType].weight]);
-      const zones = [l0, r0, l1, r1];
+      const [f0, f1] = splitU(frontZone, [UNIT_TYPE_SPECS[floorCfg.units[0].unitType].weight, UNIT_TYPE_SPECS[floorCfg.units[1].unitType].weight]);
+      const [b0, b1] = splitU(backZone, [UNIT_TYPE_SPECS[floorCfg.units[2].unitType].weight, UNIT_TYPE_SPECS[floorCfg.units[3].unitType].weight]);
+      const zones = [f0, f1, b0, b1];
       for (let i = 0; i < 4; i++) {
         const uObj = subdivideUnitZone(plotGeom, zones[i], floorCfg.units[i], fi, prefs);
         units.push(uObj);
@@ -958,12 +992,12 @@ function buildRentalCandidate(input, variantSpec) {
   const minRear = variantSpec.rearSetback ?? RENTAL_PLOT_LIMITS.minRearSetback;
   const stairDepthOut = extStairActive ? RENTAL_PLOT_LIMITS.minExternalStairDepth : 0;
 
-  // Prefer placing external common staircase on the LEFT SIDE wall (completely clear of the front facade!)
-  // Fall back to front-left corner only on narrower plots where side setback would squeeze interior width.
-  const canPlaceLeftSide = extStairActive && (plotWidth - (stairDepthOut + 2.0) - minSide - 2 * EXT_WALL) >= 25.5;
-  const sideU0 = canPlaceLeftSide ? roundFt(stairDepthOut + 2.0, 2) : minSide;
+  // In Indian apartment construction, the external common staircase sits FLUSH against the building wall
+  // with ZERO wasted dead gap outside the staircase footprint!
+  const canPlaceLeftSide = extStairActive && (plotWidth - stairDepthOut - minSide - 2 * EXT_WALL) >= 25.5;
+  const sideU0 = canPlaceLeftSide ? roundFt(stairDepthOut, 2) : minSide;
   const frontSetback = extStairActive
-    ? (canPlaceLeftSide ? (parking === 'bike' ? 4.0 : 5.5) : roundFt(stairDepthOut + 2.0, 2))
+    ? (canPlaceLeftSide ? (parking === 'bike' ? 4.0 : 5.5) : roundFt(stairDepthOut, 2))
     : variantSpec.frontSetback ?? (parking === 'bike' ? 4.0 : 5.5);
 
   const plotGeom = buildPlotGeometry(input, {
@@ -977,13 +1011,14 @@ function buildRentalCandidate(input, variantSpec) {
 
   const innerUv = plotGeom.innerUv;
 
-  // External staircase: LEFT SIDE wall (preferred) or front-left corner (never centered blocking the front facade!)
+  // External staircase: LEFT SIDE wall, aligned directly with the horizontal pathway between Front & Back houses!
   let externalStair = null;
   if (extStairActive) {
     if (canPlaceLeftSide) {
       const attachSide = plotGeom.sides.sideU0;
-      const sw = Math.min(11.0, Math.max(9.0, plotGeom.outerUv.dv - 4.0));
-      const startV = roundFt(plotGeom.outerUv.v + 2.0, 2);
+      const sw = Math.min(11.0, Math.max(9.0, plotGeom.outerUv.dv - 2.0));
+      const midV = roundFt(innerUv.v + innerUv.dv * 0.5, 2);
+      const startV = roundFt(clamp(midV - sw / 2, plotGeom.outerUv.v, plotGeom.outerUv.v + plotGeom.outerUv.dv - sw), 2);
       const stairUv = { u: plotGeom.outerUv.u - stairDepthOut, v: startV, du: stairDepthOut, dv: sw };
       const stairWorld = uvToWorldRect(stairUv.u, stairUv.v, stairUv.du, stairUv.dv, plotWidth, plotLength, facing);
       const startAlong = (attachSide === 'north' || attachSide === 'south') ? stairWorld.x : stairWorld.y;

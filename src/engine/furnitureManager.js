@@ -36,19 +36,38 @@ function getMergedSides(room, allRooms) {
  */
 function getRoomWallMeta(room, doors, windows, allRooms = []) {
   const blockedSides = new Set();
+  const doorCountBySide = new Map([['north', 0], ['south', 0], ['east', 0], ['west', 0]]);
   const doorSwings = [];
+  const doorZones = [];
   for (const d of doors) {
     if (d.roomA === room.id || d.roomB === room.id) {
+      let side = null;
       if (d.orientation === 'v') {
-        if (Math.abs(d.x - (room.x + room.w)) <= 0.15 || Math.abs(d.xEnd - (room.x + room.w)) <= 0.15) blockedSides.add('east');
-        else if (Math.abs(d.x - room.x) <= 0.15 || Math.abs(d.xEnd - room.x) <= 0.15) blockedSides.add('west');
+        if (Math.abs(d.x - (room.x + room.w)) <= 0.15 || Math.abs(d.xEnd - (room.x + room.w)) <= 0.15) side = 'east';
+        else if (Math.abs(d.x - room.x) <= 0.15 || Math.abs(d.xEnd - room.x) <= 0.15) side = 'west';
       } else {
-        if (Math.abs(d.y - (room.y + room.h)) <= 0.15 || Math.abs(d.yEnd - (room.y + room.h)) <= 0.15) blockedSides.add('south');
-        else if (Math.abs(d.y - room.y) <= 0.15 || Math.abs(d.yEnd - room.y) <= 0.15) blockedSides.add('north');
+        if (Math.abs(d.y - (room.y + room.h)) <= 0.15 || Math.abs(d.yEnd - (room.y + room.h)) <= 0.15) side = 'south';
+        else if (Math.abs(d.y - room.y) <= 0.15 || Math.abs(d.yEnd - room.y) <= 0.15) side = 'north';
+      }
+      if (side) {
+        blockedSides.add(side);
+        doorCountBySide.set(side, (doorCountBySide.get(side) || 0) + 1);
       }
       if (d.swingInto === room.id && d.swingRect) {
         doorSwings.push(d.swingRect);
+        doorZones.push(d.swingRect);
       }
+      // Reserve real clearance zone around every door opening (even when swingRect is absent)
+      const dx0 = d.x0 ?? d.x ?? 0;
+      const dx1 = d.x1 ?? d.xEnd ?? dx0;
+      const dy0 = d.y0 ?? d.y ?? 0;
+      const dy1 = d.y1 ?? d.yEnd ?? dy0;
+      doorZones.push({
+        x: Math.min(dx0, dx1) - 1.0,
+        y: Math.min(dy0, dy1) - 1.0,
+        w: Math.max(0.5, Math.abs(dx1 - dx0)) + 2.0,
+        h: Math.max(0.5, Math.abs(dy1 - dy0)) + 2.0,
+      });
     }
   }
   const windowSides = new Set();
@@ -56,7 +75,7 @@ function getRoomWallMeta(room, doors, windows, allRooms = []) {
     if (w.roomId === room.id) windowSides.add(w.side);
   }
   const mergedSides = getMergedSides(room, allRooms);
-  return { blockedSides, windowSides, doorSwings, mergedSides };
+  return { blockedSides, windowSides, doorCountBySide, doorSwings, doorZones, mergedSides };
 }
 
 function insideRoom(item, room, pad = 0.04) {
@@ -385,17 +404,23 @@ function placeSeatingRoom(room, spec, meta) {
       if (side === 'east')  return { side, x: room.x + room.w - tD - 0.15, y: room.y + (room.h - tW) / 2, w: tD, h: tW };
       return { side, x: room.x + 0.15, y: room.y + (room.h - tW) / 2, w: tD, h: tW };
     };
-    // Strictly never mount TV unit on an invisible open seam shared with another merged wing!
+    // Strictly never mount TV unit on an invisible open seam, on a wall with >= 2 doors (never between two doors!),
+    // or overlapping any door opening/clearance zone!
+    const doorCount = (s) => meta.doorCountBySide?.get(s) ?? (meta.blockedSides.has(s) ? 1 : 0);
     const tvSideOrder = [sofa.opp, ...['north', 'south', 'east', 'west'].filter((s) => s !== sofa.opp && s !== sofa.side)]
-      .filter((s) => !merged.has(s))
+      .filter((s) => !merged.has(s) && doorCount(s) < 2)
       .sort((a, b) => {
-        if (a === sofa.opp && !meta.blockedSides.has(a)) return -1;
-        if (b === sofa.opp && !meta.blockedSides.has(b)) return 1;
-        return (meta.blockedSides.has(a) ? 1 : 0) - (meta.blockedSides.has(b) ? 1 : 0);
+        const da = doorCount(a);
+        const db = doorCount(b);
+        if (da !== db) return da - db; // Always prefer a solid door-free wall!
+        if (a === sofa.opp) return -1;
+        if (b === sofa.opp) return 1;
+        return 0;
       });
+    const tvObstacles = [...obs, ...(meta.doorZones || [])];
     for (const side of tvSideOrder) {
       const tv = tvSideRect(side);
-      if (tv && insideRoom(tv, room, 0.1) && !overlapsAny(tv, obs, 0.15)) {
+      if (tv && insideRoom(tv, room, 0.1) && !overlapsAny(tv, tvObstacles, 0.15)) {
         items.push({ id: 'tv_unit', label: tvDef.label, kind: 'tv_unit', ...tv });
         obs.push(tv);
         break;
