@@ -22,6 +22,7 @@ import { getVastuZoneForPoint } from '../engine/directionMapper.js';
 import { renderFloorPlanSvg } from '../renderer/svgPlanRenderer.js';
 import { Viewer3DModal } from '../viewer3d/viewerUI.js';
 import { downloadFloorImagePng, downloadMultiFloorPdf } from './exportUtils.js';
+import { initPipelinePanel } from './pipelinePanel.js';
 
 const viewer3d = new Viewer3DModal();
 
@@ -755,3 +756,33 @@ els.btnView3d.addEventListener('click', () => {
 populateBhkDropdown(els.floors.value);
 updateBuildingTypeUi();
 runGeneration();
+
+// Initialize optional GenPlan-inspired Python pipeline panel (non-blocking)
+initPipelinePanel({
+  getActiveCandidate: () => state.lastResult?.candidates?.[state.selectedCandidateIdx] || state.lastResult?.candidates?.[0] || null,
+  applyParsedInput: (eng) => {
+    if (!eng) return;
+    if (eng.unit && els.unit) {
+      els.unit.value = eng.unit;
+      state.unit = eng.unit;
+    }
+    if (eng.plotWidth && els.plotWidth) els.plotWidth.value = eng.plotWidth;
+    if (eng.plotLength && els.plotLength) els.plotLength.value = eng.plotLength;
+    if (eng.facing) {
+      const radio = document.querySelector(`input[name="facing"][value="${eng.facing}"]`);
+      if (radio) radio.checked = true;
+    }
+    if (eng.buildingType && els.buildingType) {
+      els.buildingType.value = eng.buildingType;
+      updateBuildingTypeUi();
+    }
+    if (eng.floors && els.floors && eng.buildingType === 'individual') {
+      els.floors.value = eng.floors;
+      populateBhkDropdown(eng.floors, eng.bhk);
+    }
+    if (eng.parking && els.parking) els.parking.value = eng.parking;
+    if (els.hasPooja) els.hasPooja.checked = Boolean(eng.hasPooja);
+    if (els.hasDrawing) els.hasDrawing.checked = Boolean(eng.hasDrawing);
+    runGeneration();
+  },
+});

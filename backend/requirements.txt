@@ -1,0 +1,18 @@
+# Minimal, license-clean dependencies for HomePlanner generation backend
+# Note: Torch/diffusers are NOT required unless you explicitly enable local SDXL
+# on a CUDA/MPS GPU machine.
+
+fastapi>=0.115.0        # MIT
+uvicorn>=0.30.0         # BSD-3-Clause
+pydantic>=2.0.0         # MIT
+shapely>=2.0.0          # BSD-3-Clause
+numpy>=1.26.0           # BSD-3-Clause
+opencv-python>=4.9.0    # Apache-2.0
+python-multipart>=0.0.9 # Apache-2.0
+psutil>=5.9.0           # BSD-3-Clause (optional, for hardware RAM reporting)
+
+# Optional heavy dependencies (only for CUDA/MPS GPU machines):
+# diffusers>=0.30.0     # Apache-2.0
+# transformers>=4.40.0  # Apache-2.0
+# accelerate>=0.30.0    # Apache-2.0
+# ifcopenshell>=0.8.0   # LGPL-3.0 (optional BIM/IFC export)
