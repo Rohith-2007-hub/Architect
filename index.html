@@ -22,7 +22,14 @@
         <p class="subtitle">Constraint-based residential layout &amp; validation engine</p>
       </div>
     </div>
-    <div class="header-actions"></div>
+    <div class="header-actions">
+      <button id="btnOpenAiAssistant" class="btn btn-ai-header" type="button" aria-expanded="false" aria-controls="aiAssistantDrawer">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+        </svg>
+        <span>AI House Assistant</span>
+      </button>
+    </div>
   </header>
 
   <main class="workspace">
@@ -177,6 +184,8 @@
       </div>
     </aside>
   </main>
+
+  <aside id="aiAssistantDrawer" class="ai-drawer" aria-label="AI House Planning Assistant" hidden></aside>
 
   <footer class="app-footer">
     <span><strong>Note:</strong> Generated layouts follow the project's defined Vastu and geometric rules. Local municipal regulations, statutory setbacks, fire safety, and structural engineering must be verified separately prior to construction.</span>

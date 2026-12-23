@@ -1,0 +1,421 @@
+/**
+ * Vastu Floor Plan Studio — Unified Web & Secure AI Backend Server (§2, §3, §5, §12).
+ *
+ * Serves static frontend assets (strictly blocking secrets/server files)
+ * and runs all Gemini/Groq AI requests exclusively on the server side.
+ */
+
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+import { loadEnvFile } from './src/server/envLoader.js';
+import { getAiConfig } from './src/server/aiConfig.js';
+import {
+  classifyUserRequest,
+  sanitizePlanContext,
+  sanitizeHistory,
+  RateLimiter,
+  DuplicateRequestGuard,
+  PUBLIC_UNAVAILABLE_REPLY,
+  safeLogError,
+} from './src/server/securityGuard.js';
+import { buildAssistantSystemPrompt, buildAssistantUserPrompt } from './src/server/aiPromptBuilder.js';
+import { createProviderManager } from './src/server/providerManager.js';
+import {
+  evaluateModificationProposal,
+  applyModificationProposal,
+} from './src/engine/modificationPlanner.js';
+import { generateFloorPlans } from './src/engine/floorPlanEngine.js';
+
+const MIME_TYPES = Object.freeze({
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+});
+
+const ALLOWED_STATIC_ROOT_FILES = new Set(['/index.html', '/styles.css', '/src/main.js']);
+const ALLOWED_STATIC_PREFIXES = ['/src/ui/', '/src/engine/', '/src/renderer/', '/src/viewer3d/', '/src/vendor/'];
+
+function isAllowedStaticPath(urlPath) {
+  if (!urlPath || typeof urlPath !== 'string') return false;
+  if (urlPath.includes('..') || urlPath.includes('\0') || urlPath.includes('\\')) return false;
+  if (urlPath === '/') return true;
+  if (ALLOWED_STATIC_ROOT_FILES.has(urlPath)) return true;
+  return ALLOWED_STATIC_PREFIXES.some((pfx) => urlPath.startsWith(pfx));
+}
+
+function constantTimeTokenMatch(provided, expected) {
+  if (!provided || !expected) return false;
+  const a = Buffer.from(String(provided), 'utf8');
+  const b = Buffer.from(String(expected), 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function readJsonBody(req, maxBytes = 64 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    let settled = false;
+
+    req.on('data', (chunk) => {
+      if (settled) return;
+      total += chunk.length;
+      if (total > maxBytes) {
+        settled = true;
+        reject(Object.assign(new Error('Request body too large'), { statusCode: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        const parsed = raw.trim() ? JSON.parse(raw) : {};
+        resolve(parsed);
+      } catch {
+        reject(Object.assign(new Error('Invalid JSON payload'), { statusCode: 400 }));
+      }
+    });
+
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(Object.assign(err, { statusCode: 400 }));
+    });
+  });
+}
+
+function sendJson(res, statusCode, data, extraHeaders = {}) {
+  const body = JSON.stringify(data);
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'SAMEORIGIN',
+    'Referrer-Policy': 'no-referrer',
+    ...extraHeaders,
+  });
+  res.end(body);
+}
+
+export function createAppServer({
+  rootDir = process.cwd(),
+  getConfig = () => getAiConfig(process.env),
+  providerManager = createProviderManager({ getConfig }),
+  rateLimiter = null,
+  duplicateGuard = new DuplicateRequestGuard(),
+  engineFn = generateFloorPlans,
+} = {}) {
+  const cfgInit = getConfig();
+  const limiter = rateLimiter || new RateLimiter({
+    windowMs: cfgInit.rateLimitWindowMs,
+    maxRequests: cfgInit.rateLimitMaxRequests,
+  });
+  const systemPrompt = buildAssistantSystemPrompt();
+
+  const server = http.createServer(async (req, res) => {
+    const reqUrl = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    const pathname = decodeURIComponent(reqUrl.pathname);
+
+    try {
+      // Health check (contains zero secrets or internal config)
+      if (req.method === 'GET' && pathname === '/api/health') {
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      // Admin-only key connectivity status endpoint (§3)
+      if (req.method === 'POST' && pathname === '/api/ai/admin/status') {
+        const cfg = getConfig();
+        const headerToken = req.headers['x-admin-token']
+          || (String(req.headers.authorization || '').startsWith('Bearer ')
+            ? String(req.headers.authorization).slice(7).trim()
+            : '');
+
+        if (!cfg.keys.adminToken || !constantTimeTokenMatch(headerToken, cfg.keys.adminToken)) {
+          sendJson(res, 401, { ok: false, message: 'Administrator authorization required.' });
+          return;
+        }
+
+        const statuses = await providerManager.checkStatuses();
+        sendJson(res, 200, {
+          ok: true,
+          statuses: {
+            gemini: statuses.gemini,
+            groq: statuses.groq,
+          },
+          usage: statuses.usage,
+        });
+        return;
+      }
+
+      // AI Assistant Chat & Modification Planning Endpoint (§1–§7, §10, §12)
+      if (req.method === 'POST' && pathname === '/api/ai/chat') {
+        const cfg = getConfig();
+        const clientIp = req.socket?.remoteAddress || 'unknown';
+        const rl = limiter.check(clientIp);
+        if (!rl.allowed) {
+          providerManager.usage.blockedRateLimit += 1;
+          sendJson(
+            res,
+            429,
+            { ok: false, errorCode: 'RATE_LIMITED', reply: rl.reason },
+            { 'Retry-After': String(rl.retryAfterSec || 10) }
+          );
+          return;
+        }
+
+        const body = await readJsonBody(req, cfg.maxBodyBytes);
+        const planContext = sanitizePlanContext(body?.planContext);
+        const history = sanitizeHistory(body?.history, cfg.maxHistoryTurns);
+
+        const classification = classifyUserRequest({
+          message: body?.message,
+          history,
+          planContext,
+          maxInputChars: cfg.maxInputChars,
+        });
+
+        providerManager.usage.totalRequests += 1;
+
+        if (!classification.allowed) {
+          if (classification.category !== 'greeting') {
+            providerManager.usage.blockedPolicy += 1;
+          }
+          if (classification.category === 'prompt_injection' || classification.category === 'secret_extraction') {
+            limiter.recordStrike(clientIp);
+          }
+          sendJson(res, 200, {
+            ok: true,
+            intent: classification.category === 'greeting' ? 'answer_question' : 'out_of_scope',
+            reply: classification.reply,
+            modifications: [],
+            preview: null,
+            requires_clarification: false,
+            clarification_question: null,
+          });
+          return;
+        }
+
+        const historyTag = history.slice(-2).map((h) => `${h.role}:${h.content.slice(0, 40)}`).join('|');
+        const dedupeKey = duplicateGuard.makeKey(clientIp, planContext.planVersion, `${historyTag}|${classification.cleanMessage}`);
+        const cached = duplicateGuard.getCached(dedupeKey);
+        if (cached) {
+          providerManager.usage.cacheHits += 1;
+          sendJson(res, 200, cached);
+          return;
+        }
+
+        let pending = duplicateGuard.getInFlight(dedupeKey);
+        if (!pending) {
+          const userPrompt = buildAssistantUserPrompt(planContext, classification.cleanMessage);
+          pending = providerManager
+            .completeWithFallback({
+              systemPrompt,
+              userPrompt,
+              history,
+              planContext,
+            })
+            .finally(() => {
+              duplicateGuard.clearInFlight(dedupeKey);
+            });
+          duplicateGuard.setInFlight(dedupeKey, pending);
+        }
+
+        const aiRes = await pending;
+        if (!aiRes.ok) {
+          sendJson(res, 503, {
+            ok: false,
+            errorCode: 'AI_UNAVAILABLE',
+            reply: PUBLIC_UNAVAILABLE_REPLY,
+            modifications: [],
+            preview: null,
+          });
+          return;
+        }
+
+        let responsePayload = {
+          ok: true,
+          intent: aiRes.data.intent,
+          reply: aiRes.data.reply,
+          modifications: [],
+          preview: null,
+          requires_clarification: Boolean(aiRes.data.requires_clarification),
+          clarification_question: aiRes.data.clarification_question || null,
+        };
+
+        if (aiRes.data.intent === 'modify_floor_plan') {
+          const stubCandidate = {
+            strategyId: planContext.strategyId,
+            floors: [{ rooms: (planContext.rooms || []).map((r) => ({ id: r.id, name: r.name, type: r.type })) }],
+          };
+          const evalRes = evaluateModificationProposal({
+            currentInput: planContext.input,
+            currentCandidate: stubCandidate,
+            modifications: aiRes.data.modifications,
+            explanation: aiRes.data.explanation || aiRes.data.reply,
+          });
+
+          if (!evalRes.ok) {
+            responsePayload = {
+              ok: true,
+              intent: 'reject_constraint',
+              reply: evalRes.reason,
+              modifications: [],
+              preview: null,
+              requires_clarification: false,
+              clarification_question: null,
+            };
+          } else {
+            responsePayload.modifications = evalRes.preview.validatedModifications;
+            responsePayload.preview = evalRes.preview;
+          }
+        }
+
+        duplicateGuard.setCached(dedupeKey, responsePayload);
+        sendJson(res, 200, responsePayload);
+        return;
+      }
+
+      // Deterministic Confirmed Modification Application Endpoint (§6, §8, §9)
+      if (req.method === 'POST' && pathname === '/api/ai/apply') {
+        const cfg = getConfig();
+        const clientIp = req.socket?.remoteAddress || 'unknown';
+        const rl = limiter.check(clientIp);
+        if (!rl.allowed) {
+          sendJson(
+            res,
+            429,
+            { ok: false, applied: false, reason: rl.reason },
+            { 'Retry-After': String(rl.retryAfterSec || 10) }
+          );
+          return;
+        }
+
+        const body = await readJsonBody(req, cfg.maxBodyBytes * 2);
+        const currentInput = body?.currentInput;
+        const planContext = sanitizePlanContext(body?.planContext);
+        const modifications = body?.modifications;
+
+        if (!currentInput || typeof currentInput !== 'object') {
+          sendJson(res, 400, { ok: false, applied: false, reason: 'Missing current floor-plan input parameters.' });
+          return;
+        }
+
+        const stubCandidate = planContext.hasPlan
+          ? {
+              strategyId: planContext.strategyId,
+              plotGeom: { innerRect: { x: 0, y: 0, w: 10, h: 10 } },
+              floors: [
+                {
+                  rooms: (planContext.rooms || []).map((r) => ({
+                    id: r.id,
+                    name: r.name,
+                    type: r.type,
+                    x: 1,
+                    y: 1,
+                    w: r.wFt || 8,
+                    h: r.hFt || 8,
+                    areaSqFt: r.areaSqFt || (r.wFt || 8) * (r.hFt || 8),
+                  })),
+                },
+              ],
+            }
+          : null;
+
+        const appliedRes = applyModificationProposal({
+          currentInput,
+          currentCandidate: stubCandidate,
+          modifications,
+          engineFn,
+        });
+
+        sendJson(res, 200, appliedRes);
+        return;
+      }
+
+      // Block API verbs that don't match
+      if (pathname.startsWith('/api/')) {
+        sendJson(res, 404, { ok: false, message: 'API endpoint not found.' });
+        return;
+      }
+
+      // Static frontend asset serving (strict allowlist!)
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405);
+        res.end('Method not allowed');
+        return;
+      }
+
+      const relPath = pathname === '/' ? '/index.html' : pathname;
+      if (!isAllowedStaticPath(relPath)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+        return;
+      }
+
+      const resolvedRoot = path.resolve(rootDir);
+      const filePath = path.resolve(resolvedRoot, `.${relPath}`);
+      if (!filePath.startsWith(`${resolvedRoot}${path.sep}`) && filePath !== resolvedRoot) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+        return;
+      }
+
+      fs.readFile(filePath, (err, data) => {
+        if (err) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Not found');
+          return;
+        }
+        const ext = path.extname(filePath).toLowerCase();
+        res.writeHead(200, {
+          'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+          'Cache-Control': 'no-cache',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'SAMEORIGIN',
+          'Referrer-Policy': 'no-referrer',
+        });
+        if (req.method === 'HEAD') {
+          res.end();
+        } else {
+          res.end(data);
+        }
+      });
+    } catch (err) {
+      const code = err?.statusCode || 500;
+      if (code >= 500) safeLogError('HTTP handler', err);
+      sendJson(res, code, {
+        ok: false,
+        reply: code === 413 ? 'Request payload is too large.' : code === 400 ? 'Invalid request payload.' : PUBLIC_UNAVAILABLE_REPLY,
+      });
+    }
+  });
+
+  return server;
+}
+
+// Start HTTP listener when run directly as CLI entry (`node server.js`)
+const isDirectMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+if (isDirectMain) {
+  const rootDir = process.cwd();
+  loadEnvFile(rootDir);
+  const cfg = getAiConfig(process.env);
+  const server = createAppServer({ rootDir });
+  server.listen(cfg.port, cfg.host, () => {
+    console.log(`Vastu Floor Plan Studio running at http://${cfg.host}:${cfg.port}`);
+  });
+}

@@ -16,6 +16,7 @@ import { getVastuZoneForPoint } from '../engine/directionMapper.js';
 import { renderFloorPlanSvg } from '../renderer/svgPlanRenderer.js';
 import { Viewer3DModal } from '../viewer3d/viewerUI.js';
 import { downloadFloorImagePng, downloadMultiFloorPdf } from './exportUtils.js';
+import { initAiAssistant } from './aiAssistant.js';
 
 const viewer3d = new Viewer3DModal();
 
@@ -25,6 +26,9 @@ const state = {
   selectedFloorIdx: 0,
   zoom: 1,
   unit: 'ft',
+  planVersion: 0,
+  activeAiPreferences: null,
+  aiUndoStack: [],
 };
 
 const els = {
@@ -101,15 +105,192 @@ function readRawInput() {
     parking: els.parking.value,
     hasPooja: els.hasPooja.checked,
     hasDrawing: els.hasDrawing.checked,
+    ...(state.activeAiPreferences ? { aiPreferences: state.activeAiPreferences } : {}),
   };
 }
 
-function runGeneration() {
+function syncFormFromInput(inp) {
+  if (!inp) return;
+  if (inp.unit && ['ft', 'm', 'yd'].includes(inp.unit)) {
+    const prevUnit = els.unit.value;
+    els.unit.value = inp.unit;
+    state.unit = inp.unit;
+    if (prevUnit !== inp.unit) updateUnitHints(prevUnit, inp.unit);
+  }
+  if (Number.isFinite(Number(inp.plotWidth))) els.plotWidth.value = String(inp.plotWidth);
+  if (Number.isFinite(Number(inp.plotLength))) els.plotLength.value = String(inp.plotLength);
+  if (inp.facing) {
+    const radio = document.querySelector(`input[name="facing"][value="${inp.facing}"]`);
+    if (radio) radio.checked = true;
+  }
+  if (inp.buildingType) els.buildingType.value = inp.buildingType;
+  if (inp.floors) {
+    els.floors.value = inp.floors;
+    populateBhkDropdown(inp.floors, inp.bhk);
+  }
+  if (inp.bhk) els.bhk.value = String(inp.bhk);
+  if (inp.parking) els.parking.value = inp.parking;
+  if (typeof inp.hasPooja === 'boolean') els.hasPooja.checked = inp.hasPooja;
+  if (typeof inp.hasDrawing === 'boolean') els.hasDrawing.checked = inp.hasDrawing;
+}
+
+function buildCompactPlanContext() {
+  const res = state.lastResult;
+  const raw = readRawInput();
+  if (!res || !res.feasible || !res.candidates?.length) {
+    const inf = res?.infeasibility;
+    return {
+      feasible: false,
+      planVersion: state.planVersion,
+      input: raw,
+      infeasibility: inf ? {
+        summary: inf.summary,
+        conflicts: (inf.conflicts || []).slice(0, 5),
+        suggestions: (inf.suggestions || []).slice(0, 5),
+      } : null,
+      infeasibilitySummary: inf?.summary || res?.validationErrors?.map((e) => e.message).join(' ') || null,
+    };
+  }
+  const cand = res.candidates[state.selectedCandidateIdx] || res.candidates[0];
+  const env = cand.plotGeom?.innerRect;
+  const lrMap = {
+    south: { l: 'west', r: 'east' },
+    north: { l: 'east', r: 'west' },
+    east:  { l: 'south', r: 'north' },
+    west:  { l: 'north', r: 'south' },
+  };
+  const getSideSetbacks = (c) => {
+    const lr = lrMap[c.plotGeom.facing] || lrMap.south;
+    const card = c.plotGeom.setbacks.cardinal || {};
+    return {
+      left: card[lr.l] ?? c.plotGeom.setbacks.sideU0,
+      right: card[lr.r] ?? c.plotGeom.setbacks.sideU1,
+    };
+  };
+  const curSides = getSideSetbacks(cand);
+
+  // Sum L-shaped merged room areas cleanly so AI quotes exact total area shown in schedule
+  const mergedTotals = new Map();
+  const mergedCounts = new Map();
+  for (const fl of cand.floors) {
+    for (const r of fl.rooms) {
+      if (r.mergeGroup) {
+        mergedTotals.set(r.mergeGroup, (mergedTotals.get(r.mergeGroup) || 0) + r.w * r.h);
+        mergedCounts.set(r.mergeGroup, (mergedCounts.get(r.mergeGroup) || 0) + 1);
+      }
+    }
+  }
+
+  const rooms = [];
+  for (const fl of cand.floors) {
+    const winMap = new Map();
+    for (const w of fl.windows || []) {
+      if (!winMap.has(w.roomId)) winMap.set(w.roomId, []);
+      if (!winMap.get(w.roomId).includes(w.side)) winMap.get(w.roomId).push(w.side);
+    }
+    for (const r of fl.rooms) {
+      if (r.isExtension || r.type === 'open_terrace') continue;
+      const isMerged = Boolean(r.mergeGroup && (mergedCounts.get(r.mergeGroup) || 0) > 1);
+      const areaVal = isMerged ? mergedTotals.get(r.mergeGroup) : (r.areaSqFt || r.w * r.h);
+      const isEW = cand.plotGeom.facing === 'east' || cand.plotGeom.facing === 'west';
+      rooms.push({
+        id: r.id,
+        name: r.name,
+        type: r.type,
+        floor: fl.floorIndex,
+        zone: env ? getVastuZoneForPoint(r.x + r.w / 2, r.y + r.h / 2, env) : '',
+        frontageWidthFt: isEW ? r.h : r.w,
+        plotDepthFt: isEW ? r.w : r.h,
+        wFt: r.w,
+        hFt: r.h,
+        areaSqFt: Math.round(areaVal * 100) / 100,
+        isMergedShape: isMerged,
+        furniture: (r.furniture || []).map((f) => f.kind).filter(Boolean).slice(0, 6),
+        windows: winMap.get(r.id) || [],
+      });
+    }
+  }
+
+  const allOptions = res.candidates.map((c, idx) => {
+    const s = getSideSetbacks(c);
+    const me = c.floors[0]?.connectivity?.mainEntrance;
+    return {
+      option: idx + 1,
+      optionTag: c.optionTag || `Option ${idx + 1}`,
+      strategyId: c.strategyId,
+      strategyLabel: c.strategyLabel,
+      score: c.scores?.overall,
+      rearSetbackFt: c.plotGeom.setbacks.rear,
+      sideLeftFt: s.left,
+      sideRightFt: s.right,
+      stairGapFt: getStairToCompoundGapFt(c.externalStair, c.plotGeom),
+      mainEntranceSide: me?.side || c.plotGeom.facing,
+      hasBackDoor: Boolean(c.floors[0]?.connectivity?.rearDoor),
+      hasCornerBath: Boolean(c.rearCornerBath),
+      hasAttachedBathBed2: c.floors[0].rooms.some((r) => r.id === 'f0_bath_bed2'),
+    };
+  });
+
+  const meCur = cand.floors[0]?.connectivity?.mainEntrance;
+  const entryRoom = meCur?.roomA ? cand.floors[0].rooms.find((r) => r.id === meCur.roomA) : null;
+
+  return {
+    feasible: true,
+    planVersion: state.planVersion,
+    candidateIndex: state.selectedCandidateIdx,
+    totalCandidates: res.candidates.length,
+    optionTag: cand.optionTag || '',
+    strategyId: cand.strategyId,
+    strategyLabel: cand.strategyLabel,
+    input: { ...raw, unit: els.unit.value },
+    scores: cand.scores,
+    setbacks: {
+      front: cand.plotGeom.setbacks.front,
+      rear: cand.plotGeom.setbacks.rear,
+      left: curSides.left,
+      right: curSides.right,
+    },
+    mainEntrance: meCur ? {
+      side: meCur.side,
+      opensInto: entryRoom?.name || 'Living Hall',
+      isSideEntry: Boolean(meCur.isSideEntry),
+    } : null,
+    parkingInfo: cand.parking ? {
+      label: cand.parking.label,
+      widthFt: cand.parking.bayUv.du,
+      depthFt: cand.parking.bayUv.dv,
+      areaSqFt: Math.round(cand.parking.bayUv.du * cand.parking.bayUv.dv),
+    } : null,
+    rearCornerBath: cand.rearCornerBath ? {
+      name: `${cand.rearCornerBath.name} (EXT. BATH)`,
+      corner: cand.rearCornerBath.corner,
+      widthFt: cand.rearCornerBath.widthFt,
+      depthFt: cand.rearCornerBath.depthFt,
+      areaSqFt: cand.rearCornerBath.areaSqFt,
+    } : null,
+    stairInfo: cand.externalStair ? {
+      positionLabel: cand.externalStair.positionLabel,
+      attachSide: cand.externalStair.attachSide,
+      stairWidthFt: cand.externalStair.stairWidthFt,
+      stairDepthFt: cand.externalStair.stairDepthFt,
+      stairToCompoundGapFt: getStairToCompoundGapFt(cand.externalStair, cand.plotGeom),
+      principalAscentDir: cand.externalStair.stairInfo?.principalAscentDir || 'south',
+    } : null,
+    rooms,
+    allOptions,
+    deviations: (cand.deviations || []).slice(0, 8).map((d) => d.message),
+  };
+}
+
+function runGeneration({ clearAiPrefs = false } = {}) {
+  if (clearAiPrefs) state.activeAiPreferences = null;
   const res = generateFloorPlans(readRawInput());
   state.lastResult = res;
   state.selectedCandidateIdx = 0;
   state.selectedFloorIdx = 0;
+  state.planVersion += 1;
   renderAll();
+  aiAssistant?.notifyContextUpdated(state.planVersion);
 }
 
 function renderAll() {
@@ -190,7 +371,9 @@ function renderAll() {
     b.addEventListener('click', () => {
       state.selectedCandidateIdx = idx;
       state.selectedFloorIdx = Math.min(state.selectedFloorIdx, c.floors.length - 1);
+      state.planVersion += 1;
       renderAll();
+      aiAssistant?.notifyContextUpdated(state.planVersion);
     });
     els.candidateTabs.appendChild(b);
   });
@@ -474,13 +657,13 @@ els.floors.addEventListener('change', () => {
 
 els.buildingType.addEventListener('change', () => {
   if (els.buildingType.value !== 'individual') {
-    runGeneration();
+    runGeneration({ clearAiPrefs: true });
   }
 });
 
 els.form.addEventListener('submit', (e) => {
   e.preventDefault();
-  runGeneration();
+  runGeneration({ clearAiPrefs: true });
 });
 
 for (const chk of [els.chkFurniture, els.chkDimensions, els.chkVastuGrid]) {
@@ -512,6 +695,56 @@ els.btnView3d.addEventListener('click', () => {
   }
 });
 
+function applyUpdatedPlanFromAi(result, updatedInput) {
+  if (!result?.feasible || !result?.candidates?.length) return;
+  if (state.lastResult?.feasible) {
+    state.aiUndoStack.push({
+      result: state.lastResult,
+      rawInput: readRawInput(),
+      selectedCandidateIdx: state.selectedCandidateIdx,
+      selectedFloorIdx: state.selectedFloorIdx,
+      aiPreferences: state.activeAiPreferences,
+    });
+    if (state.aiUndoStack.length > 10) state.aiUndoStack.shift();
+  }
+  state.activeAiPreferences = updatedInput?.aiPreferences || null;
+  syncFormFromInput(updatedInput);
+  state.lastResult = result;
+  state.selectedCandidateIdx = 0;
+  state.selectedFloorIdx = 0;
+  state.planVersion += 1;
+  renderAll();
+  if (viewer3d.isOpen) {
+    const cand = result.candidates[0];
+    if (cand) viewer3d.open(cand, els.unit.value);
+  }
+}
+
+function undoLastAiPlan() {
+  const prev = state.aiUndoStack.pop();
+  if (!prev) return false;
+  state.activeAiPreferences = prev.aiPreferences || null;
+  syncFormFromInput(prev.rawInput);
+  state.lastResult = prev.result;
+  state.selectedCandidateIdx = prev.selectedCandidateIdx ?? 0;
+  state.selectedFloorIdx = prev.selectedFloorIdx ?? 0;
+  state.planVersion += 1;
+  renderAll();
+  if (viewer3d.isOpen) {
+    const cand = prev.result?.candidates?.[state.selectedCandidateIdx];
+    if (cand) viewer3d.open(cand, els.unit.value);
+  }
+  return true;
+}
+
+const aiAssistant = initAiAssistant({
+  getPlanContext: buildCompactPlanContext,
+  getCurrentInput: readRawInput,
+  applyUpdatedPlan: applyUpdatedPlanFromAi,
+  canUndo: () => state.aiUndoStack.length > 0,
+  undoLastPlan: undoLastAiPlan,
+});
+
 // Initialize default dropdowns and auto-generate initial preview!
 populateBhkDropdown(els.floors.value);
-runGeneration();
+runGeneration({ clearAiPrefs: true });

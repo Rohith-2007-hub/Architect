@@ -5,6 +5,8 @@
   "type": "module",
   "description": "Constraint-based Vastu residential floor-plan generation engine (zero runtime dependencies).",
   "scripts": {
-    "test": "node --test tests/*.test.js"
+    "start": "node server.js",
+    "test": "node --test tests/*.test.js",
+    "check-ai": "node src/server/checkKeys.js"
   }
 }

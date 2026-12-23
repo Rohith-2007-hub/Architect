@@ -4,20 +4,23 @@ A zero-dependency, constraint-based Vastu residential floor-plan generation engi
 
 ## Run Locally
 
-Because the app uses native ES modules, serve this folder over HTTP (do not open `index.html` via `file://`):
+Because the app includes a secure backend AI proxy alongside the 2D/3D studio, start the unified Node.js server:
 
-```powershell
-# Using Node.js (zero extra packages needed)
-node -e "const http=require('http'),fs=require('fs'),path=require('path');const m={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.svg':'image/svg+xml','.json':'application/json'};http.createServer((req,res)=>{let p=decodeURIComponent(req.url.split('?')[0]);if(p==='/')p='/index.html';const f=path.join(process.cwd(),p);if(!f.startsWith(process.cwd())){res.writeHead(403);res.end('Forbidden');return;}fs.readFile(f,(e,d)=>{if(e){res.writeHead(404);res.end('Not found');return;}res.writeHead(200,{'Content-Type':m[path.extname(f)]||'application/octet-stream'});res.end(d);});}).listen(8765,'127.0.0.1',()=>console.log('http://127.0.0.1:8765'));"
-```
-
-Or with Python:
-
-```powershell
-python -m http.server 8765 --bind 127.0.0.1
-```
-
-Then open **http://127.0.0.1:8765**.
+1. Copy `.env.example` to `.env` and add your server-side API keys (never commit `.env`):
+   ```env
+   GEMINI_API_KEY=your_gemini_api_key_here
+   GROQ_API_KEY=your_groq_api_key_here
+   ADMIN_STATUS_TOKEN=your_admin_status_token_here
+   ```
+2. Start the server:
+   ```powershell
+   npm start
+   ```
+3. Open **http://127.0.0.1:8765**.
+4. Optional administrator key connectivity check (prints Connected / Not configured / Unavailable without revealing keys):
+   ```powershell
+   npm run check-ai
+   ```
 
 ## Run Automated Tests
 
