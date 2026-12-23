@@ -643,3 +643,87 @@ test('Regression: Drawing <= 9x9, zero Drawing-Master gap, zero slivers, <=15ft 
     }
   }
 });
+
+test('Regression: West Pooja attached to Bed 2 without touching bath, Master door beside Att. Bath, and bed-facing TV unit', () => {
+  const sharePartition = (a, b, tol = 0.5) => {
+    const horiz = (Math.abs((a.x + a.w) - b.x) < tol || Math.abs((b.x + b.w) - a.x) < tol) &&
+      Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 0.2;
+    const vert = (Math.abs((a.y + a.h) - b.y) < tol || Math.abs((b.y + b.h) - a.y) < tol) &&
+      Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 0.2;
+    return horiz || vert;
+  };
+  const doorDistToRoom = (door, rm) => {
+    const mx = (door.x + door.xEnd) / 2;
+    const my = (door.y + door.yEnd) / 2;
+    const bx = Math.max(rm.x, Math.min(mx, rm.x + rm.w));
+    const by = Math.max(rm.y, Math.min(my, rm.y + rm.h));
+    return Math.hypot(mx - bx, my - by);
+  };
+
+  for (const [plotWidth, plotLength, parking] of [[25, 55, 'bike'], [30, 55, 'single_car'], [35, 50, 'single_car']]) {
+    const inp = { unit: 'ft', buildingType: 'individual', plotWidth, plotLength, facing: 'west', floors: 'G', bhk: 2, parking, hasPooja: true, hasDrawing: false };
+    const res = generateFloorPlans(inp);
+    assert.equal(res.feasible, true, `Expected West ${plotWidth}x${plotLength} ${parking} feasible`);
+    const compact = res.candidates.find((c) => c.strategyId === 'W_COMPACT_SPINE');
+    assert.ok(compact, `Expected W_COMPACT_SPINE candidate on West ${plotWidth}x${plotLength}`);
+    if (plotWidth >= 28) {
+      assertStrictCandidate(compact, inp);
+    } else {
+      // 25 ft ultra-narrow frontage allows East-Center bath above SE Kitchen (tightWestEastCenterBath soft deviation)
+      assert.equal(compact.hardPassed, true, `Expected West ${plotWidth}x${plotLength} hardPassed=true`);
+      assert.equal(compact.hardFailures?.length ?? 0, 0);
+      assert.equal(compact.geometry?.hardPassed, true);
+    }
+
+    const g0 = compact.floors[0];
+    const pooja = g0.rooms.find((r) => r.type === 'pooja');
+    const bed2 = g0.rooms.find((r) => r.id === 'f0_bed_2');
+    const bed2Wing = g0.rooms.find((r) => r.id === 'f0_bed_2_wing_2');
+    const mb = g0.rooms.find((r) => r.type === 'master_bedroom');
+    const bm = g0.rooms.find((r) => r.id === 'f0_bath_master');
+    const b2b = g0.rooms.find((r) => r.id === 'f0_bath_bed2');
+    const baths = g0.rooms.filter((r) => r.type.includes('bath'));
+
+    assert.ok(pooja && bed2 && bed2Wing && mb && bm && b2b, 'Expected core rooms present');
+    assert.ok(sharePartition(pooja, bed2), `${plotWidth}x${plotLength}: Pooja must share wall directly with Bedroom 2`);
+    for (const bt of baths) {
+      assert.equal(sharePartition(pooja, bt), false, `${plotWidth}x${plotLength}: Pooja must NOT share a wall with ${bt.id}`);
+    }
+    assert.ok(b2b.x > bed2.x + bed2.w - 0.1, `${plotWidth}x${plotLength}: Att. Bath 2 must sit on East side opposite Pooja`);
+    assert.ok(Math.abs((pooja.x + pooja.w + 0.375) - bed2.x) < 0.05, `${plotWidth}x${plotLength}: Zero dead gap between Pooja and Bedroom 2`);
+
+    const mbEntry = g0.connectivity.doors.find(
+      (d) => (d.roomA === mb.id || d.roomB === mb.id) && d.roomA !== bm.id && d.roomB !== bm.id && !d.isSideEntry && d.kind !== 'rear_door'
+    );
+    assert.ok(mbEntry, `${plotWidth}x${plotLength}: Master Bedroom entry door missing`);
+    assert.ok(doorDistToRoom(mbEntry, bm) <= 2.5, `${plotWidth}x${plotLength}: Master door must tuck beside Att. Bath (got ${doorDistToRoom(mbEntry, bm).toFixed(2)} ft)`);
+
+    const mbBed = mb.furniture?.find((f) => f.kind === 'bed');
+    const mbTv = mb.furniture?.find((f) => f.kind === 'tv_unit');
+    assert.ok(mbBed && mbTv, `${plotWidth}x${plotLength}: Master Bedroom should place a bed-facing TV unit`);
+    assert.equal(mbTv.side, mbBed.facing, `${plotWidth}x${plotLength}: Master TV unit must sit on the wall opposite the bed`);
+  }
+
+  for (const [plotWidth, plotLength, parking] of [[30, 50, 'bike'], [35, 50, 'single_car']]) {
+    const res = generateFloorPlans({ unit: 'ft', buildingType: 'individual', plotWidth, plotLength, facing: 'west', floors: 'G', bhk: 2, parking, hasPooja: true, hasDrawing: false });
+    assert.equal(res.feasible, true);
+    for (const cand of res.candidates) {
+      const g0 = cand.floors[0];
+      const pooja = g0.rooms.find((r) => r.type === 'pooja');
+      for (const bt of g0.rooms.filter((r) => r.type.includes('bath'))) {
+        assert.equal(sharePartition(pooja, bt), false, `${plotWidth}x${plotLength} ${cand.strategyId}: Pooja touches ${bt.id}`);
+      }
+    }
+    const spine = res.candidates.find((c) => c.strategyId === 'W_SPINE_VASTU');
+    assert.ok(spine, `Expected W_SPINE_VASTU on ${plotWidth}x${plotLength}`);
+    const g0 = spine.floors[0];
+    const b2 = g0.rooms.find((r) => r.id === 'f0_bed_2');
+    const b2b = g0.rooms.find((r) => r.id === 'f0_bath_bed2');
+    const b2Entry = g0.connectivity.doors.find(
+      (d) => (d.roomA === b2.id || d.roomB === b2.id) && d.roomA !== b2b.id && d.roomB !== b2b.id && !d.isSideEntry && d.kind !== 'rear_door'
+    );
+    const otherId = b2Entry.roomA === b2.id ? b2Entry.roomB : b2Entry.roomA;
+    assert.ok(otherId && otherId.startsWith('f0_living'), `${plotWidth}x${plotLength} W_SPINE_VASTU Bed 2 must enter from Living, not ${otherId}`);
+    assert.ok(doorDistToRoom(b2Entry, b2b) <= 2.5, `${plotWidth}x${plotLength} W_SPINE_VASTU Bed 2 door must tuck beside Att. Bath 2`);
+  }
+});

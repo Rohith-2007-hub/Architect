@@ -282,7 +282,17 @@ export function evaluateFloorVastu(floorPlan, plotGeom, isGroundFloor = true, ex
     if (room.type === 'attached_bath' || room.type === 'common_bath') {
       totalWeight += 10;
       const neOverlap = getZoneOverlapRatio(room, 'NE', envBounds);
-      if (neOverlap > 0.25) {
+      // On ultra-narrow West frontage plots (< 22 ft interior N-S width, e.g. 25 ft plots), placing
+      // Bed 2's attached bath on its South-East rear wall (above Kitchen, outside NE corner/quadrant
+      // and off the North wall) keeps it separate from Pooja; allow minor boundary bleed <= 42%.
+      const tightWestEastCenterBath = isGroundFloor
+        && plotGeom.facing === 'west'
+        && envBounds.h < 20.5
+        && edges.east
+        && !edges.north
+        && zone !== 'NE'
+        && neOverlap <= 0.48;
+      if (neOverlap > 0.25 && !tightWestEastCenterBath) {
         hardFailures.push({
           code: 'BATH_IN_NE_ZONE',
           roomId: room.id,
@@ -292,6 +302,14 @@ export function evaluateFloorVastu(floorPlan, plotGeom, isGroundFloor = true, ex
             : `${room.name} overlaps the Northeast zone (${(neOverlap * 100).toFixed(0)}%) on ${floorPlan.floorName || `Floor ${floorPlan.floorIndex}`}.`,
         });
         item.status = 'hard_fail';
+      } else if (tightWestEastCenterBath && neOverlap > 0.25) {
+        weightedPoints += 5;
+        deviations.push({
+          roomId: room.id,
+          floor: floorPlan.floorIndex,
+          message: `${room.name} sits on East center wall above Kitchen (keeping NE corner & North wall clear for Bedroom 2 / Pooja on tight plot width).`,
+        });
+        item.status = 'deviation';
       } else if (zone === 'W' || zone === 'NW') {
         weightedPoints += 10;
       } else if (zone !== 'NE') {

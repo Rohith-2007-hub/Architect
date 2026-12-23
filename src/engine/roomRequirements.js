@@ -5,13 +5,17 @@
  */
 
 import { getWidthProfileForPlot } from './config/widthProfiles.js';
+import { applyWidthBias } from './roomWidthManager.js';
 import { VASTU_ROOM_RULES } from './config/vastuConfig.js';
 
 /**
  * Create room requirement objects for all floors of an individual residential house.
  */
 export function buildIndividualRoomRequirements(input) {
-  const { category, ranges } = getWidthProfileForPlot(input.plotWidth);
+  const { category, ranges: rawRanges } = getWidthProfileForPlot(input.plotWidth);
+  const ranges = input.aiPreferences?.roomSizeBias
+    ? Object.fromEntries(Object.entries(rawRanges).map(([rt, rng]) => [rt, applyWidthBias(rng, rt, input.aiPreferences)]))
+    : rawRanges;
   const { bedroomDistribution, floorNames, hasPooja, hasDrawing } = input;
   // Individual houses ALWAYS include an external attached staircase (including Ground-only 'G' for terrace access!)
 
@@ -89,19 +93,21 @@ export function buildIndividualRoomRequirements(input) {
         }));
       }
 
-      // Utility is optional — included where space comfortably allows
-      rooms.push(makeRoomReq({
-        id: 'f0_utility',
-        name: 'Utility Area',
-        type: 'utility',
-        floor: floorIdx,
-        required: false,
-        widthRange: ranges.utility,
-        vastuKey: 'utility',
-        mustExternalWall: true,
-        requiresVentilation: true,
-        connectsTo: ['f0_kitchen'],
-      }));
+      // Utility is optional — included where space comfortably allows unless explicitly disabled
+      if (!input.aiPreferences?.disableUtility) {
+        rooms.push(makeRoomReq({
+          id: 'f0_utility',
+          name: 'Utility Area',
+          type: 'utility',
+          floor: floorIdx,
+          required: false,
+          widthRange: ranges.utility,
+          vastuKey: 'utility',
+          mustExternalWall: true,
+          requiresVentilation: true,
+          connectsTo: ['f0_kitchen'],
+        }));
+      }
 
       // Ground bedrooms
       for (let b = 0; b < numBeds; b++) {
@@ -161,7 +167,7 @@ export function buildIndividualRoomRequirements(input) {
         name: 'Common Bath',
         type: 'common_bath',
         floor: floorIdx,
-        required: input.facing !== 'west',
+        required: input.facing !== 'west' && input.aiPreferences?.preferBathBed2 !== true,
         widthRange: ranges.common_bath,
         vastuKey: 'common_bath',
         mustExternalWall: true,
@@ -214,8 +220,8 @@ export function buildIndividualRoomRequirements(input) {
             requiresVentilation: true,
             attachedTo: id,
           }));
-        } else if (b === 1 && input.facing === 'west') {
-          // Optional attached bath for second upper bedroom (keeps West upper floors dual-attached, zero Common Bath)
+        } else if (b === 1 && (input.facing === 'west' || input.aiPreferences?.preferBathBed2 === true)) {
+          // Optional attached bath for second upper bedroom (keeps West upper floors dual-attached or when requested)
           rooms.push(makeRoomReq({
             id: `${pfx}_bath_att_${bedNum}`,
             name: `Attached Bath (Bed ${bedNum})`,
@@ -237,7 +243,7 @@ export function buildIndividualRoomRequirements(input) {
         name: 'Common Bath',
         type: 'common_bath',
         floor: floorIdx,
-        required: input.facing !== 'west' && numBeds >= 2,
+        required: input.facing !== 'west' && input.aiPreferences?.preferBathBed2 !== true && numBeds >= 2,
         widthRange: ranges.common_bath,
         vastuKey: 'common_bath',
         mustExternalWall: true,

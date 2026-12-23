@@ -21,7 +21,16 @@ export function computeChainDepthBounds(slots, wallThickness = WALL_CONFIG.inter
   let preferred = wallTotal;
   let max = wallTotal;
   const ranges = slots.map((s) => {
-    const r = s.depthRange || computeFunctionalDepthRange(s.type, s.width || 10, s.options || {});
+    const base = s.depthRange || computeFunctionalDepthRange(s.type, s.width || 10, s.options || {});
+    const bias = s.options?.aiPreferences?.roomSizeBias?.[s.type];
+    const r = { ...base };
+    if (bias) {
+      if (Number.isFinite(bias.targetDepthFt)) {
+        r.preferred = clamp(roundFt(bias.targetDepthFt, 3), r.min, r.max);
+      } else if (Number.isFinite(bias.depthDelta)) {
+        r.preferred = clamp(roundFt(r.preferred + bias.depthDelta, 3), r.min, r.max);
+      }
+    }
     min += r.min;
     preferred += r.preferred;
     max += r.max;

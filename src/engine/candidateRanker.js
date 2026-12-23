@@ -91,6 +91,7 @@ export function scoreCandidate(evaluated, input) {
   }
 
   // Weighted multi-objective score (§21 priorities)
+  const aiAdj = computeAiPreferenceScoreAdj(evaluated, input);
   const overall = Math.min(100, Math.max(0, Math.round(
     vastu.softScore * 0.24 +
     connectivity.connectivityScore * 0.16 +
@@ -102,7 +103,8 @@ export function scoreCandidate(evaluated, input) {
     preferredDimScore * 0.05 +
     bedroomBalanceAdj +
     sideBonus +
-    upperVastuAdj
+    upperVastuAdj +
+    aiAdj
   )));
 
   // Brief explanation string for UI
@@ -118,6 +120,7 @@ export function scoreCandidate(evaluated, input) {
 
   return {
     overall,
+    aiPreferenceBonus: roundFt(aiAdj, 2),
     vastu: vastu.softScore,
     connectivity: connectivity.connectivityScore,
     furnitureFit: furniture.furnitureScore,
@@ -128,6 +131,95 @@ export function scoreCandidate(evaluated, input) {
     preferredDimensions: preferredDimScore,
     explanation,
   };
+}
+
+function computeAiPreferenceScoreAdj(evaluated, input) {
+  const prefs = input?.aiPreferences;
+  if (!prefs) return 0;
+  let adj = 0;
+  const gRooms = evaluated.floors[0].rooms;
+  const allRooms = evaluated.floors.flatMap((fl) => fl.rooms);
+  const env = evaluated.plotGeom.innerRect;
+
+  if (prefs.preferBathBed2 === true) {
+    adj += gRooms.some((r) => r.id === 'f0_bath_bed2') ? 16 : -14;
+  } else if (prefs.preferBathBed2 === false) {
+    adj += !gRooms.some((r) => r.id === 'f0_bath_bed2') ? 12 : -14;
+  }
+
+  if (prefs.disableUtility) {
+    adj += !gRooms.some((r) => r.type === 'utility') ? 12 : -18;
+  }
+
+  if (prefs.presetBias && evaluated.presetId === prefs.presetBias) {
+    adj += 10;
+  }
+
+  if (prefs.stairGapPreference) {
+    const ext = evaluated.externalStair;
+    const gap = ext?.stairToCompoundGapFt;
+    if (Number.isFinite(gap)) {
+      if (prefs.stairGapPreference === 'compact' && gap <= 2.25) adj += 10;
+      if (prefs.stairGapPreference === 'open' && gap >= 3.85) adj += 10;
+    }
+  }
+
+  if (prefs.preferStrategyId && evaluated.strategyId === prefs.preferStrategyId) adj += 10;
+  if (prefs.avoidStrategyId && evaluated.strategyId === prefs.avoidStrategyId) adj -= 12;
+
+  if (prefs.maximizeVentilation) {
+    adj += ((evaluated.ventilation?.ventilationScore || 80) - 80) * 0.45;
+    if (evaluated.plotGeom.setbacks.rear >= 3.5) adj += 5;
+    if (Math.max(evaluated.plotGeom.setbacks.sideU0, evaluated.plotGeom.setbacks.sideU1) >= 3.5) adj += 4;
+  }
+
+  if (prefs.zonePreferences) {
+    for (const [key, wantZone] of Object.entries(prefs.zonePreferences)) {
+      const match = allRooms.find((r) => !r.isExtension && (r.id === key || r.type === key));
+      if (!match) continue;
+      const actualZone = getVastuZoneForPoint(match.x + match.w / 2, match.y + match.h / 2, env);
+      if (actualZone === wantZone) adj += 12;
+      else if (wantZone.length === 1 && actualZone.includes(wantZone)) adj += 6;
+      else adj -= 8;
+    }
+  }
+
+  if (prefs.roomSizeBias) {
+    const baseMap = new Map((prefs.baselineRooms || []).map((b) => [b.id, b]));
+    const isEW = input.facing === 'east' || input.facing === 'west';
+    for (const [key, b] of Object.entries(prefs.roomSizeBias)) {
+      const isSpecificId = /^f\d+_/.test(key);
+      const matched = allRooms.filter((r) => isSpecificId ? r.id === key : (r.id === key || r.type === key));
+      if (matched.length === 0) continue;
+      const areaAfter = matched.reduce((s, r) => s + r.w * r.h, 0);
+      const primary = matched.find((r) => !r.isExtension) || matched[0];
+      const base = baseMap.get(primary.id) || (!isSpecificId ? prefs.baselineRooms?.find((x) => x.type === primary.type) : null);
+      const frontSize = isEW ? primary.h : primary.w;
+      const depthSize = isEW ? primary.w : primary.h;
+      const decWanted = (b.widthDelta ?? 0) < 0 || (b.depthDelta ?? 0) < 0;
+      const incWanted = (b.widthDelta ?? 0) > 0 || (b.depthDelta ?? 0) > 0;
+      if (base && decWanted && areaAfter < base.areaSqFt - 2) adj += 14;
+      else if (base && decWanted && areaAfter > base.areaSqFt + 2) adj -= 16;
+      if (Number.isFinite(b.widthDelta) && b.widthDelta !== 0) {
+        if (base) {
+          const baseFront = isEW ? base.h : base.w;
+          const diff = frontSize - baseFront;
+          if ((b.widthDelta > 0 && diff > 0.2) || (b.widthDelta < 0 && diff < -0.2)) adj += 10;
+          else if ((b.widthDelta > 0 && areaAfter > base.areaSqFt + 2) || (b.widthDelta < 0 && areaAfter < base.areaSqFt - 2)) adj += 6;
+        } else if (incWanted) {
+          adj += Math.min(8, Math.max(0, frontSize - 9) * 0.8);
+        }
+      }
+      if (Number.isFinite(b.depthDelta) && b.depthDelta !== 0 && base) {
+        const baseDepth = isEW ? base.w : base.h;
+        const diff = depthSize - baseDepth;
+        if ((b.depthDelta > 0 && diff > 0.2) || (b.depthDelta < 0 && diff < -0.2)) adj += 10;
+        else if ((b.depthDelta > 0 && areaAfter > base.areaSqFt + 2) || (b.depthDelta < 0 && areaAfter < base.areaSqFt - 2)) adj += 6;
+      }
+    }
+  }
+
+  return adj;
 }
 
 /**
@@ -159,8 +251,15 @@ function structuralDistance(a, b) {
  *   Option 2 — Spacious Living (2 ft rear setback, no back door, maximum interior room)
  *   Option 3 — Open Yard (6–9 ft rear setback + 3.5–6 ft wide North/East side + Back Door + Rear Corner Bath)
  */
-export function selectTopCandidates(validEvaluated, limit = 3) {
-  const sorted = [...validEvaluated].sort((a, b) => b.scores.overall - a.scores.overall);
+export function selectTopCandidates(validEvaluated, limit = 3, input = null) {
+  const sorted = [...validEvaluated].sort((a, b) => {
+    if (input?.aiPreferences) {
+      const aAi = a.scores?.aiPreferenceBonus || 0;
+      const bAi = b.scores?.aiPreferenceBonus || 0;
+      if (Math.abs(bAi - aAi) >= 1.5) return bAi - aAi;
+    }
+    return b.scores.overall - a.scores.overall;
+  });
   const picked = [];
 
   const pickBest = (pred, tag) => {
@@ -172,6 +271,14 @@ export function selectTopCandidates(validEvaluated, limit = 3) {
     return false;
   };
   const alreadyPicked = (c) => picked.some((p) => p._orig === c);
+
+  if (input?.aiPreferences && sorted.length > 0) {
+    // Ensure Option 1 is the top AI-matched hard-valid layout before filling distinct diversity slots!
+    const topAi = sorted[0];
+    const r = topAi.plotGeom.setbacks.rear;
+    const tag = r <= 2.35 ? 'Spacious' : r <= 5.25 ? 'Balanced' : 'Open Yard';
+    picked.push({ ...topAi, optionTag: tag, _orig: topAi });
+  }
 
   // Slot 1: Balanced (rear 3–5.25 ft)
   pickBest((c) => c.plotGeom.setbacks.rear >= 2.95 && c.plotGeom.setbacks.rear <= 5.25 && c.strategyId !== 'S_REF_EAST_ENTRY', 'Balanced');

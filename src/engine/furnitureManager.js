@@ -187,7 +187,7 @@ export function populateFloorFurniture(floorPlan) {
   };
 }
 
-function tryBedCandidates(room, bedW, bedD, doorSwings, windowSides) {
+function tryBedCandidates(room, bedW, bedD, doorSwings, windowSides, blockedSides = new Set(), mergedSides = new Set()) {
   const orientations = [
     // Headboard against West wall (head facing West, feet East)
     { side: 'west',  x: room.x + 0.15, y: room.y + (room.h - bedW) / 2, w: bedD, h: bedW, facing: 'east' },
@@ -215,6 +215,7 @@ function tryBedCandidates(room, bedW, bedD, doorSwings, windowSides) {
       let score = 0;
       if (base.side === 'south') score += 20; // Vastu head-south bonus
       if (!windowSides.has(base.side)) score += 15; // solid headboard wall
+      if (!blockedSides.has(base.facing) && !mergedSides.has(base.facing)) score += 14; // unobstructed TV wall opposite bed!
       if (off === 0) score += 8;
       // Foot clearance bonus
       const footClear =
@@ -235,9 +236,10 @@ function placeBedroom(room, spec, meta) {
   const bedDef = spec.items.find((i) => i.id === 'bed');
   const wardDef = spec.items.find((i) => i.id === 'wardrobe');
   const sideDef = spec.items.find((i) => i.id === 'side_l');
+  const tvDef = spec.items.find((i) => i.id === 'tv_unit');
   const notes = [];
 
-  const bedOpts = tryBedCandidates(room, bedDef.w, bedDef.d, meta.doorSwings, meta.windowSides);
+  const bedOpts = tryBedCandidates(room, bedDef.w, bedDef.d, meta.doorSwings, meta.windowSides, meta.blockedSides, meta.mergedSides);
   if (bedOpts.length === 0) {
     // Try slightly compact queen/double (5.0×6.0 ft) before failing
     const altOpts = tryBedCandidates(room, Math.min(bedDef.w, 5.0), Math.min(bedDef.d, 6.0), meta.doorSwings, meta.windowSides);
@@ -268,7 +270,7 @@ function placeBedroom(room, spec, meta) {
     .filter((w) => insideRoom(w, room, 0.08) && !overlapsAny(w, obstacles, 0.15))
     .map((w) => ({
       ...w,
-      score: (!meta.windowSides.has(w.side) ? 20 : 0) + (w.side !== bed.side ? 10 : 0),
+      score: (!meta.windowSides.has(w.side) ? 20 : 0) + (w.side !== bed.side ? 10 : 0) + (w.side === bed.facing ? -15 : 0),
     }))
     .sort((a, b) => b.score - a.score);
 
@@ -304,6 +306,55 @@ function placeBedroom(room, spec, meta) {
       : { x: bed.side === 'west' ? bed.x : bed.x + bed.w - sideDef.d, y: bed.y - sideDef.w - 0.15, w: sideDef.d, h: sideDef.w };
     if (insideRoom(st, room, 0.1) && !overlapsAny(st, obstacles, 0.1)) {
       items.push({ id: 'side_l', label: sideDef.label, kind: 'side_table', ...st });
+      obstacles.push(st);
+    }
+  }
+
+  // Optional slim TV Unit centered along the solid wall facing the foot of the bed
+  if (tvDef && !meta.mergedSides?.has(bed.facing)) {
+    const tvSide = bed.facing;
+    const isH = tvSide === 'north' || tvSide === 'south';
+    const wallLen = isH ? room.w : room.h;
+    const tvW = Math.min(tvDef.w, wallLen - 2.0);
+    const tvD = tvDef.d;
+    const footClear =
+      bed.side === 'west' ? (room.x + room.w) - (bed.x + bed.w)
+      : bed.side === 'east' ? bed.x - room.x
+      : bed.side === 'south' ? bed.y - room.y
+      : (room.y + room.h) - (bed.y + bed.h);
+    if (tvW >= 2.25 && footClear - tvD >= 1.65) {
+      const clampNum = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+      const bedCx = bed.x + bed.w / 2;
+      const bedCy = bed.y + bed.h / 2;
+      const tryCenter = (useW, offset = 0) => {
+        if (tvSide === 'north') {
+          const x = clampNum(bedCx - useW / 2 + offset, room.x + 0.35, room.x + room.w - useW - 0.35);
+          return { side: tvSide, x: roundFt(x, 3), y: roundFt(room.y + 0.12, 3), w: roundFt(useW, 3), h: tvD };
+        }
+        if (tvSide === 'south') {
+          const x = clampNum(bedCx - useW / 2 + offset, room.x + 0.35, room.x + room.w - useW - 0.35);
+          return { side: tvSide, x: roundFt(x, 3), y: roundFt(room.y + room.h - tvD - 0.12, 3), w: roundFt(useW, 3), h: tvD };
+        }
+        if (tvSide === 'west') {
+          const y = clampNum(bedCy - useW / 2 + offset, room.y + 0.35, room.y + room.h - useW - 0.35);
+          return { side: tvSide, x: roundFt(room.x + 0.12, 3), y: roundFt(y, 3), w: tvD, h: roundFt(useW, 3) };
+        }
+        const y = clampNum(bedCy - useW / 2 + offset, room.y + 0.35, room.y + room.h - useW - 0.35);
+        return { side: tvSide, x: roundFt(room.x + room.w - tvD - 0.12, 3), y: roundFt(y, 3), w: tvD, h: roundFt(useW, 3) };
+      };
+      let placedTv = false;
+      for (const tryW of [tvW, Math.min(tvW, 2.75)]) {
+        if (placedTv || tryW < 2.25) break;
+        for (const off of [0, -1.2, 1.2, -2.2, 2.2]) {
+          const tv = tryCenter(tryW, off);
+          if (insideRoom(tv, room, 0.08) && !overlapsAny(tv, obstacles, 0.12)) {
+            items.push({ id: 'tv_unit', label: tvDef.label, kind: 'tv_unit', ...tv });
+            obstacles.push(tv);
+            placedTv = true;
+            break;
+          }
+        }
+      }
     }
   }
 

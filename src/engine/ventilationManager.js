@@ -10,12 +10,13 @@ import { WALL_CONFIG } from './config/widthProfiles.js';
 /**
  * Populate windows and ventilators on real external walls for one floor.
  */
-export function populateFloorVentilation(floorPlan, plotGeom, externalStair = null) {
+export function populateFloorVentilation(floorPlan, plotGeom, externalStair = null, aiPreferences = null) {
   const externalWalls = floorPlan.connectivity?.externalWalls || [];
   const doors = floorPlan.connectivity?.doors || [];
   const roomsById = new Map(floorPlan.rooms.map((r) => [r.id, r]));
   const windows = [];
   let winSeq = 1;
+  const maxVent = Boolean(aiPreferences?.maximizeVentilation);
 
   // Exclude the outer wall span occupied by the attached external staircase (no windows behind solid stair!)
   const blockedEdge = externalStair?.sharedEdge || null;
@@ -66,15 +67,17 @@ export function populateFloorVentilation(floorPlan, plotGeom, externalStair = nu
       }
     } else if (room.type === 'kitchen') {
       if (wall.length >= 3.2) {
-        windows.push(makeWindow(`win_${winSeq++}`, wall, 'window', Math.min(3.75, wall.length - 1.5)));
+        const capW = maxVent ? 4.75 : 3.75;
+        windows.push(makeWindow(`win_${winSeq++}`, wall, 'window', Math.min(capW, wall.length - 1.25)));
       }
     } else if (room.type === 'utility') {
       if (wall.length >= 2.6) {
-        windows.push(makeWindow(`vent_${winSeq++}`, wall, 'ventilator', Math.min(2.5, wall.length - 1.0)));
+        windows.push(makeWindow(`vent_${winSeq++}`, wall, 'ventilator', Math.min(maxVent ? 3.0 : 2.5, wall.length - 1.0)));
       }
     } else if (room.isBedroom || room.type === 'living' || room.type === 'drawing' || room.type === 'dining' || room.type === 'family_lounge') {
       if (wall.length >= 4.0) {
-        const wLen = Math.min(room.type === 'living' ? 5.0 : 4.25, wall.length - 2.0);
+        const baseCap = room.type === 'living' ? (maxVent ? 6.0 : 5.0) : (maxVent ? 5.0 : 4.25);
+        const wLen = Math.min(baseCap, wall.length - 1.75);
         // Offset away from main door if sharing the same wall
         const offsetMode = doorOnWall ? 'avoid_door' : 'center';
         windows.push(makeWindow(`win_${winSeq++}`, wall, 'window', wLen, offsetMode, doorOnWall));

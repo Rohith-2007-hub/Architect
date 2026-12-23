@@ -65,7 +65,7 @@ export function runIndividualHouseStrategy(input) {
       }
 
       // 2. Windows & ventilators strictly on real unobstructed external walls (no windows behind external stair!)
-      fp.windows = populateFloorVentilation(fp, raw.plotGeom, raw.externalStair);
+      fp.windows = populateFloorVentilation(fp, raw.plotGeom, raw.externalStair, input.aiPreferences);
 
       // 3. Furniture & fixtures avoiding door swings & respecting windows
       const furnRes = populateFloorFurniture(fp);
@@ -165,7 +165,7 @@ export function runIndividualHouseStrategy(input) {
     };
   }
 
-  const topCandidates = selectTopCandidates(validEvaluated, 3);
+  const topCandidates = selectTopCandidates(validEvaluated, 3, input);
   return {
     ok: true,
     feasible: true,

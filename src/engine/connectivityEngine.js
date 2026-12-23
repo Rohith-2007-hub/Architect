@@ -370,11 +370,11 @@ function classifyConnection(roomA, roomB, isUpperFloor = false) {
       return { kind: 'door', width: ENTRANCE_CONFIG.internalDoorWidthFt, swingInto: bed.id, priority: 94 };
     }
     if (other.type === 'living') {
-      return { kind: 'door', width: ENTRANCE_CONFIG.internalDoorWidthFt, swingInto: bed.id, priority: bed.isExtension ? 86 : 60 };
+      return { kind: 'door', width: ENTRANCE_CONFIG.internalDoorWidthFt, swingInto: bed.id, priority: bed.isExtension ? 86 : 72 };
     }
     if (other.type === 'dining') {
       if (bed.isExtension) return null; // never use a bedroom entry alcove as a pass-through to Dining!
-      return { kind: 'door', width: ENTRANCE_CONFIG.internalDoorWidthFt, swingInto: bed.id, priority: 68 };
+      return { kind: 'door', width: ENTRANCE_CONFIG.internalDoorWidthFt, swingInto: bed.id, priority: 62 };
     }
     return null;
   }
@@ -642,6 +642,16 @@ function buildTerraceComponentMap(rooms, internalWalls) {
   return compMap;
 }
 
+  const isHub = (t) => ['foyer', 'living', 'dining', 'passage', 'family_lounge', 'staircase'].includes(t);
+  const wallNearOwnBath = (wall, bedRoom) => {
+    if (!bedRoom || !bedRoom.isBedroom || wall.length < 2.95) return false;
+    const ab = rooms.find((rm) => rm.type === 'attached_bath' && rm.attachedTo === bedRoom.id);
+    if (!ab) return false;
+    const gx = Math.max(ab.x - wall.x1, wall.x0 - (ab.x + ab.w), 0);
+    const gy = Math.max(ab.y - wall.y1, wall.y0 - (ab.y + ab.h), 0);
+    return Math.hypot(gx, gy) <= 0.65;
+  };
+
   // Group candidate internal connections sorted by architectural priority
   const terraceCompMap = buildTerraceComponentMap(rooms, internalWalls);
   const connectedTerraceComps = new Set();
@@ -652,7 +662,9 @@ function buildTerraceComponentMap(rooms, internalWalls) {
     if (!a || !b) continue;
     const cls = classifyConnection(a, b, isUpperFloor);
     if (!cls) continue;
-    candidates.push({ wall, a, b, ...cls });
+    const isBedHub = (a.isBedroom && isHub(b.type)) || (b.isBedroom && isHub(a.type));
+    const nearBathBonus = (isBedHub && (wallNearOwnBath(wall, a) || wallNearOwnBath(wall, b))) ? 25 : 0;
+    candidates.push({ wall, a, b, ...cls, priority: cls.priority + nearBathBonus });
   }
   candidates.sort((c1, c2) => c2.priority - c1.priority);
 
@@ -678,7 +690,6 @@ function buildTerraceComponentMap(rooms, internalWalls) {
   // so a bedroom with an attached bath ALWAYS still gets its main entrance door!
   const placedRoomDegree = new Map(rooms.map((r) => [r.id, 0]));
   const placedPublicDegree = new Map(rooms.map((r) => [r.id, 0]));
-  const isHub = (t) => ['foyer', 'living', 'dining', 'passage', 'family_lounge', 'staircase'].includes(t);
 
   for (const cand of candidates) {
     const pairKey = [cand.a.id, cand.b.id].sort().join('|');
@@ -794,6 +805,11 @@ function buildTerraceComponentMap(rooms, internalWalls) {
       const aReach = reachable.has(cand.a.id);
       const bReach = reachable.has(cand.b.id);
       if (aReach === bReach) continue; // only bridge unreachable rooms!
+      const isAttBridge = cand.a.type === 'attached_bath' || cand.b.type === 'attached_bath';
+      if (!isAttBridge) {
+        if (cand.a.isBedroom && aReach) continue;
+        if (cand.b.isBedroom && bReach) continue;
+      }
 
       const isLivDin = (cand.a.type === 'living' && cand.b.type === 'dining') || (cand.a.type === 'dining' && cand.b.type === 'living');
       const minArch = isLivDin ? 1.9 : 2.4;
@@ -1046,6 +1062,28 @@ function hasKitchenDining(doors, roomsById) {
 }
 
 function pickOffsetPreference(cand, existingDoors, roomsById) {
+  // Prefer tucking any bedroom's door right next to its Attached Bathroom corner so the rest
+  // of the opposite wall stays clear for a bed-facing TV unit & unbroken wardrobe wall!
+  const bed = cand.a.isBedroom ? cand.a : (cand.b.isBedroom ? cand.b : null);
+  const other = bed === cand.a ? cand.b : cand.a;
+  if (bed && other && ['living', 'family_lounge', 'passage', 'dining'].includes(other.type)) {
+    let ab = null;
+    for (const rm of roomsById.values()) {
+      if (rm.type === 'attached_bath' && rm.attachedTo === bed.id) {
+        ab = rm;
+        break;
+      }
+    }
+    if (ab && cand.wall) {
+      const abCx = ab.x + ab.w / 2;
+      const abCy = ab.y + ab.h / 2;
+      const dStart = Math.hypot(cand.wall.x0 - abCx, cand.wall.y0 - abCy);
+      const dEnd = Math.hypot(cand.wall.x1 - abCx, cand.wall.y1 - abCy);
+      if (Math.abs(dStart - dEnd) > 0.75) {
+        return dStart < dEnd ? 'start' : 'end';
+      }
+    }
+  }
   // Keep Master Bedroom door away from main entrance (place toward the interior/rear end of wall!)
   const isMasterLiving = (cand.a.type === 'master_bedroom' && cand.b.type === 'living')
     || (cand.b.type === 'master_bedroom' && cand.a.type === 'living');

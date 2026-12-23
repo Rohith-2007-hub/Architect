@@ -26,7 +26,47 @@ export function getRoomWidthRange(roomType, plotWidthFt, extra = {}) {
       max: roundFt(base.max * 2 + gap, 3),
     };
   }
-  return { ...base };
+  return applyWidthBias({ ...base }, roomType, extra.aiPreferences, extra.roomId || null);
+}
+
+const GROUND_TYPE_TO_ID = Object.freeze({
+  living: 'f0_living',
+  drawing: 'f0_drawing',
+  dining: 'f0_dining',
+  kitchen: 'f0_kitchen',
+  pooja: 'f0_pooja',
+  utility: 'f0_utility',
+  master_bedroom: 'f0_bed_master',
+  other_bedroom: 'f0_bed_2',
+  attached_bath: 'f0_bath_master',
+  common_bath: 'f0_bath_common',
+});
+
+/**
+ * Safely shift preferred width and flex within configured [min, max] bounds
+ * based on optional AI modification preferences. Never breaches configured profile limits.
+ */
+export function applyWidthBias(range, roomType, aiPreferences, roomId = null, floorIdx = 0) {
+  if (!aiPreferences?.roomSizeBias) return range;
+  const biasMap = aiPreferences.roomSizeBias;
+  let bias = roomId && biasMap[roomId] ? biasMap[roomId] : null;
+  if (!bias && floorIdx === 0) {
+    const groundId = GROUND_TYPE_TO_ID[roomType];
+    if (groundId && biasMap[groundId]) bias = biasMap[groundId];
+  }
+  if (!bias && floorIdx === 0) bias = biasMap[roomType];
+  if (!bias) return range;
+
+  const out = { ...range };
+  if (Number.isFinite(bias.targetWidthFt)) {
+    out.preferred = clamp(roundFt(bias.targetWidthFt, 3), out.min, out.max);
+  } else if (Number.isFinite(bias.widthDelta)) {
+    out.preferred = clamp(roundFt(out.preferred + bias.widthDelta, 3), out.min, out.max);
+  }
+  if (Number.isFinite(bias.flex)) {
+    out.flex = clamp(bias.flex, 0.25, 3.5);
+  }
+  return out;
 }
 
 /**
