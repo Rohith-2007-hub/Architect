@@ -210,3 +210,27 @@ test('All 4 required Rental Building scenarios generate valid, non-overlapping p
     }
   }
 });
+
+test('Single-unit 2BHK Rental Building reuses exact Individual House 2BHK layout', () => {
+  const ind = generateFloorPlans({
+    unit: 'ft', plotWidth: 35, plotLength: 55, facing: 'east',
+    buildingType: 'individual', floors: 'G', bhk: 2,
+    parking: 'single_car', hasPooja: false, hasDrawing: false,
+  });
+  const rent = generateFloorPlans({
+    unit: 'ft', plotWidth: 35, plotLength: 55, facing: 'east',
+    buildingType: 'rental', rentalFloors: 1, unitsPerFloor: 1,
+    stairConfig: 'external_common', entranceConfig: 'separate', parking: 'single_car',
+    rentalFloorConfigs: [{ floorIndex: 0, floorName: 'Ground Floor', units: [{ unitType: '2bhk' }] }],
+  });
+
+  assert.equal(ind.feasible, true);
+  assert.equal(rent.feasible, true);
+  assert.equal(rent.candidates[0].buildingType, 'rental');
+  assert.equal(rent.candidates[0].strategyId, ind.candidates[0].strategyId);
+  const indGeom = ind.candidates[0].floors[0].rooms.map((r) => `${r.name}:${r.x},${r.y},${r.w}x${r.h}`);
+  const rentGeom = rent.candidates[0].floors[0].rooms.map((r) => `${r.name}:${r.x},${r.y},${r.w}x${r.h}`);
+  assert.deepEqual(rentGeom, indGeom);
+  assert.equal(rent.candidates[0].floors[0].units[0].unitLabel, 'Unit A1');
+  assert.equal(rent.candidates[0].floors[0].units[0].typeLabel, '2BHK');
+});

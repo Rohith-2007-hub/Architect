@@ -5,9 +5,12 @@
  */
 
 import { generateRentalCandidates, validateRentalCandidate } from '../rental/rentalLayoutSolver.js';
+import { getFloorUnitCode, getUnitPalette, getUnitTypeLabel } from '../rental/rentalConfig.js';
 import { populateFloorVentilation } from '../ventilationManager.js';
 import { populateFloorFurniture } from '../furnitureManager.js';
 import { evaluateFloorVastu } from '../vastuRuleEngine.js';
+import { validateAndNormalizeInput } from '../inputValidator.js';
+import { runIndividualHouseStrategy } from './individualStrategy.js';
 
 function scoreRentalCandidate(cand) {
   let totalCarpet = 0;
@@ -62,7 +65,127 @@ function scoreRentalCandidate(cand) {
   };
 }
 
+function tryBuildSingleUnit2BhkFromIndividual(input) {
+  const floorConfigs = input.rentalFloorConfigs || [];
+  const floorCount = floorConfigs.length;
+  if (floorCount < 1 || floorCount > 3) return null;
+
+  const allSingle2Bhk = floorConfigs.every(
+    (fc) => Array.isArray(fc.units) && fc.units.length === 1 && fc.units[0].unitType === '2bhk'
+  );
+  if (!allSingle2Bhk) return null;
+
+  const floorKey = floorCount === 1 ? 'G' : floorCount === 2 ? 'G+1' : 'G+2';
+  const rawIndividualInput = {
+    unit: 'ft',
+    plotWidth: input.plotWidth,
+    plotLength: input.plotLength,
+    facing: input.facing,
+    buildingType: 'individual',
+    floors: floorKey,
+    bhk: floorCount * 2,
+    parking: input.parking || 'single_car',
+    hasPooja: false,
+    hasDrawing: false,
+  };
+
+  const norm = validateAndNormalizeInput(rawIndividualInput);
+  if (!norm.ok) return null;
+
+  const indRes = runIndividualHouseStrategy(norm.normalized);
+  if (!indRes.feasible || !indRes.candidates?.length) return null;
+
+  const wrappedCandidates = indRes.candidates.map((cand) => {
+    const wrappedFloors = cand.floors.map((fp, idx) => {
+      const unitCode = getFloorUnitCode(idx, 0);
+      const typeLabel = getUnitTypeLabel('2bhk');
+      const unitLabel = `Unit ${unitCode}`;
+      const unitColor = getUnitPalette(0);
+      const unitId = `f${idx}_u0`;
+
+      const taggedRooms = (fp.rooms || []).map((r) => ({
+        ...r,
+        unitId,
+        unitIndex: 0,
+        unitLabel,
+        unitType: '2bhk',
+        unitColor,
+        isCommon: r.type === 'open_terrace' || r.type === 'staircase',
+      }));
+
+      const indoorRooms = taggedRooms.filter((r) => !r.isCommon && r.type !== 'parking');
+      const carpetAreaSqFt = Math.round(
+        indoorRooms.reduce((sum, r) => sum + (Number(r.w) || 0) * (Number(r.h) || 0), 0)
+      );
+
+      let worldBounds = cand.plotGeom?.innerRect
+        ? {
+            x: cand.plotGeom.innerRect.x,
+            y: cand.plotGeom.innerRect.y,
+            w: cand.plotGeom.innerRect.w,
+            h: cand.plotGeom.innerRect.h,
+          }
+        : { x: 0, y: 0, w: 0, h: 0 };
+      if (indoorRooms.length > 0) {
+        const minX = Math.min(...indoorRooms.map((r) => Number(r.x) || 0));
+        const minY = Math.min(...indoorRooms.map((r) => Number(r.y) || 0));
+        const maxX = Math.max(...indoorRooms.map((r) => (Number(r.x) || 0) + (Number(r.w) || 0)));
+        const maxY = Math.max(...indoorRooms.map((r) => (Number(r.y) || 0) + (Number(r.h) || 0)));
+        worldBounds = { x: minX, y: minY, w: Math.max(0, maxX - minX), h: Math.max(0, maxY - minY) };
+      }
+
+      const unitObj = {
+        unitId,
+        unitIndex: 0,
+        unitCode,
+        unitLabel,
+        typeLabel,
+        unitType: '2bhk',
+        unitColor,
+        palette: unitColor,
+        worldBounds,
+        carpetAreaSqFt,
+        hasEntrance: Boolean(fp.connectivity?.mainEntrance || idx > 0),
+        rooms: indoorRooms,
+      };
+
+      return {
+        ...fp,
+        floorName: floorConfigs[idx]?.floorName || fp.floorName,
+        isRentalFloor: true,
+        rooms: taggedRooms,
+        units: [unitObj],
+      };
+    });
+
+    return {
+      ...cand,
+      buildingType: 'rental',
+      strategyLabel: `${cand.strategyLabel} (Individual 2BHK Template)`,
+      floors: wrappedFloors,
+      input: {
+        ...input,
+        totalUnits: floorCount,
+      },
+      scores: {
+        ...cand.scores,
+        explanation: `Using the Individual House 2BHK Vastu template for ${floorCount} single-unit 2BHK floor(s).`,
+      },
+    };
+  });
+
+  return {
+    ...indRes,
+    candidates: wrappedCandidates,
+  };
+}
+
 export function runRentalBuildingStrategy(input) {
+  const individual2BhkRes = tryBuildSingleUnit2BhkFromIndividual(input);
+  if (individual2BhkRes) {
+    return individual2BhkRes;
+  }
+
   const rawCandidates = generateRentalCandidates(input);
   const validEvaluated = [];
   const rejected = [];
