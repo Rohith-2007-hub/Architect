@@ -13,7 +13,7 @@
  *   - Staircase connects to common circulation on every floor.
  */
 
-import { intervalOverlap, roundFt, rectsOverlapArea, EPS } from './config/units.js';
+import { intervalOverlap, roundFt, rectsOverlapArea, clamp, EPS } from './config/units.js';
 import { WALL_CONFIG } from './config/widthProfiles.js';
 import { ENTRANCE_CONFIG } from './config/vastuConfig.js';
 
@@ -146,63 +146,78 @@ export function extractFloorWalls(rooms, envBounds, wingBounds = null) {
     }
   }
 
-  // 2. Internal shared partition walls between adjacent rooms
+  // 2. Internal shared partition walls between adjacent rooms (including flush 0-gap open_terrace edges)
+  const addPartitionWall = (orientation, room1, room2, wallPos, ov) => {
+    internalWalls.push(orientation === 'v' ? {
+      id: `int_${wallSeq++}`,
+      kind: 'internal',
+      orientation: 'v',
+      roomA: room1.id,
+      roomB: room2.id,
+      sideA: 'east',
+      sideB: 'west',
+      x0: roundFt(wallPos, 3),
+      x1: roundFt(wallPos + INT_WALL, 3),
+      y0: roundFt(ov[0], 3),
+      y1: roundFt(ov[1], 3),
+      length: roundFt(ov[1] - ov[0], 3),
+      thickness: INT_WALL,
+    } : {
+      id: `int_${wallSeq++}`,
+      kind: 'internal',
+      orientation: 'h',
+      roomA: room1.id,
+      roomB: room2.id,
+      sideA: 'south',
+      sideB: 'north',
+      x0: roundFt(ov[0], 3),
+      x1: roundFt(ov[1], 3),
+      y0: roundFt(wallPos, 3),
+      y1: roundFt(wallPos + INT_WALL, 3),
+      length: roundFt(ov[1] - ov[0], 3),
+      thickness: INT_WALL,
+    });
+  };
+  const matchGap = (gap, hasTerrace) =>
+    Math.abs(gap - INT_WALL) <= WALL_TOL || (hasTerrace && gap >= -WALL_TOL && gap <= INT_WALL + WALL_TOL);
+  const terraceFlushPos = (edge1, room1, room2, gap) => {
+    if (Math.abs(gap - INT_WALL) <= WALL_TOL) return edge1;
+    // Place boundary wall inside the open_terrace side so enclosed room interior stays clear
+    if (room1.type === 'open_terrace' && room2.type !== 'open_terrace') return edge1 - INT_WALL;
+    return edge1;
+  };
+
   for (let i = 0; i < rooms.length; i++) {
     for (let j = i + 1; j < rooms.length; j++) {
       const a = rooms[i];
       const b = rooms[j];
+      const hasTerrace = a.type === 'open_terrace' || b.type === 'open_terrace';
 
       // Horizontal adjacency: a left of b, or b left of a
       const gapAB_x = b.x - (a.x + a.w);
       const gapBA_x = a.x - (b.x + b.w);
-      if (Math.abs(gapAB_x - INT_WALL) <= WALL_TOL || Math.abs(gapBA_x - INT_WALL) <= WALL_TOL) {
+      if (matchGap(gapAB_x, hasTerrace) || matchGap(gapBA_x, hasTerrace)) {
         const ov = intervalOverlap(a.y, a.y + a.h, b.y, b.y + b.h);
         if (ov && ov[1] - ov[0] >= 0.4) {
-          const leftRoom = Math.abs(gapAB_x - INT_WALL) <= WALL_TOL ? a : b;
-          const rightRoom = leftRoom === a ? b : a;
-          const wallX = leftRoom.x + leftRoom.w; // left face of partition wall
-          internalWalls.push({
-            id: `int_${wallSeq++}`,
-            kind: 'internal',
-            orientation: 'v',
-            roomA: leftRoom.id,
-            roomB: rightRoom.id,
-            sideA: 'east',
-            sideB: 'west',
-            x0: roundFt(wallX, 3),
-            x1: roundFt(wallX + INT_WALL, 3),
-            y0: roundFt(ov[0], 3),
-            y1: roundFt(ov[1], 3),
-            length: roundFt(ov[1] - ov[0], 3),
-            thickness: INT_WALL,
-          });
+          const aLeft = matchGap(gapAB_x, hasTerrace);
+          const leftRoom = aLeft ? a : b;
+          const rightRoom = aLeft ? b : a;
+          const gap = aLeft ? gapAB_x : gapBA_x;
+          addPartitionWall('v', leftRoom, rightRoom, terraceFlushPos(leftRoom.x + leftRoom.w, leftRoom, rightRoom, gap), ov);
         }
       }
 
       // Vertical adjacency: a above b, or b above a
       const gapAB_y = b.y - (a.y + a.h);
       const gapBA_y = a.y - (b.y + b.h);
-      if (Math.abs(gapAB_y - INT_WALL) <= WALL_TOL || Math.abs(gapBA_y - INT_WALL) <= WALL_TOL) {
+      if (matchGap(gapAB_y, hasTerrace) || matchGap(gapBA_y, hasTerrace)) {
         const ov = intervalOverlap(a.x, a.x + a.w, b.x, b.x + b.w);
         if (ov && ov[1] - ov[0] >= 0.4) {
-          const topRoom = Math.abs(gapAB_y - INT_WALL) <= WALL_TOL ? a : b;
-          const botRoom = topRoom === a ? b : a;
-          const wallY = topRoom.y + topRoom.h;
-          internalWalls.push({
-            id: `int_${wallSeq++}`,
-            kind: 'internal',
-            orientation: 'h',
-            roomA: topRoom.id,
-            roomB: botRoom.id,
-            sideA: 'south',
-            sideB: 'north',
-            x0: roundFt(ov[0], 3),
-            x1: roundFt(ov[1], 3),
-            y0: roundFt(wallY, 3),
-            y1: roundFt(wallY + INT_WALL, 3),
-            length: roundFt(ov[1] - ov[0], 3),
-            thickness: INT_WALL,
-          });
+          const aTop = matchGap(gapAB_y, hasTerrace);
+          const topRoom = aTop ? a : b;
+          const botRoom = aTop ? b : a;
+          const gap = aTop ? gapAB_y : gapBA_y;
+          addPartitionWall('h', topRoom, botRoom, terraceFlushPos(topRoom.y + topRoom.h, topRoom, botRoom, gap), ov);
         }
       }
     }
@@ -263,6 +278,9 @@ function classifyConnection(roomA, roomB, isUpperFloor = false) {
     }
     if (other.type === 'drawing') {
       return { kind: 'door', width: ENTRANCE_CONFIG.poojaDoorWidthFt, swingInto: pooja.id, priority: 55 };
+    }
+    if (other.type === 'dining') {
+      return { kind: 'door', width: ENTRANCE_CONFIG.poojaDoorWidthFt, swingInto: pooja.id, priority: 45 };
     }
     return null;
   }
@@ -386,9 +404,14 @@ function classifyConnection(roomA, roomB, isUpperFloor = false) {
  * Create a door/open_arch opening object anchored on a wall segment.
  */
 function buildOpeningOnWall(id, wall, kind, desiredWidth, swingIntoId, roomsById, offsetPref = 'center', minOpenArchWidth = 2.4) {
-  const minMargin = kind === 'open_arch' ? 0.125 : ENTRANCE_CONFIG.doorHingeMarginFt;
-  const maxWidth = wall.length - 2 * minMargin;
-  if (maxWidth < (kind === 'open_arch' ? minOpenArchWidth : 2.1)) {
+  let minMargin = kind === 'open_arch' ? 0.125 : ENTRANCE_CONFIG.doorHingeMarginFt;
+  let maxWidth = wall.length - 2 * minMargin;
+  const minRequired = kind === 'open_arch' ? minOpenArchWidth : 2.1;
+  if (kind !== 'open_arch' && maxWidth < minRequired && wall.length >= 2.3) {
+    minMargin = 0.15;
+    maxWidth = wall.length - 2 * minMargin;
+  }
+  if (maxWidth < (kind === 'open_arch' ? minOpenArchWidth : 2.0)) {
     return null;
   }
   const width = roundFt(Math.min(desiredWidth, maxWidth), 3);
@@ -487,7 +510,7 @@ export function placeMainEntranceDoor(rooms, externalWalls, plotGeom, preferredR
     if (b1 <= w0 || b0 >= w1) return w;
     const leftLen = b0 - w0;
     const rightLen = w1 - b1;
-    if (Math.max(leftLen, rightLen) < 3.25) return null;
+    if (Math.max(leftLen, rightLen) < 3.15) return null;
     if (leftLen >= rightLen) {
       return w.orientation === 'h'
         ? { ...w, x1: roundFt(b0, 3), length: roundFt(leftLen, 3) }
@@ -502,7 +525,7 @@ export function placeMainEntranceDoor(rooms, externalWalls, plotGeom, preferredR
   const frontWalls = externalWalls
     .filter((w) => w.side === entrySide && w.length >= 3.0)
     .map(freeSubwall)
-    .filter((w) => w && w.length >= 3.25);
+    .filter((w) => w && w.length >= 3.15);
   const allowedEntryTypes = ['drawing', 'living', 'foyer'];
 
   // Score candidate front walls: prefer designated room (Drawing when enabled, else Living!)
@@ -527,14 +550,18 @@ export function placeMainEntranceDoor(rooms, externalWalls, plotGeom, preferredR
 
   const chosen = scored[0];
   const w = chosen.wall;
-  const doorW = roundFt(Math.min(ENTRANCE_CONFIG.mainDoorWidthFt, w.length - 0.5), 3);
-  const maxPos = Math.max(0.25, w.length - doorW - 0.25);
+  const edgeMargin = w.length < 3.25 ? 0.15 : 0.25;
+  const doorW = roundFt(Math.min(ENTRANCE_CONFIG.mainDoorWidthFt, Math.max(2.75, w.length - 2 * edgeMargin)), 3);
+  const maxPos = Math.max(edgeMargin, w.length - doorW - edgeMargin);
+  const span = Math.max(0, w.length - doorW);
   const candidatePositions = [
-    (w.length - doorW) / 2,
-    0.25,
+    span / 2,
+    edgeMargin,
     maxPos,
-    (w.length - doorW) * 0.25,
-    (w.length - doorW) * 0.75,
+    clamp(span * 0.25, edgeMargin, maxPos),
+    clamp(span * 0.75, edgeMargin, maxPos),
+    clamp(span * 0.125, edgeMargin, maxPos),
+    clamp(span * 0.875, edgeMargin, maxPos),
   ];
 
   // Pick door offset along wall that does NOT collide with parked vehicles!
@@ -548,8 +575,8 @@ export function placeMainEntranceDoor(rooms, externalWalls, plotGeom, preferredR
         ? { x: xStart, y: yWallInner, w: doorW, h: Math.min(doorW, chosen.room.h - 0.2) }
         : { x: xStart, y: yWallInner - Math.min(doorW, chosen.room.h - 0.2), w: doorW, h: Math.min(doorW, chosen.room.h - 0.2) };
       const exteriorApproachRect = intoSouth
-        ? { x: xStart - 0.5, y: yWallOuter - 3.0, w: doorW + 1.0, h: 3.0 }
-        : { x: xStart - 0.5, y: yWallOuter + WALL_CONFIG.external, w: doorW + 1.0, h: 3.0 };
+        ? { x: xStart - 0.25, y: yWallOuter - 2.5, w: doorW + 0.5, h: 2.5 }
+        : { x: xStart - 0.25, y: yWallOuter + WALL_CONFIG.external, w: doorW + 0.5, h: 2.5 };
       return {
         id: 'door_main', isMainEntrance: true, isSideEntry, wallId: w.id, kind: 'main_door', side: entrySide,
         orientation: 'h', roomA: chosen.room.id, roomB: null,
@@ -566,8 +593,8 @@ export function placeMainEntranceDoor(rooms, externalWalls, plotGeom, preferredR
       ? { x: xWallInner, y: yStart, w: Math.min(doorW, chosen.room.w - 0.2), h: doorW }
       : { x: xWallInner - Math.min(doorW, chosen.room.w - 0.2), y: yStart, w: Math.min(doorW, chosen.room.w - 0.2), h: doorW };
     const exteriorApproachRect = intoEast
-      ? { x: xWallOuter - 3.0, y: yStart - 0.5, w: 3.0, h: doorW + 1.0 }
-      : { x: xWallOuter + WALL_CONFIG.external, y: yStart - 0.5, w: 3.0, h: doorW + 1.0 };
+      ? { x: xWallOuter - 2.5, y: yStart - 0.25, w: 2.5, h: doorW + 0.5 }
+      : { x: xWallOuter + WALL_CONFIG.external, y: yStart - 0.25, w: 2.5, h: doorW + 0.5 };
     return {
       id: 'door_main', isMainEntrance: true, isSideEntry, wallId: w.id, kind: 'main_door', side: entrySide,
       orientation: 'v', roomA: chosen.room.id, roomB: null,
@@ -577,12 +604,18 @@ export function placeMainEntranceDoor(rooms, externalWalls, plotGeom, preferredR
     };
   };
 
+  let bestCand = null;
+  let bestOv = Infinity;
   for (const pos of candidatePositions) {
     const d = buildMainAtPos(pos);
-    const blockedByVeh = vehicles.some((v) => rectsOverlapArea(d.exteriorApproachRect, v) > 0.2);
-    if (!blockedByVeh) return d;
+    const maxOv = vehicles.reduce((mx, v) => Math.max(mx, rectsOverlapArea(d.exteriorApproachRect, v)), 0);
+    if (maxOv <= 0.2) return d;
+    if (maxOv < bestOv) {
+      bestOv = maxOv;
+      bestCand = d;
+    }
   }
-  return buildMainAtPos(candidatePositions[0]);
+  return bestCand || buildMainAtPos(candidatePositions[0]);
 }
 
 /**
@@ -751,13 +784,23 @@ function buildTerraceComponentMap(rooms, internalWalls) {
     // Check against already-placed doors for overlap/swing clash
     if (doorConflictsWithExisting(chosenOpening, doors)) {
       const altOffsets = ['start', 'end', 'center'].filter((o) => o !== offsetPref);
+      const aTer = cand.a.type === 'open_terrace';
+      const bTer = cand.b.type === 'open_terrace';
+      const terRm = (aTer !== bTer && cand.kind === 'door') ? (aTer ? cand.a : cand.b) : null;
+      const swingChoices = terRm && Math.min(terRm.w, terRm.h) >= 2.8
+        ? [cand.swingInto, terRm.id]
+        : [cand.swingInto];
       let alt = null;
-      for (const off of altOffsets) {
-        const tryOp = buildOpeningOnWall(chosenOpening.id, cand.wall, cand.kind, cand.width, cand.swingInto, roomsById, off, minArch);
-        if (tryOp && !doorConflictsWithExisting(tryOp, doors)) {
-          alt = tryOp;
-          break;
+      for (const swId of swingChoices) {
+        const tryOffs = swId === cand.swingInto ? altOffsets : [offsetPref, ...altOffsets];
+        for (const off of tryOffs) {
+          const tryOp = buildOpeningOnWall(chosenOpening.id, cand.wall, cand.kind, cand.width, swId, roomsById, off, minArch);
+          if (tryOp && !doorConflictsWithExisting(tryOp, doors)) {
+            alt = tryOp;
+            break;
+          }
         }
+        if (alt) break;
       }
       if (!alt) continue;
       chosenOpening = alt;
@@ -805,21 +848,40 @@ function buildTerraceComponentMap(rooms, internalWalls) {
       const aReach = reachable.has(cand.a.id);
       const bReach = reachable.has(cand.b.id);
       if (aReach === bReach) continue; // only bridge unreachable rooms!
+      const aDegNow = (graph.get(cand.a.id) || new Set()).size;
+      const bDegNow = (graph.get(cand.b.id) || new Set()).size;
+      const aIsStrictLeaf = ['attached_bath', 'common_bath', 'pooja'].includes(cand.a.type);
+      const bIsStrictLeaf = ['attached_bath', 'common_bath', 'pooja'].includes(cand.b.type);
+      if (aIsStrictLeaf && aDegNow >= 1) continue;
+      if (bIsStrictLeaf && bDegNow >= 1) continue;
       const isAttBridge = cand.a.type === 'attached_bath' || cand.b.type === 'attached_bath';
-      if (!isAttBridge) {
+      const isTerraceLeafBridge = cand.kind === 'door' && (
+        (cand.a.type === 'open_terrace' && !aReach && cand.b.isBedroom) ||
+        (cand.b.type === 'open_terrace' && !bReach && cand.a.isBedroom)
+      );
+      if (!isAttBridge && !isTerraceLeafBridge) {
         if (cand.a.isBedroom && aReach) continue;
         if (cand.b.isBedroom && bReach) continue;
       }
 
       const isLivDin = (cand.a.type === 'living' && cand.b.type === 'dining') || (cand.a.type === 'dining' && cand.b.type === 'living');
       const minArch = isLivDin ? 1.9 : 2.4;
+      const aTer = cand.a.type === 'open_terrace';
+      const bTer = cand.b.type === 'open_terrace';
+      const terRm = (aTer !== bTer && cand.kind === 'door') ? (aTer ? cand.a : cand.b) : null;
+      const swingChoices = terRm && Math.min(terRm.w, terRm.h) >= 2.8
+        ? [cand.swingInto, terRm.id]
+        : [cand.swingInto];
       let opening = null;
-      for (const off of ['center', 'start', 'end']) {
-        const tryOp = buildOpeningOnWall(`door_${doorSeq}`, cand.wall, cand.kind, cand.width, cand.swingInto, roomsById, off, minArch);
-        if (tryOp && !doorConflictsWithExisting(tryOp, doors)) {
-          opening = tryOp;
-          break;
+      for (const swId of swingChoices) {
+        for (const off of ['center', 'start', 'end']) {
+          const tryOp = buildOpeningOnWall(`door_${doorSeq}`, cand.wall, cand.kind, cand.width, swId, roomsById, off, minArch);
+          if (tryOp && !doorConflictsWithExisting(tryOp, doors)) {
+            opening = tryOp;
+            break;
+          }
         }
+        if (opening) break;
       }
       if (!opening) continue;
       if ((cand.a.type === 'open_terrace') !== (cand.b.type === 'open_terrace') && opening.kind === 'door') {

@@ -152,6 +152,14 @@ export function validatePlanGeometry(candidate) {
           message: `Drawing room (${roundFt(r.w, 2)}'×${roundFt(r.h, 2)}') exceeds maximum 9'×9'.`,
         });
       }
+      if (r.isBedroom && (r.w > 15.05 || r.h > 15.05)) {
+        hardFailures.push({
+          code: 'BEDROOM_TOO_LARGE',
+          roomId: r.id,
+          floor: fp.floorIndex,
+          message: `${r.name} (${roundFt(r.w, 2)}'×${roundFt(r.h, 2)}') exceeds maximum 15' bedroom side limit.`,
+        });
+      }
       roomAreaSum += r.w * r.h;
 
       // Check architectural proportions to prevent tunnel rooms/baths (skip seamless wing sub-rects & unified open terrace bays)
@@ -236,7 +244,8 @@ export function validatePlanGeometry(candidate) {
     // Validate door positions lie inside envelope & rooms have required doors
     const doors = fp.connectivity?.doors || [];
     for (const d of doors) {
-      if (d.width < 2.0) {
+      const minOpeningWidth = d.kind === 'open_arch' ? 1.85 : 2.0;
+      if (d.width < minOpeningWidth) {
         hardFailures.push({ code: 'DOOR_TOO_NARROW', floor: fp.floorIndex, message: `Opening ${d.id} is too narrow (${d.width} ft).` });
       }
     }

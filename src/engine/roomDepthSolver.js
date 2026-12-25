@@ -9,6 +9,7 @@
 
 import { computeFunctionalDepthRange } from './config/depthConfig.js';
 import { WALL_CONFIG } from './config/widthProfiles.js';
+import { resolveRoomSizeBias } from './roomWidthManager.js';
 import { clamp, snapFt, roundFt } from './config/units.js';
 
 /**
@@ -22,7 +23,7 @@ export function computeChainDepthBounds(slots, wallThickness = WALL_CONFIG.inter
   let max = wallTotal;
   const ranges = slots.map((s) => {
     const base = s.depthRange || computeFunctionalDepthRange(s.type, s.width || 10, s.options || {});
-    const bias = s.options?.aiPreferences?.roomSizeBias?.[s.type];
+    const bias = resolveRoomSizeBias(s.type, s.options?.aiPreferences, s.roomId || null, s.floorIdx ?? 0);
     const r = { ...base };
     if (bias) {
       if (Number.isFinite(bias.targetDepthFt)) {

@@ -242,7 +242,7 @@ function placeBedroom(room, spec, meta) {
   const bedOpts = tryBedCandidates(room, bedDef.w, bedDef.d, meta.doorSwings, meta.windowSides, meta.blockedSides, meta.mergedSides);
   if (bedOpts.length === 0) {
     // Try slightly compact queen/double (5.0×6.0 ft) before failing
-    const altOpts = tryBedCandidates(room, Math.min(bedDef.w, 5.0), Math.min(bedDef.d, 6.0), meta.doorSwings, meta.windowSides);
+    const altOpts = tryBedCandidates(room, Math.min(bedDef.w, 5.0), Math.min(bedDef.d, 6.0), meta.doorSwings, meta.windowSides, meta.blockedSides, meta.mergedSides);
     if (altOpts.length === 0) {
       return { items: [], fitOk: false, score: 0, notes: ['Bed cannot fit without colliding with door swing or walls.'] };
     }
@@ -285,7 +285,11 @@ function placeBedroom(room, spec, meta) {
     const altTries = [
       { x: room.x + 0.25, y: room.y + 0.12, w: altW, h: altD },
       { x: room.x + room.w - altW - 0.25, y: room.y + 0.12, w: altW, h: altD },
+      { x: room.x + 0.25, y: room.y + room.h - altD - 0.12, w: altW, h: altD },
+      { x: room.x + room.w - altW - 0.25, y: room.y + room.h - altD - 0.12, w: altW, h: altD },
       { x: room.x + 0.12, y: room.y + 0.25, w: altD, h: altW },
+      { x: room.x + 0.12, y: room.y + room.h - altW - 0.25, w: altD, h: altW },
+      { x: room.x + room.w - altD - 0.12, y: room.y + 0.25, w: altD, h: altW },
       { x: room.x + room.w - altD - 0.12, y: room.y + room.h - altW - 0.25, w: altD, h: altW },
     ].filter((w) => insideRoom(w, room, 0.08) && !overlapsAny(w, obstacles, 0.15));
     if (altTries.length > 0) {
@@ -376,26 +380,33 @@ function placeSeatingRoom(room, spec, meta) {
     (merged.has(o.side) ? 100 : 0) +
     (merged.has(o.opp) ? 20 : 0) +
     (meta.blockedSides.has(o.side) ? 10 : 0) +
-    (meta.blockedSides.has(o.opp) ? 4 : 0);
+    (meta.blockedSides.has(o.opp) ? 4 : 0) +
+    (o.off === 0 ? 0 : 3);
 
-  const opts = [
-    { side: 'south', x: room.x + (room.w - sW) / 2, y: room.y + room.h - sD - 0.25, w: sW, h: sD, opp: 'north' },
-    { side: 'north', x: room.x + (room.w - sW) / 2, y: room.y + 0.25, w: sW, h: sD, opp: 'south' },
-    { side: 'west',  x: room.x + 0.25, y: room.y + (room.h - sW) / 2, w: sD, h: sW, opp: 'east' },
-    { side: 'east',  x: room.x + room.w - sD - 0.25, y: room.y + (room.h - sW) / 2, w: sD, h: sW, opp: 'west' },
-  ].filter((o) => insideRoom(o, room, 0.12) && !overlapsAny(o, meta.doorSwings, 0.25))
-   .sort((a, b) => sofaScore(a) - sofaScore(b));
+  const buildSofaOpts = (wLen, dLen, pad) => {
+    const out = [];
+    const offsets = [0, -0.75, 0.75, -1.4, 1.4];
+    for (const off of offsets) {
+      const cx = Math.max(room.x + pad, Math.min(room.x + room.w - wLen - pad, room.x + (room.w - wLen) / 2 + off));
+      const cy = Math.max(room.y + pad, Math.min(room.y + room.h - wLen - pad, room.y + (room.h - wLen) / 2 + off));
+      out.push(
+        { side: 'south', off, x: roundFt(cx, 3), y: roundFt(room.y + room.h - dLen - pad, 3), w: wLen, h: dLen, opp: 'north' },
+        { side: 'north', off, x: roundFt(cx, 3), y: roundFt(room.y + pad, 3), w: wLen, h: dLen, opp: 'south' },
+        { side: 'west',  off, x: roundFt(room.x + pad, 3), y: roundFt(cy, 3), w: dLen, h: wLen, opp: 'east' },
+        { side: 'east',  off, x: roundFt(room.x + room.w - dLen - pad, 3), y: roundFt(cy, 3), w: dLen, h: wLen, opp: 'west' },
+      );
+    }
+    return out
+      .filter((o) => insideRoom(o, room, Math.min(pad, 0.1)) && !overlapsAny(o, meta.doorSwings, 0.25))
+      .sort((a, b) => sofaScore(a) - sofaScore(b));
+  };
+
+  const opts = buildSofaOpts(sW, sD, 0.22);
 
   if (opts.length === 0) {
     // Fallback slightly smaller sofa, still preferring non-merged solid walls
     const smallW = Math.min(5.0, Math.max(4.0, Math.min(room.w, room.h) - 1.5));
-    const smallOpts = [
-      { side: 'south', x: room.x + (room.w - smallW) / 2, y: room.y + room.h - 2.5, w: smallW, h: 2.3, opp: 'north' },
-      { side: 'north', x: room.x + (room.w - smallW) / 2, y: room.y + 0.2, w: smallW, h: 2.3, opp: 'south' },
-      { side: 'west',  x: room.x + 0.2, y: room.y + (room.h - smallW) / 2, w: 2.3, h: smallW, opp: 'east' },
-      { side: 'east',  x: room.x + room.w - 2.5, y: room.y + (room.h - smallW) / 2, w: 2.3, h: smallW, opp: 'west' },
-    ].filter((o) => insideRoom(o, room, 0.08) && !overlapsAny(o, meta.doorSwings, 0.25))
-     .sort((a, b) => sofaScore(a) - sofaScore(b));
+    const smallOpts = buildSofaOpts(smallW, 2.3, 0.18);
     if (smallOpts.length > 0) {
       opts.push(smallOpts[0]);
       notes.push('Compact sofa used.');
@@ -483,47 +494,62 @@ function placeDining(room, spec, meta) {
   const horiz = room.w >= room.h;
   const pull = 1.4;
 
-  // Try 6-seat first if generous, else 4-seat
+  const tryFitTable = (id, label, seats, tw, th, margin) => {
+    if (room.w < tw + 2 * margin - EPS || room.h < th + 2 * margin - EPS) return null;
+    const minX = room.x + margin;
+    const maxX = room.x + room.w - tw - margin;
+    const minY = room.y + margin;
+    const maxY = room.y + room.h - th - margin;
+    const midX = (minX + maxX) / 2;
+    const midY = (minY + maxY) / 2;
+    const xTries = [midX, minX, maxX, (minX + midX) / 2, (midX + maxX) / 2];
+    const yTries = [midY, minY, maxY, (minY + midY) / 2, (midY + maxY) / 2];
+    for (const y of yTries) {
+      for (const x of xTries) {
+        const rect = {
+          id,
+          label,
+          kind: 'dining_table',
+          seats,
+          x: roundFt(x, 3),
+          y: roundFt(y, 3),
+          w: tw,
+          h: th,
+        };
+        if (!overlapsAny(rect, meta.doorSwings, 0.25)) return rect;
+      }
+    }
+    return null;
+  };
+
+  // Try 6-seat first if generous, else 4-seat (checking both orientations & shifted offsets away from door swings)
   const choices = [t6, t4];
   for (const tbl of choices) {
-    const tw = horiz ? tbl.w : tbl.d;
-    const th = horiz ? tbl.d : tbl.w;
-    if (room.w >= tw + 2 * pull && room.h >= th + 2 * pull) {
-      const rect = {
-        id: tbl.id,
-        label: tbl.label,
-        kind: 'dining_table',
-        seats: tbl.id === 'table_6' ? 6 : 4,
-        x: roundFt(room.x + (room.w - tw) / 2, 3),
-        y: roundFt(room.y + (room.h - th) / 2, 3),
-        w: tw,
-        h: th,
-      };
-      if (!overlapsAny(rect, meta.doorSwings, 0.25)) {
+    const dimsList = [[horiz ? tbl.w : tbl.d, horiz ? tbl.d : tbl.w]];
+    if (tbl.w !== tbl.d) dimsList.push([horiz ? tbl.d : tbl.w, horiz ? tbl.w : tbl.d]);
+    for (const [tw, th] of dimsList) {
+      const rect = tryFitTable(tbl.id, tbl.label, tbl.id === 'table_6' ? 6 : 4, tw, th, pull);
+      if (rect) {
         return { items: [rect], fitOk: true, score: tbl.id === 'table_6' ? 100 : 94, notes: [] };
       }
     }
   }
 
-  // Fallback compact 4-seat
+  // Fallback compact 4-seat (with strict door-swing clearance!)
   const cw = horiz ? 3.75 : 2.6;
   const ch = horiz ? 2.6 : 3.75;
-  if (room.w >= cw + 1.8 && room.h >= ch + 1.8) {
-    return {
-      items: [{
-        id: 'table_4',
-        label: '4-Seat Table',
-        kind: 'dining_table',
-        seats: 4,
-        x: roundFt(room.x + (room.w - cw) / 2, 3),
-        y: roundFt(room.y + (room.h - ch) / 2, 3),
-        w: cw,
-        h: ch,
-      }],
-      fitOk: true,
-      score: 82,
-      notes: ['Compact dining clearance.'],
-    };
+  for (const [tw, th] of [[cw, ch], [ch, cw]]) {
+    for (const margin of [0.9, 0.7]) {
+      const rect = tryFitTable('table_4', '4-Seat Table', 4, tw, th, margin);
+      if (rect) {
+        return {
+          items: [rect],
+          fitOk: true,
+          score: 82,
+          notes: ['Compact dining clearance.'],
+        };
+      }
+    }
   }
   return { items: [], fitOk: false, score: 0, notes: ['Dining table lacks chair clearance.'] };
 }
@@ -794,19 +820,43 @@ function placeBathroom(room, spec, meta) {
   return { items, fitOk, score: items.length === 3 ? 95 : 70, notes: [] };
 }
 
-function placePooja(room) {
-  // Altar along EAST wall so worshipper faces EAST (§6.1)
-  const w = Math.min(1.4, room.w * 0.35);
-  const h = Math.min(2.6, room.h - 0.8);
+function placePooja(room, spec, meta) {
+  // Altar along EAST wall so worshipper faces EAST (§6.1), shifting away from door swings
+  const swings = meta?.doorSwings || [];
+  const w = roundFt(Math.min(1.4, room.w * 0.35), 3);
+  const h = roundFt(Math.min(2.6, room.h - 0.8), 3);
+  const x = roundFt(room.x + room.w - w - 0.15, 3);
+  const minY = room.y + 0.25;
+  const maxY = Math.max(minY, room.y + room.h - h - 0.25);
+  const midY = (minY + maxY) / 2;
+  const yTries = [midY, minY, maxY, (minY + midY) / 2, (midY + maxY) / 2];
+  let pick = null;
+  for (const y of yTries) {
+    const cand = { x, y: roundFt(y, 3), w, h };
+    if (insideRoom(cand, room, 0.05) && !overlapsAny(cand, swings, 0.15)) {
+      pick = cand;
+      break;
+    }
+  }
+  if (!pick && room.h >= 3.5) {
+    const compactH = roundFt(Math.min(1.8, h), 3);
+    const compactW = roundFt(Math.min(1.2, w), 3);
+    const cx = roundFt(room.x + room.w - compactW - 0.15, 3);
+    const maxCY = Math.max(minY, room.y + room.h - compactH - 0.2);
+    for (const y of [minY, maxCY, (minY + maxCY) / 2]) {
+      const cand = { x: cx, y: roundFt(y, 3), w: compactW, h: compactH };
+      if (insideRoom(cand, room, 0.05) && !overlapsAny(cand, swings, 0.15)) {
+        pick = cand;
+        break;
+      }
+    }
+  }
   const altar = {
     id: 'altar',
     label: 'Altar',
     kind: 'altar',
     facing: 'east',
-    x: roundFt(room.x + room.w - w - 0.15, 3),
-    y: roundFt(room.y + (room.h - h) / 2, 3),
-    w: roundFt(w, 3),
-    h: roundFt(h, 3),
+    ...(pick || { x, y: roundFt(midY, 3), w, h }),
   };
   return { items: [altar], fitOk: room.w >= 3.5 && room.h >= 3.5, score: 100, notes: [] };
 }

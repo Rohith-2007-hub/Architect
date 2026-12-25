@@ -206,6 +206,12 @@ function sanitizeAiPreferences(raw) {
   if (raw.stairGapPreference === 'compact' || raw.stairGapPreference === 'open') {
     out.stairGapPreference = raw.stairGapPreference;
   }
+  if (Number.isFinite(Number(raw.rearTargetFt))) {
+    out.rearTargetFt = Math.max(2, Math.min(9, Number(raw.rearTargetFt)));
+  }
+  if (Number.isFinite(Number(raw.wideSideTargetFt))) {
+    out.wideSideTargetFt = Math.max(2, Math.min(6, Number(raw.wideSideTargetFt)));
+  }
   if (typeof raw.preferStrategyId === 'string' && /^[A-Z0-9_]{3,32}$/.test(raw.preferStrategyId)) {
     out.preferStrategyId = raw.preferStrategyId;
   }

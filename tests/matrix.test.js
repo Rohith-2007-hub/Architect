@@ -5,6 +5,8 @@ import { generateFloorPlans } from '../src/engine/floorPlanEngine.js';
 import { getQuadrantForRect } from '../src/engine/directionMapper.js';
 import { renderFloorPlanSvg } from '../src/renderer/svgPlanRenderer.js';
 import { rectsOverlapArea } from '../src/engine/config/units.js';
+import { adaptFloorPlanTo3D } from '../src/viewer3d/floorPlanDataAdapter.js';
+import { validate3DSceneData } from '../src/viewer3d/geometryValidator3d.js';
 
 function assertStrictCandidate(cand, input) {
   assert.equal(cand.hardPassed, true, 'Candidate must pass all hard constraints');
@@ -725,5 +727,79 @@ test('Regression: West Pooja attached to Bed 2 without touching bath, Master doo
     const otherId = b2Entry.roomA === b2.id ? b2Entry.roomB : b2Entry.roomA;
     assert.ok(otherId && otherId.startsWith('f0_living'), `${plotWidth}x${plotLength} W_SPINE_VASTU Bed 2 must enter from Living, not ${otherId}`);
     assert.ok(doorDistToRoom(b2Entry, b2b) <= 2.5, `${plotWidth}x${plotLength} W_SPINE_VASTU Bed 2 door must tuck beside Att. Bath 2`);
+  }
+});
+
+test('Regression: 35x55 East G 3BHK Bike +Pooja and newly unlocked East/West/North/South/Upper clusters pass 2D + 3D invariants', () => {
+  const sharePartition = (a, b, tol = 0.5) => {
+    const horiz = (Math.abs((a.x + a.w) - b.x) < tol || Math.abs((b.x + b.w) - a.x) < tol) &&
+      Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 0.2;
+    const vert = (Math.abs((a.y + a.h) - b.y) < tol || Math.abs((b.y + b.h) - a.y) < tol) &&
+      Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 0.2;
+    return horiz || vert;
+  };
+
+  const unlockedCases = [
+    // Exact user screenshot failure & variants
+    { label: '35x55 East G 3BHK Bike +Pooja -Drawing', plotWidth: 35, plotLength: 55, facing: 'east', floors: 'G', bhk: 3, parking: 'bike', hasPooja: true, hasDrawing: false },
+    { label: '35x55 East G 3BHK Bike +Pooja +Drawing', plotWidth: 35, plotLength: 55, facing: 'east', floors: 'G', bhk: 3, parking: 'bike', hasPooja: true, hasDrawing: true },
+    { label: '35x55 East G 3BHK single_car +Pooja -Drawing', plotWidth: 35, plotLength: 55, facing: 'east', floors: 'G', bhk: 3, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    // East 3BHK / 2BHK / Wide clusters
+    { label: '32x55 East G 3BHK Bike +Pooja', plotWidth: 32, plotLength: 55, facing: 'east', floors: 'G', bhk: 3, parking: 'bike', hasPooja: true, hasDrawing: false },
+    { label: '55x55 East G 3BHK single_car +Pooja', plotWidth: 55, plotLength: 55, facing: 'east', floors: 'G', bhk: 3, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '35x45 East G 2BHK single_car +Pooja', plotWidth: 35, plotLength: 45, facing: 'east', floors: 'G', bhk: 2, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '32x70 East G 2BHK single_car +Pooja', plotWidth: 32, plotLength: 70, facing: 'east', floors: 'G', bhk: 2, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    // North/South/West 3BHK & shallow 45ft clusters
+    { label: '34x50 North G 3BHK single_car +Pooja', plotWidth: 34, plotLength: 50, facing: 'north', floors: 'G', bhk: 3, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '35x55 South G 3BHK single_car +Pooja', plotWidth: 35, plotLength: 55, facing: 'south', floors: 'G', bhk: 3, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '38x50 West G 3BHK single_car +Pooja', plotWidth: 38, plotLength: 50, facing: 'west', floors: 'G', bhk: 3, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '32x55 West G 3BHK Bike +Pooja +Drawing', plotWidth: 32, plotLength: 55, facing: 'west', floors: 'G', bhk: 3, parking: 'bike', hasPooja: true, hasDrawing: true },
+    { label: '35x45 North G 2BHK single_car +Pooja', plotWidth: 35, plotLength: 45, facing: 'north', floors: 'G', bhk: 2, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '35x45 South G 2BHK single_car +Pooja', plotWidth: 35, plotLength: 45, facing: 'south', floors: 'G', bhk: 2, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    // Upper-floor, 2-car, and <=15ft bedroom regression clusters
+    { label: '30x55 North G+1 4BHK single_car +Pooja', plotWidth: 30, plotLength: 55, facing: 'north', floors: 'G+1', bhk: 4, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '32x55 East G+1 4BHK single_car +Pooja', plotWidth: 32, plotLength: 55, facing: 'east', floors: 'G+1', bhk: 4, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '35x55 South G+1 4BHK two_car +Pooja', plotWidth: 35, plotLength: 55, facing: 'south', floors: 'G+1', bhk: 4, parking: 'two_car', hasPooja: true, hasDrawing: false },
+    { label: '40x48 North G+1 6BHK single_car +Pooja', plotWidth: 40, plotLength: 48, facing: 'north', floors: 'G+1', bhk: 6, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '55x55 East G+1 4BHK single_car +Pooja', plotWidth: 55, plotLength: 55, facing: 'east', floors: 'G+1', bhk: 4, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '55x55 East G+2 9BHK two_car +Pooja', plotWidth: 55, plotLength: 55, facing: 'east', floors: 'G+2', bhk: 9, parking: 'two_car', hasPooja: true, hasDrawing: false },
+    { label: '32x70 North G+1 3BHK single_car +Pooja', plotWidth: 32, plotLength: 70, facing: 'north', floors: 'G+1', bhk: 3, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '40x55 North G+1 4BHK two_car +Pooja', plotWidth: 40, plotLength: 55, facing: 'north', floors: 'G+1', bhk: 4, parking: 'two_car', hasPooja: true, hasDrawing: false },
+    { label: '32x55 South G+2 9BHK Bike +Pooja', plotWidth: 32, plotLength: 55, facing: 'south', floors: 'G+2', bhk: 9, parking: 'bike', hasPooja: true, hasDrawing: false },
+    { label: '32x55 North G+2 8BHK Bike +Pooja', plotWidth: 32, plotLength: 55, facing: 'north', floors: 'G+2', bhk: 8, parking: 'bike', hasPooja: true, hasDrawing: false },
+    { label: '34x50 North G+2 9BHK two_car +Pooja', plotWidth: 34, plotLength: 50, facing: 'north', floors: 'G+2', bhk: 9, parking: 'two_car', hasPooja: true, hasDrawing: false },
+    { label: '55x70 North G 3BHK two_car +Pooja', plotWidth: 55, plotLength: 70, facing: 'north', floors: 'G', bhk: 3, parking: 'two_car', hasPooja: true, hasDrawing: false },
+    { label: '55x70 South G 3BHK two_car +Pooja', plotWidth: 55, plotLength: 70, facing: 'south', floors: 'G', bhk: 3, parking: 'two_car', hasPooja: true, hasDrawing: false },
+    { label: '55x55 West G+2 9BHK single_car +Pooja', plotWidth: 55, plotLength: 55, facing: 'west', floors: 'G+2', bhk: 9, parking: 'single_car', hasPooja: true, hasDrawing: false },
+  ];
+
+  for (const cfg of unlockedCases) {
+    const inp = { ...cfg, buildingType: 'individual', unit: 'ft' };
+    const res = generateFloorPlans(inp);
+    assert.equal(res.feasible, true, `${cfg.label} infeasible: ${JSON.stringify(res.infeasibility?.conflicts)}`);
+    assert.ok(res.candidates.length >= 1, `Expected >= 1 candidate for ${cfg.label}`);
+    for (const cand of res.candidates) {
+      assertStrictCandidate(cand, inp);
+      for (const fl of cand.floors) {
+        for (const rm of fl.rooms) {
+          if (rm.isBedroom) {
+            assert.ok(rm.w <= 15.05 && rm.h <= 15.05, `${cfg.label} F${fl.floorIndex} ${rm.id} > 15ft: ${rm.w}x${rm.h}`);
+          }
+          if (rm.type === 'drawing' && !rm.isExtension) {
+            assert.ok(rm.w <= 9.05 && rm.h <= 9.05, `${cfg.label} drawing > 9x9: ${rm.w}x${rm.h}`);
+          }
+        }
+      }
+      const g0 = cand.floors[0];
+      const pooja = g0.rooms.find((r) => r.type === 'pooja');
+      if (pooja) {
+        for (const bt of g0.rooms.filter((r) => r.type.includes('bath'))) {
+          assert.equal(sharePartition(pooja, bt), false, `${cfg.label} Pooja must not touch ${bt.id}`);
+        }
+      }
+      const sceneData = adaptFloorPlanTo3D(cand);
+      const val3d = validate3DSceneData(sceneData, cand);
+      assert.equal(val3d.valid, true, `${cfg.label} 3D invalid: ${val3d.errors.join('; ')}`);
+    }
   }
 });

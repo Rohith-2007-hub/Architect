@@ -67,14 +67,35 @@ export function buildParkingLayout(plotGeom, parkingType, preferSide = 'u0', ent
     const frontClearInFrontOfStair = avoidRectUv.v - 0.25;
 
     const opts = [];
-    if (leftSpan >= spec.bayMinWidth - 0.05) {
-      const wUse = Math.min(bayW, leftSpan);
-      opts.push({ u: wallMargin, w: wUse, d: bayD, score: wUse });
-    }
-    if (rightSpan >= spec.bayMinWidth - 0.05) {
-      const wUse = Math.min(bayW, rightSpan);
-      opts.push({ u: roundFt(plotWidth - wallMargin - wUse, 3), w: wUse, d: bayD, score: wUse });
-    }
+    const pushSideOpts = (spanStart, spanLen, side) => {
+      if (spanLen < spec.bayMinWidth - 0.05) return;
+      const wPref = Math.min(bayW, spanLen);
+      const uPref = side === 'left' ? wallMargin : roundFt(plotWidth - wallMargin - wPref, 3);
+      opts.push({ u: uPref, w: wPref, d: bayD, spanStart, spanLen, side });
+      if (entranceCenterU !== null && wPref > spec.bayMinWidth + 0.1) {
+        // Also try compacting toward bayMinWidth on the side away from the main entrance!
+        const entMargin = 2.25;
+        const maxNoEntW = side === 'left'
+          ? Math.max(spec.bayMinWidth, Math.min(wPref, (entranceCenterU - entMargin) - wallMargin))
+          : Math.max(spec.bayMinWidth, Math.min(wPref, (plotWidth - wallMargin) - (entranceCenterU + entMargin)));
+        for (const wCand of [roundFt(maxNoEntW, 3), spec.bayMinWidth]) {
+          if (wCand >= spec.bayMinWidth - 0.05 && wCand < wPref - 0.1) {
+            const uCand = side === 'left' ? wallMargin : roundFt(plotWidth - wallMargin - wCand, 3);
+            opts.push({ u: uCand, w: wCand, d: bayD, spanStart, spanLen, side });
+          }
+        }
+        // Also try pinning bay away from entrance inside the free span when spanLen > wPref
+        if (side === 'left' && entranceCenterU < spanStart + wPref / 2 && spanLen > spec.bayMinWidth + 0.25) {
+          const uFar = roundFt(spanStart + spanLen - spec.bayMinWidth, 3);
+          opts.push({ u: uFar, w: spec.bayMinWidth, d: bayD, spanStart, spanLen, side });
+        } else if (side === 'right' && entranceCenterU > spanStart + spanLen - wPref / 2 && spanLen > spec.bayMinWidth + 0.25) {
+          opts.push({ u: roundFt(spanStart, 3), w: spec.bayMinWidth, d: bayD, spanStart, spanLen, side });
+        }
+      }
+    };
+    pushSideOpts(wallMargin, leftSpan, 'left');
+    pushSideOpts(rightStart, rightSpan, 'right');
+
     if (opts.length === 0 && frontClearInFrontOfStair >= spec.bayMinDepth - 0.05) {
       // Bike bay fits cleanly between road gate and front face of external stair!
       const wUse = Math.min(bayW, availFrontW);
@@ -87,9 +108,26 @@ export function buildParkingLayout(plotGeom, parkingType, preferSide = 'u0', ent
       };
     }
     if (entranceCenterU !== null) {
-      opts.sort((a, b) => Math.abs(entranceCenterU - (b.u + b.w / 2)) - Math.abs(entranceCenterU - (a.u + a.w / 2)));
+      const entLo = entranceCenterU - 2.1;
+      const entHi = entranceCenterU + 2.1;
+      const entPenalty = (o) => {
+        const ov = Math.max(0, Math.min(o.u + o.w, entHi) - Math.max(o.u, entLo));
+        // If bay spans past entrance, check whether compacting/shifting vehicles inside o can clear entLo..entHi
+        const freeW = o.w - (parkingType === 'two_car' ? 2 * spec.vehicleWidth : parkingType === 'single_car' ? spec.vehicleWidth : 5.6);
+        const shiftPad = Math.max(0.8, freeW - 2.05);
+        const canShiftClear = (
+          (entranceCenterU < o.u + o.w / 2 && o.u + shiftPad >= entHi) ||
+          (entranceCenterU >= o.u + o.w / 2 && o.u + o.w - shiftPad <= entLo)
+        );
+        const canSplitClear = parkingType === 'two_car'
+          && o.u + 0.55 + spec.vehicleWidth <= entLo
+          && o.u + o.w - 0.55 - spec.vehicleWidth >= entHi;
+        if (ov <= 0.05) return 0;
+        return (canShiftClear || canSplitClear) ? 1 + ov * 0.1 : 100 + ov * 10;
+      };
+      opts.sort((a, b) => entPenalty(a) - entPenalty(b) || b.w - a.w);
     } else {
-      opts.sort((a, b) => b.score - a.score);
+      opts.sort((a, b) => b.w - a.w);
     }
     bayU = opts[0].u;
     bayW = opts[0].w;
@@ -131,15 +169,25 @@ export function buildParkingLayout(plotGeom, parkingType, preferSide = 'u0', ent
     };
   }
 
-  // Place individual vehicle footprints inside bay
+  // Place individual vehicle footprints inside bay, shifting away from main entrance when needed
+  const entLo = entranceCenterU !== null ? entranceCenterU - 2.05 : null;
+  const entHi = entranceCenterU !== null ? entranceCenterU + 2.05 : null;
+  const entOverlap1D = (u0, u1) => (entLo === null ? 0 : Math.max(0, Math.min(u1, entHi) - Math.max(u0, entLo)));
+
   const vehiclesUv = [];
   if (parkingType === 'bike') {
     const bikeLen = spec.vehicleLength; // 6.5 ft
     const bikeWid = spec.vehicleWidth;  // 2.3 ft
     if (bayUv.dv >= bikeLen + 0.5) {
-      // Park perpendicularly side-by-side
+      // Park perpendicularly side-by-side; shift away from main entrance if needed
       const gap = 1.0;
-      const startU = bayUv.u + Math.max(0.5, (bayUv.du - (2 * bikeWid + gap)) / 2);
+      const pairW = 2 * bikeWid + gap;
+      const centerStart = bayUv.u + Math.max(0.5, (bayUv.du - pairW) / 2);
+      const minStart = bayUv.u + 0.4;
+      const maxStart = Math.max(minStart, bayUv.u + bayUv.du - pairW - 0.4);
+      const candidates = [centerStart, minStart, maxStart];
+      candidates.sort((a, b) => entOverlap1D(a, a + pairW) - entOverlap1D(b, b + pairW));
+      const startU = candidates[0];
       vehiclesUv.push({ kind: 'bike', u: roundFt(startU, 3), v: bayUv.v + 0.4, du: bikeWid, dv: bikeLen });
       vehiclesUv.push({ kind: 'bike', u: roundFt(startU + bikeWid + gap, 3), v: bayUv.v + 0.4, du: bikeWid, dv: bikeLen });
     } else {
@@ -158,8 +206,18 @@ export function buildParkingLayout(plotGeom, parkingType, preferSide = 'u0', ent
       }
     }
   } else if (parkingType === 'single_car') {
-    const carU = bayUv.u + (bayUv.du - spec.vehicleWidth) / 2;
+    const centerU = bayUv.u + (bayUv.du - spec.vehicleWidth) / 2;
+    const minPad = Math.min(1.0, (bayUv.du - spec.vehicleWidth) / 2);
+    const leftU = bayUv.u + minPad;
+    const rightU = bayUv.u + bayUv.du - spec.vehicleWidth - minPad;
     const carV = bayUv.v + Math.max(0.5, (bayUv.dv - spec.vehicleLength) / 2);
+    let carU = centerU;
+    if (entranceCenterU !== null && entOverlap1D(centerU, centerU + spec.vehicleWidth) > 0.05) {
+      const choices = [centerU, leftU, rightU];
+      choices.sort((a, b) => entOverlap1D(a, a + spec.vehicleWidth) - entOverlap1D(b, b + spec.vehicleWidth)
+        || Math.abs((b + spec.vehicleWidth / 2) - entranceCenterU) - Math.abs((a + spec.vehicleWidth / 2) - entranceCenterU));
+      carU = choices[0];
+    }
     vehiclesUv.push({
       kind: 'car',
       u: roundFt(carU, 3),
@@ -180,17 +238,51 @@ export function buildParkingLayout(plotGeom, parkingType, preferSide = 'u0', ent
       };
     }
     const sideGap = freeW / 3;
+    let c0U = bayUv.u + sideGap;
+    let c1U = bayUv.u + sideGap * 2 + carW;
+    if (entranceCenterU !== null) {
+      const c0Ov = entOverlap1D(c0U, c0U + carW);
+      const c1Ov = entOverlap1D(c1U, c1U + carW);
+      if (c0Ov > 0.05 || c1Ov > 0.05) {
+        const makeShifted = (edgeCap, midCap) => {
+          const edgeGap = Math.min(sideGap, edgeCap);
+          const midGap = Math.min(midCap, Math.max(Math.min(1.4, midCap), (freeW - edgeGap) * 0.35));
+          const shiftRightC1 = bayUv.u + bayUv.du - edgeGap - carW;
+          const shiftRightC0 = shiftRightC1 - midGap - carW;
+          const shiftLeftC0 = bayUv.u + edgeGap;
+          const shiftLeftC1 = shiftLeftC0 + carW + midGap;
+          return [
+            [shiftRightC0, shiftRightC1],
+            [shiftLeftC0, shiftLeftC1],
+          ];
+        };
+        const splitMargin = Math.min(sideGap, 0.85);
+        const layouts = [
+          [c0U, c1U],
+          ...makeShifted(0.9, 1.65),
+          ...makeShifted(0.65, 1.4),
+          [bayUv.u + splitMargin, bayUv.u + bayUv.du - splitMargin - carW],
+          [bayUv.u + 0.55, bayUv.u + bayUv.du - 0.55 - carW],
+        ].filter(([a, b]) => a >= bayUv.u + 0.3 - 1e-4 && b + carW <= bayUv.u + bayUv.du - 0.3 + 1e-4 && b - (a + carW) >= 1.35);
+        layouts.sort((a, b) => {
+          const ovA = entOverlap1D(a[0], a[0] + carW) + entOverlap1D(a[1], a[1] + carW);
+          const ovB = entOverlap1D(b[0], b[0] + carW) + entOverlap1D(b[1], b[1] + carW);
+          return ovA - ovB;
+        });
+        if (layouts.length > 0) [c0U, c1U] = layouts[0];
+      }
+    }
     const carV = bayUv.v + Math.max(0.5, (bayUv.dv - spec.vehicleLength) / 2);
     vehiclesUv.push({
       kind: 'car',
-      u: roundFt(bayUv.u + sideGap, 3),
+      u: roundFt(c0U, 3),
       v: roundFt(carV, 3),
       du: carW,
       dv: spec.vehicleLength,
     });
     vehiclesUv.push({
       kind: 'car',
-      u: roundFt(bayUv.u + sideGap * 2 + carW, 3),
+      u: roundFt(c1U, 3),
       v: roundFt(carV, 3),
       du: carW,
       dv: spec.vehicleLength,
@@ -207,6 +299,15 @@ export function buildParkingLayout(plotGeom, parkingType, preferSide = 'u0', ent
   }
   if ((plotWidth - wallMargin) - rightStart >= spec.pedestrianMinWidth - 0.05) {
     freeSpans.push({ u0: rightStart, u1: plotWidth - wallMargin });
+  }
+  if (parkingType === 'two_car' && vehiclesUv.length === 2) {
+    const midGap = vehiclesUv[1].u - (vehiclesUv[0].u + vehiclesUv[0].du);
+    if (midGap >= spec.pedestrianMinWidth + 0.45) {
+      freeSpans.push({
+        u0: vehiclesUv[0].u + vehiclesUv[0].du + 0.25,
+        u1: vehiclesUv[1].u - 0.25,
+      });
+    }
   }
   // Subtract avoidRectUv (external front stair) footprint if it sits in the front yard
   const clearSpans = [];

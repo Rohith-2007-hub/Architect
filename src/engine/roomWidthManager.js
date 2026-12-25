@@ -43,18 +43,26 @@ const GROUND_TYPE_TO_ID = Object.freeze({
 });
 
 /**
+ * Resolve an optional roomSizeBias entry for a room slot without leaking across floors.
+ */
+export function resolveRoomSizeBias(roomType, aiPreferences, roomId = null, floorIdx = 0) {
+  if (!aiPreferences?.roomSizeBias) return null;
+  const biasMap = aiPreferences.roomSizeBias;
+  if (roomId && biasMap[roomId]) return biasMap[roomId];
+  if (floorIdx === 0) {
+    const groundId = GROUND_TYPE_TO_ID[roomType];
+    if (groundId && biasMap[groundId]) return biasMap[groundId];
+    if (biasMap[roomType]) return biasMap[roomType];
+  }
+  return null;
+}
+
+/**
  * Safely shift preferred width and flex within configured [min, max] bounds
  * based on optional AI modification preferences. Never breaches configured profile limits.
  */
 export function applyWidthBias(range, roomType, aiPreferences, roomId = null, floorIdx = 0) {
-  if (!aiPreferences?.roomSizeBias) return range;
-  const biasMap = aiPreferences.roomSizeBias;
-  let bias = roomId && biasMap[roomId] ? biasMap[roomId] : null;
-  if (!bias && floorIdx === 0) {
-    const groundId = GROUND_TYPE_TO_ID[roomType];
-    if (groundId && biasMap[groundId]) bias = biasMap[groundId];
-  }
-  if (!bias && floorIdx === 0) bias = biasMap[roomType];
+  const bias = resolveRoomSizeBias(roomType, aiPreferences, roomId, floorIdx);
   if (!bias) return range;
 
   const out = { ...range };

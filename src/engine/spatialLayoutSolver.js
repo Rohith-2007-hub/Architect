@@ -57,7 +57,7 @@ function solveAxis(totalSpan, specs, isDepthAxis = false, floorIdx = 0) {
     };
   });
   const res = isDepthAxis
-    ? allocateChainDepths(normalized.map((s) => ({ type: s.type || 'custom', depthRange: s, flex: s.flex, options: s.options })), totalSpan, T)
+    ? allocateChainDepths(normalized.map((s) => ({ type: s.type || 'custom', roomId: s.roomId || null, floorIdx, depthRange: s, flex: s.flex, options: s.options })), totalSpan, T)
     : allocateStripWidths(normalized, totalSpan, T);
   if (!res.ok) return null;
   const values = isDepthAxis ? res.depths : res.widths;
@@ -159,6 +159,21 @@ function mkTerrace(floorIdx, idx, x, y, w, h, label = 'Open Terrace') {
 }
 
 /**
+ * Push a horizontal room, splitting off a seamless >= 2.75 ft merged wing when width/height > 2.15:1.
+ */
+function pushSplitHorizontal(rooms, req, mergeGroup, x, y, w, h, wIdxRef, minMain = 7.5) {
+  const maxW = roundFt(h * 2.15, 3);
+  if (w > maxW && w - 2.75 - T >= minMain) {
+    const mainW = roundFt(Math.min(maxW, w - 2.75 - T), 3);
+    const wingW = roundFt(w - mainW - T, 3);
+    rooms.push(mkRoom(req, x, y, mainW, h, { mergeGroup }));
+    rooms.push(mkMergedWing(req.id, req.type, req.name, mergeGroup, req.floor ?? 0, wIdxRef.n++, roundFt(x + mainW + T, 3), y, wingW, h));
+  } else {
+    rooms.push(mkRoom(req, x, y, w, h, { mergeGroup }));
+  }
+}
+
+/**
  * Place slightly larger, well-proportioned West-wall baths (Common Bath + Attached Bath
  * touching Master directly!) + compact Passage spine (never tunnel baths > 9 ft!).
  */
@@ -212,32 +227,37 @@ function placeWestBathsWithPassage(rooms, r, x, y, w, h, masterIsBelow = true, p
  */
 function placeNePoojaWithLiving(rooms, poojaReq, livingReq, cellX, cellY, cellW, cellH, plotWidth, wIdxRef, mergeParent = 'living') {
   const pRng = getRoomWidthRange('pooja', plotWidth);
-  const pW = roundFt(clamp(pRng.preferred, 4.0, Math.min(pRng.max, cellW)), 3);
+  let pW = roundFt(clamp(pRng.preferred, 4.0, Math.min(pRng.max, cellW)), 3);
   const pH = roundFt(clamp(5.0, 4.0, Math.min(5.5, cellH)), 3);
 
-  const remW = roundFt(cellW - pW - T, 3);
+  let remW = roundFt(cellW - pW - T, 3);
   const remH = roundFt(cellH - pH - T, 3);
+  // Avoid < 2.75 ft horizontal Living wings next to Pooja (fails 2.4 ft open_arch!).
+  if (remW > 0 && remW < 2.75 && cellW >= 4.0 + 2.75 + T) {
+    pW = roundFt(clamp(cellW - 2.75 - T, 4.0, pRng.max), 3);
+    remW = roundFt(cellW - pW - T, 3);
+  }
 
   const pType = mergeParent === 'dining' ? 'dining' : 'living';
   const pName = mergeParent === 'dining' ? 'Dining Area' : livingReq.name;
   const pId = mergeParent === 'dining' ? 'f0_dining' : livingReq.id;
   const mg = mergeParent === 'dining' ? 'dining' : 'living';
 
-  if (remW < 2.0 && remH < 3.0) {
+  if (remW < 2.75 && remH < 3.0) {
     rooms.push(mkRoom(poojaReq, cellX, cellY, cellW, cellH));
     return true;
   }
-  if (remH >= 3.0 && remW < 2.0) {
+  if (remH >= 3.0 && remW < 2.75) {
     rooms.push(mkRoom(poojaReq, cellX, cellY, cellW, pH));
     rooms.push(mkMergedWing(pId, pType, pName, mg, 0, wIdxRef.n++, cellX, roundFt(cellY + pH + T, 3), cellW, remH));
     return true;
   }
-  if (remW >= 2.0 && remH < 3.0) {
+  if (remW >= 2.75 && remH < 3.0) {
     rooms.push(mkMergedWing(pId, pType, pName, mg, 0, wIdxRef.n++, cellX, cellY, remW, cellH));
     rooms.push(mkRoom(poojaReq, roundFt(cellX + remW + T, 3), cellY, pW, cellH));
     return true;
   }
-  // Both remW >= 2 and remH >= 3: absorb L-shaped remainder seamlessly into Living Hall (or Dining)!
+  // Both remW >= 2.75 and remH >= 3.0: absorb L-shaped remainder seamlessly into Living Hall (or Dining)!
   rooms.push(mkMergedWing(pId, pType, pName, mg, 0, wIdxRef.n++, cellX, cellY, remW, pH));
   rooms.push(mkRoom(poojaReq, roundFt(cellX + remW + T, 3), cellY, pW, pH));
   rooms.push(mkMergedWing(pId, pType, pName, mg, 0, wIdxRef.n++, cellX, roundFt(cellY + pH + T, 3), cellW, remH));
@@ -384,6 +404,16 @@ function buildEnvelopeStairCandidates(input) {
           if (maxAllowRear >= 7.0) rearTargets.push(6.0);
         }
       }
+      if (Number.isFinite(_activeAiPrefs?.rearTargetFt)) {
+        const wantRear = roundFt(clamp(_activeAiPrefs.rearTargetFt, 2.0, Math.max(2.0, maxAllowRear)), 2);
+        const allowHere =
+          (preset.id === 'spacious' && wantRear <= 2.5) ||
+          (preset.id === 'balanced' && wantRear > 2.5 && wantRear <= 5.5) ||
+          (preset.id === 'wide_yard' && wantRear > 5.5);
+        if (allowHere && !rearTargets.some((r) => Math.abs(r - wantRear) < 0.1)) {
+          rearTargets.unshift(wantRear);
+        }
+      }
 
       for (const rear of rearTargets) {
         const innerD = roundFt(plotLength - front - rear - 2 * EXT, 2);
@@ -392,9 +422,13 @@ function buildEnvelopeStairCandidates(input) {
         // Compute side setbacks: wideSide on North/East (>= 3.5 ft up to 6 ft when fits), 2 ft opposite.
         // Try wide side first; allow narrower fallback only when plot width strictly needs it.
         const sideOpts = [];
-        for (const wSideRaw of [preset.widePref, 3.5, 2.5, 2.0]) {
+        const customSide = Number.isFinite(_activeAiPrefs?.wideSideTargetFt)
+          ? roundFt(clamp(_activeAiPrefs.wideSideTargetFt, 2.0, 6.0), 2)
+          : null;
+        const sideCands = customSide !== null ? [customSide, preset.widePref, 3.5, 2.5, 2.0] : [preset.widePref, 3.5, 2.5, 2.0];
+        for (const wSideRaw of sideCands) {
           const wSide = roundFt(Math.max(2.0, wSideRaw), 2);
-          if (wSide > preset.widePref + 0.01) continue;
+          if (wSide > Math.max(preset.widePref, customSide ?? 0) + 0.01) continue;
           const availInnerW = plotWidth - wSide - minSide - 2 * EXT;
           if (availInnerW < 18.0) continue;
           if (sideOpts.some((s) => Math.abs(s.wSide - wSide) < 0.1)) continue;
@@ -416,7 +450,8 @@ function buildEnvelopeStairCandidates(input) {
           // across ALL 4 facings (including East SE Kitchen shifted flush to wing outer wall, depth <= 7.5 ft!).
           const wingCandidates = [];
           if (rawGap > gapTargetMax + 0.02 && sDim.w >= 11.0) {
-            const stepFt = roundFt(rawGap - gapTargetMax, 2);
+            const stepFt = roundFt(Math.min(rawGap - gapTargetMin, Math.max(preset.id === 'wide_yard' ? 1.5 : 0, rawGap - gapTargetMax)), 2);
+            if (stepFt < 1.5) continue;
             // Allow L-shape wing on West-facing (Master Bed!) AND North/South-facing to widen past stair width
             // when plot width allows, so bedrooms get >= 10.5–13.5 ft clear width instead of 9.5 ft!
             const minParkW = parking === 'two_car' ? 17.5 : parking === 'single_car' ? 10.0 : 6.0;
@@ -430,6 +465,12 @@ function buildEnvelopeStairCandidates(input) {
               : sideU0;
             if (wingU >= sideU0 - 1e-4 && wingU + wingDu <= plotWidth - sideU1 + 1e-4) {
               wingCandidates.push({ u: wingU, du: wingDu, stepFt });
+              if ((isNS || facing === 'west') && wingDu > sDim.w + 0.25 && sDim.w <= 11.5 && (plotWidth <= 39 || bigProgram || input.floors !== 'G')) {
+                const compactU = isEW ? roundFt(plotWidth - sideU1 - sDim.w, 3) : sideU0;
+                if (compactU >= sideU0 - 1e-4 && compactU + sDim.w <= plotWidth - sideU1 + 1e-4) {
+                  wingCandidates.push({ u: compactU, du: sDim.w, stepFt });
+                }
+              }
             } else {
               wingCandidates.push(null);
             }
@@ -454,6 +495,12 @@ function buildEnvelopeStairCandidates(input) {
                   : sideU0;
                 if (wingU >= sideU0 - 1e-4 && wingU + wingDu <= plotWidth - sideU1 + 1e-4) {
                   wingCandidates.unshift({ u: wingU, du: wingDu, stepFt });
+                  if ((isNS || facing === 'west') && wingDu > sDim.w + 0.25 && sDim.w <= 11.5 && (plotWidth <= 39 || bigProgram || input.floors !== 'G')) {
+                    const compactU = facing === 'west' ? roundFt(plotWidth - sideU1 - sDim.w, 3) : sideU0;
+                    if (compactU >= sideU0 - 1e-4 && compactU + sDim.w <= plotWidth - sideU1 + 1e-4) {
+                      wingCandidates.splice(1, 0, { u: compactU, du: sDim.w, stepFt });
+                    }
+                  }
                 }
               }
             }
@@ -495,7 +542,9 @@ function buildEnvelopeStairCandidates(input) {
 
   // Rear fallback when narrow front + wide two-car parking cannot fit front stair (keep rear <= 9.0 ft!)
   if (configs.length < 2) {
-    const rearStairDims = [{ w: 12.0, d: 8.5 }, { w: 11.0, d: 8.0 }];
+    const rearStairDims = plotLength < 60
+      ? [{ w: 12.0, d: 7.5 }, { w: 11.0, d: 7.5 }]
+      : [{ w: 12.0, d: 8.5 }, { w: 11.0, d: 8.0 }];
     for (const sDim of rearStairDims) {
       const fMin = Math.max(frontBaseMin, 4.5);
       const rMin = sDim.d + 0.25;
@@ -503,7 +552,7 @@ function buildEnvelopeStairCandidates(input) {
       const maxInnerD = plotLength - fMin - rMin - 2 * EXT;
       if (maxInnerD < 25.0) continue;
 
-      const rear = roundFt(Math.min(9.0, Math.max(rMin, 8.5)), 2);
+      const rear = roundFt(Math.min(9.0, Math.max(rMin, plotLength < 60 ? 7.75 : 8.5)), 2);
       const spareD = plotLength - 2 * EXT - rear;
       const front = roundFt(Math.max(fMin, Math.min(pSpec.bayPrefDepth, spareD - 25.0)), 2);
       if (plotLength - front - rear - 2 * EXT < 25.0) continue;
@@ -572,6 +621,34 @@ function bedWidthMinForPlot(plotWidth, baseMin) {
  * 1. NORTH-FACING BUILDERS (Road = North y0)
  * ============================================================================ */
 
+/**
+ * Push East-column Dining + SE Kitchen cleanly, splitting oversized Kitchen (with unused Utility or Dining wing)
+ * and oversized Dining when column width exceeds 2.15 * depth.
+ */
+function pushSplitNsEastDiningKitchen(rooms, r, x, w, eastSplit, wIdxRef, dinAlwaysMerge = false) {
+  const maxKitW = roundFt(eastSplit.kitH * 2.15, 3);
+  const splitKit = w > maxKitW && w - 2.75 - T >= 6.5;
+  if (dinAlwaysMerge || splitKit || w > eastSplit.dinH * 2.15) {
+    pushSplitHorizontal(rooms, r.dining, 'dining', x, eastSplit.dinY, w, eastSplit.dinH, wIdxRef, 7.5);
+  } else {
+    rooms.push(mkRoom(r.dining, x, eastSplit.dinY, w, eastSplit.dinH));
+  }
+  if (splitKit) {
+    const canUtil = Boolean(r.utility) && !_activeAiPrefs?.disableUtility && !rooms.some((rm) => rm.id === r.utility.id) && w - 4.25 - T >= 6.5;
+    const minLeftW = canUtil ? 4.25 : 2.75;
+    const leftW = roundFt(clamp(w - Math.min(14.0, maxKitW) - T, minLeftW, Math.max(minLeftW, w - 6.5 - T)), 3);
+    const kitW = roundFt(w - leftW - T, 3);
+    if (canUtil) {
+      rooms.push(mkRoom(r.utility, x, eastSplit.kitY, leftW, eastSplit.kitH));
+    } else {
+      rooms.push(mkMergedWing(r.dining.id, 'dining', r.dining.name, 'dining', 0, wIdxRef.n++, x, eastSplit.kitY, leftW, eastSplit.kitH));
+    }
+    rooms.push(mkRoom(r.kitchen, roundFt(x + leftW + T, 3), eastSplit.kitY, kitW, eastSplit.kitH));
+  } else {
+    rooms.push(mkRoom(r.kitchen, x, eastSplit.kitY, w, eastSplit.kitH));
+  }
+}
+
 function computeNsEastColSplit(y0, H, r0Size, r1Start, cRWidth) {
   const kitH = 7.25;
   const kitY = roundFt(y0 + H - kitH, 3);
@@ -593,7 +670,7 @@ function computeNsEastColSplit(y0, H, r0Size, r1Start, cRWidth) {
 function buildNorth2Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingInner = null) {
   if (r.bed3) return null;
   if (hasDrawing && H < 31.0) return null;
-  if (H < 27.5 || W < 18.5) return null;
+  if (H < 26.25 || W < 18.0) return null;
 
   const hasWing = Boolean(wingInner && Math.abs(wingInner.x - x0) <= 0.1 && Math.abs((wingInner.y + wingInner.h) - y0) <= 0.1);
   const stepFt = hasWing ? roundFt(y0 - wingInner.y, 3) : 0;
@@ -650,14 +727,19 @@ function buildNorth2Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
 
   // Rebalance vertical N-S split so Master >= 10.1 ft AND Bed 2 <= 14.95 ft!
   // On deep plots (H > 40.5, e.g. 40×60), insert a clean middle Living/Passage bridge so neither bedroom exceeds 15 ft!
-  const cbHPref = H >= 40.0 ? 5.25 : 4.75;
-  const abHPref = H >= 40.0 ? 5.25 : 4.75;
+  const tightH2N = H < 29.0;
+  const cbHPref = tightH2N ? 4.25 : (H >= 40.0 ? 5.25 : 4.75);
+  const abHPref = tightH2N ? 4.25 : (H >= 40.0 ? 5.25 : 4.75);
   const maxB2Cap = Math.max(10.0, roundFt(14.9 - stepFt, 3));
-  const minDinByRatioBase = wSE > 15.0 ? Math.ceil((7.5 + T + wSE / 2.2) * 4) / 4 : 15.25;
-  const minBotH = Math.max(hasDrawing ? Math.max(15.25, abHPref + 10.0 + T) : 15.25, minDinByRatioBase);
-  const maxBotAllowed = Math.max(minBotH, Math.min(abHPref + 14.8 + T, Math.max(16.5, wSE > 18.0 ? Math.ceil((7.5 + T + wSE / 2.2) * 4) / 4 : 16.5)));
+  const minDinByRatioBase = (wSE > 15.0 && !tightH2N) ? Math.ceil((7.5 + T + wSE / 2.2) * 4) / 4 : (tightH2N ? 13.5 : 15.25);
+  const minBotH = Math.max(hasDrawing ? Math.max(15.0, abHPref + 10.0 + T) : (tightH2N ? 13.5 : 15.25), minDinByRatioBase);
+  const maxBotAllowed = Math.max(minBotH, Math.min(abHPref + 14.8 + T, Math.max(16.5, (wSE > 18.0 && !tightH2N) ? Math.ceil((7.5 + T + wSE / 2.2) * 4) / 4 : 16.5)));
   const rawMaxTopNoMid = roundFt(maxB2Cap + cbHPref + T, 3);
-  const needMidBridge = H - rawMaxTopNoMid - T - maxBotAllowed >= 2.25;
+  const topInMid = roundFt(Math.min(14.5, maxB2Cap) + cbHPref + T, 3);
+  const minBotInMid = roundFt(abHPref + T + 12.5, 3);
+  const needMidBridge =
+    H - rawMaxTopNoMid - T - maxBotAllowed >= 2.25 &&
+    H - topInMid - minBotInMid - 2 * T >= 2.25;
 
   let topH;
   let botY;
@@ -671,7 +753,8 @@ function buildNorth2Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
 
   if (needMidBridge) {
     // Lock wNW === wSW so the middle Living Hall wing joins cleanly with zero corner mismatch
-    const lockedW = clamp(Math.min(wNW, wSW), Math.min(targetMastMin, 13.5), 14.875);
+    // (preserve wingInner.w when hasWing so Bedroom 2 never protrudes outside L-wing envelope).
+    const lockedW = hasWing ? wNW : clamp(Math.min(wNW, wSW), Math.min(targetMastMin, 13.5), 14.875);
     wNW = lockedW;
     wSW = lockedW;
     wNE = roundFt(W - wNW - T, 3);
@@ -688,27 +771,28 @@ function buildNorth2Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
     botY = roundFt(midBridgeY + midBridgeH + T, 3);
     if (midBridgeH < 2.25) return null;
   } else {
-    const botHCalc = roundFt(clamp(Math.max(minBotH, H - rawMaxTopNoMid - T), minBotH, Math.min(abHPref + 14.9 + T, H - 13.2 - T)), 3);
+    const minTopRequired = tightH2N ? 12.5 : 13.2;
+    const botHCalc = roundFt(clamp(Math.max(minBotH, H - rawMaxTopNoMid - T), minBotH, Math.min(abHPref + 14.9 + T, H - minTopRequired - T)), 3);
     botH = botHCalc;
     topH = roundFt(H - botH - T, 3);
     botY = roundFt(y0 + topH + T, 3);
-    cbH = roundFt(clamp(cbHPref, 4.25, Math.min(6.0, topH - 8.75 - T)), 3);
+    cbH = roundFt(clamp(cbHPref, 4.25, Math.min(6.0, topH - (tightH2N ? 8.0 : 8.75) - T)), 3);
     b2H = roundFt(topH - cbH - T, 3);
-    abH = roundFt(clamp(abHPref, 4.25, Math.min(6.0, botH - 10.0 - T)), 3);
+    abH = roundFt(clamp(abHPref, 4.25, Math.min(6.0, botH - (tightH2N ? 8.6 : 10.0) - T)), 3);
     mastH = roundFt(botH - abH - T, 3);
   }
 
   const eastTopX = roundFt(x0 + wNW + T, 3);
   const eastBotX = roundFt(x0 + wSW + T, 3);
-  if (topH < 13.0 || botH < 14.2) return null;
+  if (topH < (tightH2N ? 12.5 : 13.0) || botH < (tightH2N ? 13.3 : 14.2)) return null;
 
   const cbW = roundFt(clamp(wNW - 3.25 - T, 4.25, 8.5), 3);
   const realCbPassW = roundFt(wNW - cbW - T, 3);
-  if (b2H < 8.6 || b2H + stepFt > 15.05 || cbW < 4.25 || realCbPassW < 2.95) return null;
+  if (b2H < (tightH2N ? 8.0 : 8.6) || b2H + stepFt > 15.05 || cbW < 4.25 || realCbPassW < 2.95) return null;
 
   const abW = roundFt(clamp(wSW - 3.25 - T, 4.25, 8.5), 3);
   const realAbPassW = roundFt(wSW - abW - T, 3);
-  if (mastH < 8.8 || mastH > 15.05 || abW < 4.25 || realAbPassW < 2.95) return null;
+  if (mastH < 8.5 || mastH > 15.05 || abW < 4.25 || realAbPassW < 2.95) return null;
 
   rooms.push(mkRoom(r.bed2, x0, hasWing ? wingInner.y : y0, wNW, roundFt(b2H + stepFt, 3)));
   const n2BathTop = (_activeAiPrefs?.preferBathBed2 === true && r.bathBed2) ? r.bathBed2 : r.bathCommon;
@@ -727,47 +811,67 @@ function buildNorth2Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
   const eastLivSpanH = needMidBridge ? roundFt(topH + T + midBridgeH, 3) : topH;
   if (hasDrawing) {
     let drawW = Math.min(wNE, 9.0);
-    const drawH = 7.5;
+    let drawH = eastLivSpanH >= 15.25 ? 7.5 : 7.25;
     let remRightW = roundFt(wNE - drawW - T, 3);
     if (remRightW > 0.05 && remRightW < 1.5 && wNE - 1.5 - T >= 7.5) {
       drawW = roundFt(wNE - 1.5 - T, 3);
       remRightW = roundFt(wNE - drawW - T, 3);
     }
     if (drawW > 9.0 || drawW < 7.5) return null;
-    if (remRightW >= 1.5) {
-      rooms.push(mkRoom(r.drawing, eastTopX, y0, drawW, drawH));
-      rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, roundFt(eastTopX + drawW + T, 3), y0, remRightW, drawH));
-    } else if (Math.abs(wNE - drawW) < 0.05) {
-      rooms.push(mkRoom(r.drawing, eastTopX, y0, wNE, drawH));
+    const belowHIfStacked = roundFt(eastLivSpanH - drawH - T, 3);
+    if (hasPooja && belowHIfStacked - 4.0 - T < 6.0 && wNE >= 7.5 + 4.0 + T) {
+      // Compact front height (e.g. L-shape North single_car): place Drawing (NW-of-east) beside NE Pooja!
+      const pWCorner = roundFt(clamp(poojaW.preferred, 4.0, Math.min(poojaW.max, wNE - 7.5 - T)), 3);
+      const dWCorner = roundFt(clamp(wNE - pWCorner - T, 7.5, 9.0), 3);
+      const remSideW = roundFt(wNE - dWCorner - pWCorner - 2 * T, 3);
+      if (dWCorner < 7.5 || belowHIfStacked < 6.8 || (remSideW > 0.02 && remSideW < 1.5)) return null;
+      rooms.push(mkRoom(r.drawing, eastTopX, y0, dWCorner, drawH));
+      if (remSideW >= 1.5) {
+        rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, roundFt(eastTopX + dWCorner + T, 3), y0, remSideW, drawH));
+      }
+      const pHCorner = drawH - 4.5 - T >= 1.5 ? 4.5 : drawH;
+      const pXCorner = roundFt(eastTopX + wNE - pWCorner, 3);
+      rooms.push(mkRoom(r.pooja, pXCorner, y0, pWCorner, pHCorner));
+      if (drawH - pHCorner - T >= 1.5) {
+        rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, pXCorner, roundFt(y0 + pHCorner + T, 3), pWCorner, roundFt(drawH - pHCorner - T, 3)));
+      }
+      rooms.push(mkRoom(r.living, eastTopX, roundFt(y0 + drawH + T, 3), wNE, belowHIfStacked, { mergeGroup: 'living' }));
     } else {
-      return null;
-    }
-    const belowY = roundFt(y0 + drawH + T, 3);
-    const belowH = roundFt(eastLivSpanH - drawH - T, 3);
-    if (hasPooja) {
-      const pH = 4.0;
-      const pW = roundFt(clamp(poojaW.preferred, 4.0, Math.min(poojaW.max, wNE - 3.6 - T)), 3);
-      const livSideW = roundFt(wNE - pW - T, 3);
-      const mainLivH = roundFt(belowH - pH - T, 3);
-      if (livSideW < 3.5 || mainLivH < 6.0) return null;
-      rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, eastTopX, belowY, livSideW, pH));
-      rooms.push(mkRoom(r.pooja, roundFt(eastTopX + livSideW + T, 3), belowY, pW, pH));
-      rooms.push(mkRoom(r.living, eastTopX, roundFt(belowY + pH + T, 3), wNE, mainLivH, { mergeGroup: 'living' }));
-    } else {
-      if (belowH < 7.5) return null;
-      rooms.push(mkRoom(r.living, eastTopX, belowY, wNE, belowH, { mergeGroup: 'living' }));
+      if (remRightW >= 1.5) {
+        rooms.push(mkRoom(r.drawing, eastTopX, y0, drawW, drawH));
+        rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, roundFt(eastTopX + drawW + T, 3), y0, remRightW, drawH));
+      } else if (Math.abs(wNE - drawW) < 0.05) {
+        rooms.push(mkRoom(r.drawing, eastTopX, y0, wNE, drawH));
+      } else {
+        return null;
+      }
+      const belowY = roundFt(y0 + drawH + T, 3);
+      const belowH = roundFt(eastLivSpanH - drawH - T, 3);
+      if (hasPooja) {
+        const pH = 4.0;
+        const pW = roundFt(clamp(poojaW.preferred, 4.0, Math.min(poojaW.max, wNE - 3.6 - T)), 3);
+        const livSideW = roundFt(wNE - pW - T, 3);
+        const mainLivH = roundFt(belowH - pH - T, 3);
+        if (livSideW < 3.5 || mainLivH < 6.0) return null;
+        rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, eastTopX, belowY, livSideW, pH));
+        rooms.push(mkRoom(r.pooja, roundFt(eastTopX + livSideW + T, 3), belowY, pW, pH));
+        pushSplitHorizontal(rooms, r.living, 'living', eastTopX, roundFt(belowY + pH + T, 3), wNE, mainLivH, wIdxRef);
+      } else {
+        if (belowH < 7.0) return null;
+        pushSplitHorizontal(rooms, r.living, 'living', eastTopX, belowY, wNE, belowH, wIdxRef);
+      }
     }
   } else if (hasPooja) {
-    const pH = roundFt(clamp(4.5, 4.0, Math.min(5.25, eastLivSpanH - 8.5 - T)), 3);
+    const pH = roundFt(clamp(4.5, 4.0, Math.min(5.25, eastLivSpanH - (tightH2N ? 7.5 : 8.5) - T)), 3);
     const pW = roundFt(clamp(poojaW.preferred, poojaW.min, Math.min(poojaW.max, wNE - 4.0 - T)), 3);
     const livTopW = roundFt(wNE - pW - T, 3);
     const livBotH = roundFt(eastLivSpanH - pH - T, 3);
-    if (livTopW < 3.8 || pW < 4.0 || livBotH < 8.25) return null;
+    if (livTopW < 3.8 || pW < 4.0 || livBotH < (tightH2N ? 7.5 : 8.25)) return null;
     rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, eastTopX, y0, livTopW, pH));
     rooms.push(mkRoom(r.pooja, roundFt(eastTopX + livTopW + T, 3), y0, pW, pH));
-    rooms.push(mkRoom(r.living, eastTopX, roundFt(y0 + pH + T, 3), wNE, livBotH, { mergeGroup: 'living' }));
+    pushSplitHorizontal(rooms, r.living, 'living', eastTopX, roundFt(y0 + pH + T, 3), wNE, livBotH, wIdxRef);
   } else {
-    rooms.push(mkRoom(r.living, eastTopX, y0, wNE, eastLivSpanH, { mergeGroup: 'living' }));
+    pushSplitHorizontal(rooms, r.living, 'living', eastTopX, y0, wNE, eastLivSpanH, wIdxRef);
   }
 
   // East Bottom: Dining + Kitchen (SE corner, length strictly <= 7.5 ft, Dining kept <= Bedroom 2 & <= 2.3:1!)
@@ -776,18 +880,41 @@ function buildNorth2Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
   const maxDinByB2 = roundFt((minDinByB2N - 4) / wSE, 3);
   const kitMaxNow = botH < 14.75 ? 7.25 : 7.5;
   const kitH = wSE > 15.0
-    ? roundFt(clamp(Math.min(kitMaxNow, botH - 6.8 - T), 6.8, 7.5), 3)
-    : roundFt(clamp(botH - Math.min(7.5, Math.max(6.8, maxDinByB2)) - T, 6.75, 7.5), 3);
+    ? roundFt(clamp(Math.min(kitMaxNow, botH - 6.5 - T), 6.5, 7.5), 3)
+    : roundFt(clamp(botH - Math.min(7.5, Math.max(6.5, maxDinByB2)) - T, 6.5, 7.5), 3);
   const dinH = roundFt(botH - kitH - T, 3);
   if (kitH < 6.5 || dinH < 6.5) return null;
-  rooms.push(mkRoom(r.dining, eastBotX, botY, wSE, dinH));
-  if (wSE > 18.0 && r.utility) {
-    const utilW = roundFt(clamp(wSE - 13.0 - T, 4.5, 8.0), 3);
-    const kitWActual = roundFt(wSE - utilW - T, 3);
-    rooms.push(mkRoom(r.utility, eastBotX, roundFt(botY + dinH + T, 3), utilW, kitH));
-    rooms.push(mkRoom(r.kitchen, roundFt(eastBotX + utilW + T, 3), roundFt(botY + dinH + T, 3), kitWActual, kitH));
+  const maxDinW2N = roundFt(dinH * 2.15, 3);
+  const maxKitW2N = roundFt(kitH * 2.15, 3);
+  const botLimitW = Math.min(maxDinW2N, maxKitW2N);
+  if (wSE > botLimitW && wSE - 2.75 - T >= 6.5 && !hasDrawing && (wSW >= wNW - 0.05 || wNW - wSW <= 0.5)) {
+    const useUtil2N = Boolean(r.utility) && wSE - botLimitW - T >= 4.25;
+    const minLeftW2N = useUtil2N ? 4.25 : 2.75;
+    const leftStripW = roundFt(clamp(wSE - Math.min(13.0, botLimitW) - T, minLeftW2N, Math.max(minLeftW2N, wSE - 6.5 - T)), 3);
+    const rightSEW = roundFt(wSE - leftStripW - T, 3);
+    rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, eastBotX, botY, leftStripW, dinH));
+    rooms.push(mkRoom(r.dining, roundFt(eastBotX + leftStripW + T, 3), botY, rightSEW, dinH));
+    if (useUtil2N) {
+      rooms.push(mkRoom(r.utility, eastBotX, roundFt(botY + dinH + T, 3), leftStripW, kitH));
+    } else {
+      rooms.push(mkMergedWing(r.dining.id, 'dining', r.dining.name, 'dining', 0, wIdxRef.n++, eastBotX, roundFt(botY + dinH + T, 3), leftStripW, kitH));
+    }
+    rooms.push(mkRoom(r.kitchen, roundFt(eastBotX + leftStripW + T, 3), roundFt(botY + dinH + T, 3), rightSEW, kitH));
   } else {
-    rooms.push(mkRoom(r.kitchen, eastBotX, roundFt(botY + dinH + T, 3), wSE, kitH));
+    rooms.push(mkRoom(r.dining, eastBotX, botY, wSE, dinH));
+    if (wSE > maxKitW2N && r.utility && wSE - 4.5 - T >= 6.5) {
+      const utilW = roundFt(clamp(wSE - Math.min(13.0, maxKitW2N) - T, 4.5, 8.0), 3);
+      const kitWActual = roundFt(wSE - utilW - T, 3);
+      rooms.push(mkRoom(r.utility, eastBotX, roundFt(botY + dinH + T, 3), utilW, kitH));
+      rooms.push(mkRoom(r.kitchen, roundFt(eastBotX + utilW + T, 3), roundFt(botY + dinH + T, 3), kitWActual, kitH));
+    } else if (wSE > maxKitW2N && wSE - maxKitW2N - T >= 1.5) {
+      const dinExtraW = roundFt(clamp(wSE - maxKitW2N - T, 1.5, Math.max(1.5, wSE - 6.5 - T)), 3);
+      const kitWActual = roundFt(wSE - dinExtraW - T, 3);
+      rooms.push(mkMergedWing(r.dining.id, 'dining', r.dining.name, 'dining', 0, wIdxRef.n++, eastBotX, roundFt(botY + dinH + T, 3), dinExtraW, kitH));
+      rooms.push(mkRoom(r.kitchen, roundFt(eastBotX + dinExtraW + T, 3), roundFt(botY + dinH + T, 3), kitWActual, kitH));
+    } else {
+      rooms.push(mkRoom(r.kitchen, eastBotX, roundFt(botY + dinH + T, 3), wSE, kitH));
+    }
   }
 
   return {
@@ -819,31 +946,38 @@ function buildNorth3Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, altVar
   if (!r.bed3 && !hasDrawing && plotWidth >= 40 && plotWidth <= 50 && W >= 24.5) return null;
 
   const isWide40to50 = plotWidth >= 40 && plotWidth <= 50;
-  const minBedCol = isWide40to50 && W >= 32.0 ? bedWidthMinForPlot(plotWidth, Math.max(mastW.min, bed2W.min)) : Math.max(mastW.min, bed2W.min);
+  const compact3N = W < 30.5;
+  const minBedCol = isWide40to50 && W >= 32.0
+    ? bedWidthMinForPlot(plotWidth, Math.max(mastW.min, bed2W.min))
+    : (compact3N ? 9.25 : Math.max(mastW.min, bed2W.min));
   const livColMin = isWide40to50 && W >= 32.0
     ? Math.min(livW.min, 9.75)
-    : (hasDrawing ? Math.max(7.5, drawW.min, r.bed3 ? bed2W.min : 0) : Math.max(livW.min, r.bed3 ? bed2W.min : 0));
+    : (hasDrawing
+        ? Math.max(7.5, drawW.min, r.bed3 ? 9.0 : 0)
+        : Math.max((compact3N || r.bed3 || hasWing) ? 9.0 : livW.min, r.bed3 ? 9.0 : 0));
+  const kitColMinN = compact3N ? 7.5 : Math.max(kitW.min, dinW.min);
 
   let colWidths = null;
   if (hasWing) {
     const rest = solveAxisFlex(roundFt(W - wingInner.w - T, 3), [
-      { type: 'living', min: Math.max(livColMin, r.bed3 ? bed2W.min : 0), preferred: Math.max(livW.preferred, hasDrawing ? drawW.preferred : 0), max: r.bed3 ? 14.9 : Math.max(livW.max, drawW.max), noBoost: Boolean(r.bed3) },
-      { type: 'kitchen', min: Math.max(kitW.min, dinW.min), preferred: Math.max(kitW.preferred, dinW.preferred), max: Math.max(kitW.max, dinW.max, r.bed3 ? 17.5 : 0) },
+      { type: 'living', min: Math.max(livColMin, r.bed3 ? 9.0 : 0), preferred: Math.max(livW.preferred, hasDrawing ? drawW.preferred : 0), max: r.bed3 ? 14.9 : Math.max(livW.max, drawW.max), noBoost: Boolean(r.bed3) },
+      { type: 'kitchen', min: kitColMinN, preferred: Math.max(kitW.preferred, dinW.preferred), max: Math.max(kitW.max, dinW.max, r.bed3 ? 17.5 : 0) },
     ]);
     if (rest) colWidths = [wingInner.w, rest[0], rest[1]];
   } else {
     colWidths = solveAxisFlex(W, [
       { type: 'master_bedroom', min: minBedCol, preferred: isWide40to50 ? Math.max(minBedCol, 14.0) : Math.max(mastW.preferred, bed2W.preferred) + 0.5, max: 15.0, noBoost: true },
-      { type: 'living', min: Math.max(livColMin, r.bed3 ? 9.5 : 0), preferred: isWide40to50 ? 11.0 : Math.max(livW.preferred, hasDrawing ? drawW.preferred : 0), max: isWide40to50 ? 13.5 : Math.max(livW.max, drawW.max) },
-      { type: 'kitchen', min: Math.max(kitW.min, dinW.min), preferred: Math.max(kitW.preferred, dinW.preferred), max: Math.max(kitW.max, dinW.max) },
+      { type: 'living', min: Math.max(livColMin, r.bed3 ? 9.0 : 0), preferred: isWide40to50 ? 11.0 : Math.max(livW.preferred, hasDrawing ? drawW.preferred : 0), max: isWide40to50 ? 13.5 : Math.max(livW.max, drawW.max) },
+      { type: 'kitchen', min: kitColMinN, preferred: Math.max(kitW.preferred, dinW.preferred), max: Math.max(kitW.max, dinW.max) },
     ]);
   }
   if (!colWidths) return null;
   const [cL, cC, cR] = sliceSpan(x0, W, colWidths);
 
-  const r0Max = hasWing ? Math.max(10.0, roundFt(15.0 - stepFt, 2)) : 14.5;
+  const r0Max = hasWing ? Math.max(8.75, roundFt(14.9 - stepFt, 2)) : 14.5;
+  const r0Min = hasWing ? Math.max(8.75, roundFt(10.0 - stepFt, 2)) : 9.75;
   const rHeights = solveAxisFlex(H, [
-    { type: 'living', min: 9.75, preferred: Math.min(11.25, r0Max), max: r0Max, noBoost: true },
+    { type: 'living', min: r0Min, preferred: Math.min(11.25, r0Max), max: r0Max, noBoost: true },
     { type: 'dining', min: 9.0, preferred: 10.25, max: 13.5 },
     { type: 'master_bedroom', min: 10.0, preferred: 13.0, max: 15.0, noBoost: true },
   ]);
@@ -858,6 +992,7 @@ function buildNorth3Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, altVar
   const wIdxRef = { n: 1 };
 
   // WEST: Bigger Bed 2 (NW — stepped forward on Option 3 L-shape!) | Bigger Baths + Pass (W) | Bigger Master (SW)
+  if (hasWing && roundFt(r0.size + stepFt, 3) > 14.95) return null;
   rooms.push(mkRoom(r.bed2, cL.start, hasWing ? wingInner.y : r0.start, cL.size, roundFt(r0.size + stepFt, 3)));
   if (!placeWestBathsWithPassage(rooms, r, cL.start, r1.start, cL.size, r1.size, true, pIdxRef)) return null;
   rooms.push(mkRoom(r.master, cL.start, r2.start, cL.size, r2.size));
@@ -872,9 +1007,17 @@ function buildNorth3Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, altVar
     rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, cC.start, r1.start, cC.size, r1.size));
   }
 
-  // CENTER SOUTH: Bed 3 (if 3BHK) OR compact Utility (<= 6 ft deep) + Living extension on 2BHK (never a 295 sq ft Utility!)
+  // CENTER SOUTH: Bed 3 (if 3BHK, capped <= 14.5 ft w/ seamless Living wing!) OR compact Utility (<= 6 ft deep) + Living extension on 2BHK
   if (r.bed3) {
-    rooms.push(mkRoom(r.bed3, cC.start, r2.start, cC.size, r2.size));
+    if (cC.size > 14.9 && cC.size - 14.0 - T >= 1.5) {
+      const b3W = roundFt(Math.min(14.5, cC.size - 1.5 - T), 3);
+      const b3Rem = roundFt(cC.size - b3W - T, 3);
+      rooms.push(mkRoom(r.bed3, cC.start, r2.start, b3W, r2.size));
+      rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, roundFt(cC.start + b3W + T, 3), r2.start, b3Rem, r2.size));
+    } else {
+      if (cC.size > 14.9) return null;
+      rooms.push(mkRoom(r.bed3, cC.start, r2.start, cC.size, r2.size));
+    }
   } else if (!r.utility || _activeAiPrefs?.disableUtility) {
     rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, cC.start, r2.start, cC.size, r2.size));
   } else if (r2.size > 6.75 + T && cC.size * r2.size >= 75) {
@@ -896,8 +1039,7 @@ function buildNorth3Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, altVar
   } else {
     rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, cR.start, y0, cR.size, eastSplit.neH));
   }
-  rooms.push(mkRoom(r.dining, cR.start, eastSplit.dinY, cR.size, eastSplit.dinH));
-  rooms.push(mkRoom(r.kitchen, cR.start, eastSplit.kitY, cR.size, eastSplit.kitH));
+  pushSplitNsEastDiningKitchen(rooms, r, cR.start, cR.size, eastSplit, wIdxRef, false);
 
   return {
     rooms,
@@ -935,9 +1077,10 @@ function buildNorth4Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
   if (!colWidths) return null;
   const [c0, c1, c2, c3] = sliceSpan(x0, W, colWidths);
 
-  const r0Max = hasWing ? Math.max(10.0, roundFt(14.9 - stepFt, 2)) : 14.9;
+  const r0Max = hasWing ? Math.max(8.5, roundFt(14.9 - stepFt, 2)) : 14.9;
+  const r0Min = hasWing ? Math.max(8.5, roundFt(10.0 - stepFt, 2)) : 10.0;
   const rHeights = solveAxisFlex(H, [
-    { type: 'living', min: 10.0, preferred: Math.min(11.5, r0Max), max: r0Max, noBoost: true },
+    { type: 'living', min: r0Min, preferred: Math.min(11.5, r0Max), max: r0Max, noBoost: true },
     { type: 'dining', min: 9.0, preferred: 10.5, max: 17.25 },
     { type: 'master_bedroom', min: 10.0, preferred: 13.5, max: 14.9, noBoost: true },
   ]);
@@ -952,6 +1095,7 @@ function buildNorth4Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
   const wIdxRef = { n: 1 };
 
   // Col 0 (West): Bigger Bed 2 (stepped forward on Option 3 L-shape!) | Bigger Baths + Pass | Bigger Master
+  if (hasWing && roundFt(r0.size + stepFt, 3) > 14.9) return null;
   rooms.push(mkRoom(r.bed2, c0.start, hasWing ? wingInner.y : r0.start, c0.size, roundFt(r0.size + stepFt, 3)));
   if (!placeWestBathsWithPassage(rooms, r, c0.start, r1.start, c0.size, r1.size, true, pIdxRef)) return null;
   rooms.push(mkRoom(r.master, c0.start, r2.start, c0.size, r2.size));
@@ -978,8 +1122,7 @@ function buildNorth4Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
   } else {
     rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, c3.start, y0, c3.size, eastSplit.neH));
   }
-  rooms.push(mkRoom(r.dining, c3.start, eastSplit.dinY, c3.size, eastSplit.dinH, { mergeGroup: 'dining' }));
-  rooms.push(mkRoom(r.kitchen, c3.start, eastSplit.kitY, c3.size, eastSplit.kitH));
+  pushSplitNsEastDiningKitchen(rooms, r, c3.start, c3.size, eastSplit, wIdxRef, true);
 
   return {
     rooms,
@@ -997,7 +1140,7 @@ function buildNorth4Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
 
 function buildSouth2Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingInner = null) {
   if (r.bed3 || hasDrawing) return null;
-  if (W < 22.0 || H < 27.5) return null;
+  if (W < 22.0 || H < 26.4) return null;
 
   const hasWing = Boolean(wingInner && Math.abs(wingInner.x - x0) <= 0.1 && Math.abs(wingInner.y - (y0 + H)) <= 0.1);
   const stepFt = hasWing ? roundFt(wingInner.h, 3) : 0;
@@ -1013,10 +1156,13 @@ function buildSouth2Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
   const seW = roundFt(W - swW - entryStripW - 2 * T, 3);
   if (swW < (hasWing ? 8.5 : mastW.min) || seW < kitW.min || entryStripW < 3.55) return null;
 
+  const tightH2S = H < 28.0;
+  const r2Max2S = hasWing ? Math.max(8.5, roundFt(14.9 - stepFt, 2)) : 14.5;
+  const r2Min2S = hasWing ? Math.max(8.5, roundFt((tightH2S ? 8.5 : 9.5) - stepFt, 2)) : (tightH2S ? 8.5 : 9.5);
   const rHeights = solveAxis(H, [
-    { type: 'other_bedroom', min: 9.25, preferred: 10.75, max: 13.5 },
-    { type: 'dining', min: 9.0, preferred: 10.0, max: 11.5 },
-    { type: 'master_bedroom', min: 9.5, preferred: 10.75, max: hasWing ? Math.max(9.75, roundFt(14.9 - stepFt, 2)) : 14.5 },
+    { type: 'other_bedroom', min: tightH2S ? 8.25 : 9.25, preferred: 10.75, max: 13.5 },
+    { type: 'dining', min: tightH2S ? 8.9 : 9.0, preferred: 10.0, max: 11.5 },
+    { type: 'master_bedroom', min: r2Min2S, preferred: Math.min(10.75, r2Max2S), max: r2Max2S },
   ], true);
   if (!rHeights) return null;
   const [r0, r1, r2] = sliceSpan(y0, H, rHeights);
@@ -1032,33 +1178,49 @@ function buildSouth2Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
     const pW = roundFt(clamp(poojaW.min, 4.0, Math.min(poojaW.max, seW)), 3);
     const lW = roundFt(W - b2w - pW - 2 * T, 3);
     if (lW < 8.5) return null;
-    rooms.push(mkRoom(r.living, roundFt(x0 + b2w + T, 3), r0.start, lW, r0.size, { mergeGroup: 'living' }));
+    pushSplitHorizontal(rooms, r.living, 'living', roundFt(x0 + b2w + T, 3), r0.start, lW, r0.size, wIdxRef);
     placeNePoojaWithLiving(rooms, r.pooja, r.living, roundFt(x0 + b2w + T + lW + T, 3), r0.start, pW, r0.size, plotWidth, wIdxRef, 'living');
   } else {
-    rooms.push(mkRoom(r.living, roundFt(x0 + b2w + T, 3), r0.start, roundFt(W - b2w - T, 3), r0.size, { mergeGroup: 'living' }));
+    pushSplitHorizontal(rooms, r.living, 'living', roundFt(x0 + b2w + T, 3), r0.start, roundFt(W - b2w - T, 3), r0.size, wIdxRef);
   }
 
   // Middle Row: Compact West Baths + Pass | Open Living leg (4.25'+) opening directly East to Dining (NO solid blocking wall!)
   if (!placeWestBathsWithPassage(rooms, r, x0, r1.start, swW, r1.size, true, pIdxRef)) return null;
   const seX = roundFt(x0 + swW + T + entryStripW + T, 3);
-  const kitH = 7.25;
+  const kitH = tightH2S ? 6.75 : 7.25;
   const kitY = roundFt(r2.start + r2.size - kitH, 3);
   const dinWingH = roundFt(r2.size - kitH - T, 3);
 
   // South Row: Master (SW — stepped forward on L-shape!) | Living entry leg (only 7.25' beside Kitchen!) | Kitchen (SE, depth <= 7.5 ft!)
+  if (hasWing && roundFt(r2.size + stepFt, 3) > 14.9) return null;
   rooms.push(mkRoom(r.master, x0, r2.start, swW, roundFt(r2.size + stepFt, 3)));
-  rooms.push(mkRoom(r.kitchen, seX, kitY, seW, kitH));
+  const maxKitW2S = roundFt(kitH * 2.15, 3);
+  const splitKit2S = seW > maxKitW2S && seW - maxKitW2S - T >= 1.5;
+  if (splitKit2S) {
+    const useUtil2S = Boolean(r.utility) && seW - maxKitW2S - T >= 4.25;
+    const minExtra2S = useUtil2S ? 4.25 : 1.5;
+    const kitLeftW = roundFt(clamp(seW - Math.min(13.0, maxKitW2S) - T, minExtra2S, Math.max(minExtra2S, seW - 6.5 - T)), 3);
+    const kitActualW = roundFt(seW - kitLeftW - T, 3);
+    if (useUtil2S) {
+      rooms.push(mkRoom(r.utility, seX, kitY, kitLeftW, kitH));
+    } else {
+      rooms.push(mkMergedWing(r.dining.id, 'dining', r.dining.name, 'dining', 0, wIdxRef.n++, seX, kitY, kitLeftW, kitH));
+    }
+    rooms.push(mkRoom(r.kitchen, roundFt(seX + kitLeftW + T, 3), kitY, kitActualW, kitH));
+  } else {
+    rooms.push(mkRoom(r.kitchen, seX, kitY, seW, kitH));
+  }
   if (dinWingH >= 0.9) {
     // Open Living Hall steps straight past Kitchen (7.25') into wide combined Living + Dining bay!
     rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, roundFt(x0 + swW + T, 3), kitY, entryStripW, kitH));
     rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, roundFt(x0 + swW + T, 3), r2.start, entryStripW, dinWingH));
     rooms.push(mkMergedWing(r.dining.id, 'dining', r.dining.name, 'dining', 0, wIdxRef.n++, seX, r2.start, seW, dinWingH));
     rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, roundFt(x0 + swW + T, 3), r1.start, entryStripW, r1.size));
-    rooms.push(mkRoom(r.dining, seX, r1.start, seW, r1.size, { mergeGroup: 'dining' }));
+    pushSplitHorizontal(rooms, r.dining, 'dining', seX, r1.start, seW, r1.size, wIdxRef, 7.5);
   } else {
     rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, roundFt(x0 + swW + T, 3), r2.start, entryStripW, r2.size));
     rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, roundFt(x0 + swW + T, 3), r1.start, entryStripW, r1.size));
-    rooms.push(mkRoom(r.dining, seX, r1.start, seW, r1.size, { mergeGroup: 'dining' }));
+    pushSplitHorizontal(rooms, r.dining, 'dining', seX, r1.start, seW, r1.size, wIdxRef, 7.5);
   }
 
   return {
@@ -1077,8 +1239,8 @@ function buildSouth2Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
  */
 function buildSouthRefEastEntry(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingInner = null) {
   if (r.bed3) return null;
-  if (hasDrawing && (H < 33.5 || W < 22.0)) return null;
-  if (W < 20.5 || H < 27.5) return null;
+  if (hasDrawing && (H < 31.25 || W < 21.5)) return null;
+  if (W < (H >= 32.0 ? 18.0 : 20.5) || H < 26.4) return null;
 
   const mastW = getRoomWidthRange('master_bedroom', plotWidth);
   const bed2W = getRoomWidthRange('other_bedroom', plotWidth);
@@ -1098,22 +1260,24 @@ function buildSouthRefEastEntry(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing
   } else if (hasWing) {
     cLW = wingInner.w;
     cRW = roundFt(W - cLW - T, 3);
-    if (cLW < 9.5 || cRW < kitW.min) return null;
+    if (cLW < 9.0 || cRW < kitW.min) return null;
   } else {
     const isWide40to50Ref = plotWidth >= 40 && plotWidth <= 50;
-    const minL = Math.max(isWide40to50Ref ? 13.5 : 10.0, Math.min(mastW.min, bed2W.min));
-    const maxL = Math.min(15.0, W - Math.max(kitW.min, 9.25) - T);
+    const minL = Math.max(isWide40to50Ref ? 13.5 : (W < 20.5 ? 9.0 : 10.0), Math.min(mastW.min, bed2W.min));
+    const maxL = Math.min(15.0, W - Math.max(kitW.min, W < 20.5 ? 8.5 : 9.25) - T);
     if (maxL < minL) return null;
-    cLW = roundFt(clamp(Math.min(Math.max(mastW.preferred, isWide40to50Ref ? 14.0 : 13.0), W * 0.45), minL, maxL), 3);
+    cLW = roundFt(clamp(Math.min(Math.max(mastW.preferred, isWide40to50Ref ? 14.0 : 13.0), W * 0.48), minL, maxL), 3);
     cRW = roundFt(W - cLW - T, 3);
   }
-  if (cRW < Math.max(kitW.min, 9.0)) return null;
+  if (cRW < Math.max(kitW.min, W < 20.5 ? 8.5 : 9.0)) return null;
 
-  const r2Max = hasWing ? Math.max(10.0, roundFt(14.9 - stepFt, 2)) : 14.5;
+  const tightHRef = H < 28.0;
+  const r2Max = hasWing ? Math.max(8.5, roundFt(14.9 - stepFt, 2)) : 14.5;
+  const r2Min = hasWing ? Math.max(8.5, roundFt((tightHRef ? 8.5 : 9.5) - stepFt, 2)) : (tightHRef ? 8.5 : 9.5);
   const rHeights = solveAxisFlex(H, [
-    { type: 'other_bedroom', min: 9.25, preferred: 11.25, max: 14.5, noBoost: true },
-    { type: 'common_bath',   min: 9.0, preferred: 10.25, max: 12.25 },
-    { type: 'master_bedroom', min: 9.5, preferred: Math.min(11.5, r2Max), max: r2Max, noBoost: true },
+    { type: 'other_bedroom', min: tightHRef ? 8.25 : 9.25, preferred: 11.25, max: 14.5, noBoost: true },
+    { type: 'common_bath',   min: 8.9, preferred: 10.25, max: 12.25 },
+    { type: 'master_bedroom', min: r2Min, preferred: Math.min(11.5, r2Max), max: r2Max, noBoost: true },
   ]);
   if (!rHeights) return null;
   const [r0, r1, r2] = sliceSpan(y0, H, rHeights);
@@ -1125,28 +1289,30 @@ function buildSouthRefEastEntry(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing
   // === WEST COLUMN (N -> S): Bedroom 2 (NW) | Stacked Baths (W) + vertical Passage | Master Bed (SW) ===
   rooms.push(mkRoom(r.bed2, x0, r0.start, cLW, r0.size));
   if (!placeWestBathsWithPassage(rooms, r, x0, r1.start, cLW, r1.size, true, pIdxRef)) return null;
+  if (hasWing && roundFt(r2.size + stepFt, 3) > 14.9) return null;
   rooms.push(mkRoom(r.master, x0, r2.start, cLW, roundFt(r2.size + stepFt, 3)));
 
   // === EAST COLUMN (N -> S): Living Hall (+ NE Pooja) -> [Drawing w/ Living lane] -> Dining (E) -> Kitchen (SE, <= 7.5 ft) ===
   const eX = roundFt(x0 + cLW + T, 3);
-  const kitH = roundFt(clamp(cRW > 15.5 ? 7.5 : 7.0, 6.5, Math.min(7.5, r2.size)), 3);
+  const kitH = roundFt(clamp(cRW > 15.5 ? 7.5 : (H < 33.5 ? 6.75 : 7.0), 6.5, Math.min(7.5, r2.size)), 3);
   const kitY = roundFt((y0 + H) - kitH, 3);
-  const pH = hasPooja ? roundFt(clamp(4.25, 4.0, Math.min(5.0, r0.size - 4.0 - T)), 3) : 0;
+  const pH = hasPooja ? roundFt(clamp(H < 33.5 && hasDrawing ? 4.0 : 4.25, 4.0, Math.min(5.0, r0.size - 4.0 - T)), 3) : 0;
   const livMainY = hasPooja ? roundFt(y0 + pH + T, 3) : y0;
   const availLivDinH = roundFt(kitY - T - livMainY, 3);
   const b2AreaRef = cLW * r0.size;
 
   if (hasDrawing) {
     // Separate Drawing on East Entry side with open Living corridor beside it linking Living -> Dining -> Kitchen!
-    const drawH = 8.0;
+    const drawH = H < 33.5 ? 7.25 : 8.0;
     const drawW = roundFt(clamp(cRW - 3.25 - T, 7.5, 9.0), 3);
     const laneW = roundFt(cRW - drawW - T, 3);
-    const dinFloor = Math.max(6.25, roundFt(cRW / 2.25, 3));
+    const dinFloor = Math.max(H < 33.5 ? 5.9 : 6.25, roundFt(cRW / 2.25, 3));
     const maxDinByB2Ref = Math.max(dinFloor, roundFt((b2AreaRef - 4) / cRW, 3));
     const remLivDin = roundFt(availLivDinH - drawH - T, 3);
-    const dinH = roundFt(clamp(Math.min(remLivDin * 0.46, maxDinByB2Ref), dinFloor, Math.min(9.5, remLivDin - 6.0 - T)), 3);
+    const minLivH = H < 33.5 ? 5.85 : 6.0;
+    const dinH = roundFt(clamp(Math.min(remLivDin * 0.46, maxDinByB2Ref), dinFloor, Math.min(9.5, remLivDin - minLivH - T)), 3);
     const livMainH = roundFt(remLivDin - dinH - T, 3);
-    if (laneW < 3.0 || dinH < 6.0 || livMainH < 6.0) return null;
+    if (laneW < 3.0 || dinH < 5.85 || livMainH < 5.85) return null;
 
     if (hasPooja) {
       const pW = roundFt(clamp(poojaW.preferred, poojaW.min, Math.min(poojaW.max, cRW - 4.0 - T)), 3);
@@ -1155,20 +1321,20 @@ function buildSouthRefEastEntry(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing
       rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, eX, y0, livTopW, pH));
       rooms.push(mkRoom(r.pooja, roundFt(eX + livTopW + T, 3), y0, pW, pH));
     }
-    rooms.push(mkRoom(r.living, eX, livMainY, cRW, livMainH, { mergeGroup: 'living' }));
+    pushSplitHorizontal(rooms, r.living, 'living', eX, livMainY, cRW, livMainH, wIdxRef);
     const drawY = roundFt(livMainY + livMainH + T, 3);
     rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, eX, drawY, laneW, drawH));
     rooms.push(mkRoom(r.drawing, roundFt(eX + laneW + T, 3), drawY, drawW, drawH));
-    rooms.push(mkRoom(r.dining, eX, roundFt(drawY + drawH + T, 3), cRW, dinH, { mergeGroup: 'dining' }));
+    pushSplitHorizontal(rooms, r.dining, 'dining', eX, roundFt(drawY + drawH + T, 3), cRW, dinH, wIdxRef, 7.5);
   } else {
-    const maxDinByB2Ref = Math.max(6.5, roundFt((b2AreaRef - 4) / cRW, 3));
+    const maxDinByB2Ref = Math.max(tightHRef ? 6.0 : 6.5, roundFt((b2AreaRef - 4) / cRW, 3));
     const minDinByRatio = roundFt(cRW / 2.25, 3);
-    const dinFloor = Math.max(6.25, minDinByRatio);
-    const dinMax = Math.min(11.0, availLivDinH - 7.5 - T);
+    const dinFloor = Math.max(tightHRef ? 6.0 : 6.25, minDinByRatio);
+    const dinMax = Math.min(11.0, availLivDinH - (tightHRef ? 6.75 : 7.5) - T);
     if (dinMax < dinFloor - 0.1) return null;
     const dinH = roundFt(clamp(Math.min(availLivDinH * 0.44, Math.max(dinFloor, maxDinByB2Ref)), dinFloor, dinMax), 3);
     const livMainH = roundFt(availLivDinH - dinH - T, 3);
-    if (dinH < 6.25 || livMainH < 7.25) return null;
+    if (dinH < (tightHRef ? 6.0 : 6.25) || livMainH < (tightHRef ? 6.75 : 7.25)) return null;
 
     if (hasPooja) {
       const pW = roundFt(clamp(poojaW.preferred, poojaW.min, Math.min(poojaW.max, cRW - 4.0 - T)), 3);
@@ -1177,14 +1343,20 @@ function buildSouthRefEastEntry(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing
       rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, eX, y0, livTopW, pH));
       rooms.push(mkRoom(r.pooja, roundFt(eX + livTopW + T, 3), y0, pW, pH));
     }
-    rooms.push(mkRoom(r.living, eX, livMainY, cRW, livMainH, { mergeGroup: 'living' }));
-    rooms.push(mkRoom(r.dining, eX, roundFt(livMainY + livMainH + T, 3), cRW, dinH, { mergeGroup: 'dining' }));
+    pushSplitHorizontal(rooms, r.living, 'living', eX, livMainY, cRW, livMainH, wIdxRef);
+    pushSplitHorizontal(rooms, r.dining, 'dining', eX, roundFt(livMainY + livMainH + T, 3), cRW, dinH, wIdxRef, 7.5);
   }
-  if (cRW > 17.5 && r.utility) {
-    const utilW = roundFt(clamp(cRW - 13.0 - T, 4.5, 8.0), 3);
+  const maxKitWRef = roundFt(kitH * 2.15, 3);
+  if (cRW > maxKitWRef && r.utility && cRW - 4.5 - T >= 6.5) {
+    const utilW = roundFt(clamp(cRW - Math.min(13.0, maxKitWRef) - T, 4.5, 8.0), 3);
     const kitWActual = roundFt(cRW - utilW - T, 3);
     rooms.push(mkRoom(r.utility, eX, kitY, utilW, kitH));
     rooms.push(mkRoom(r.kitchen, roundFt(eX + utilW + T, 3), kitY, kitWActual, kitH));
+  } else if (cRW > maxKitWRef && cRW - maxKitWRef - T >= 1.5) {
+    const dinExtraW = roundFt(clamp(cRW - maxKitWRef - T, 1.5, Math.max(1.5, cRW - 6.5 - T)), 3);
+    const kitWActual = roundFt(cRW - dinExtraW - T, 3);
+    rooms.push(mkMergedWing(r.dining.id, 'dining', r.dining.name, 'dining', 0, wIdxRef.n++, eX, kitY, dinExtraW, kitH));
+    rooms.push(mkRoom(r.kitchen, roundFt(eX + dinExtraW + T, 3), kitY, kitWActual, kitH));
   } else {
     rooms.push(mkRoom(r.kitchen, eX, kitY, cRW, kitH));
   }
@@ -1214,33 +1386,40 @@ function buildSouth3Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, altVar
   const stepFt = hasWing ? roundFt(wingInner.h, 3) : 0;
 
   const isWide40to50 = plotWidth >= 40 && plotWidth <= 50;
-  const minBedColS = isWide40to50 && W >= 32.0 ? bedWidthMinForPlot(plotWidth, Math.max(mastW.min, bed2W.min)) : Math.max(mastW.min, bed2W.min);
+  const compact3S = W < 30.5;
+  const minBedColS = isWide40to50 && W >= 32.0
+    ? bedWidthMinForPlot(plotWidth, Math.max(mastW.min, bed2W.min))
+    : (compact3S ? 9.25 : Math.max(mastW.min, bed2W.min));
   const livColMinS = isWide40to50 && W >= 32.0
     ? Math.min(livW.min, 9.75)
-    : (hasDrawing ? Math.max(7.5, drawW.min, r.bed3 ? bed2W.min : 0) : Math.max(livW.min, r.bed3 ? bed2W.min : 0));
+    : (hasDrawing
+        ? Math.max(7.5, drawW.min, r.bed3 ? 9.0 : 0)
+        : Math.max((compact3S || r.bed3 || hasWing) ? 9.0 : livW.min, r.bed3 ? 9.0 : 0));
+  const kitColMinS = compact3S ? 7.5 : Math.max(kitW.min, dinW.min);
 
   let colWidths = null;
   if (hasWing) {
     const rest = solveAxisFlex(roundFt(W - wingInner.w - T, 3), [
-      { type: 'living', min: Math.max(livColMinS, r.bed3 ? bed2W.min : 0), preferred: Math.max(livW.preferred, hasDrawing ? drawW.preferred : 0), max: r.bed3 ? 14.9 : Math.max(livW.max, drawW.max), noBoost: Boolean(r.bed3) },
-      { type: 'kitchen', min: Math.max(kitW.min, dinW.min), preferred: Math.max(kitW.preferred, dinW.preferred), max: Math.max(kitW.max, dinW.max, r.bed3 ? 17.5 : 0) },
+      { type: 'living', min: Math.max(livColMinS, r.bed3 ? 9.0 : 0), preferred: Math.max(livW.preferred, hasDrawing ? drawW.preferred : 0), max: r.bed3 ? 14.9 : Math.max(livW.max, drawW.max), noBoost: Boolean(r.bed3) },
+      { type: 'kitchen', min: kitColMinS, preferred: Math.max(kitW.preferred, dinW.preferred), max: Math.max(kitW.max, dinW.max, r.bed3 ? 17.5 : 0) },
     ]);
     if (rest) colWidths = [wingInner.w, rest[0], rest[1]];
   } else {
     colWidths = solveAxisFlex(W, [
       { type: 'master_bedroom', min: minBedColS, preferred: isWide40to50 ? Math.max(minBedColS, 14.0) : Math.max(mastW.preferred, bed2W.preferred) + 0.5, max: 15.0, noBoost: true },
-      { type: 'living', min: Math.max(livColMinS, r.bed3 ? 9.5 : 0), preferred: isWide40to50 ? 11.0 : Math.max(livW.preferred, hasDrawing ? drawW.preferred : 0), max: isWide40to50 ? 13.5 : Math.max(livW.max, drawW.max) },
-      { type: 'kitchen', min: Math.max(kitW.min, dinW.min), preferred: Math.max(kitW.preferred, dinW.preferred), max: Math.max(kitW.max, dinW.max) },
+      { type: 'living', min: Math.max(livColMinS, r.bed3 ? 9.0 : 0), preferred: isWide40to50 ? 11.0 : Math.max(livW.preferred, hasDrawing ? drawW.preferred : 0), max: isWide40to50 ? 13.5 : Math.max(livW.max, drawW.max) },
+      { type: 'kitchen', min: kitColMinS, preferred: Math.max(kitW.preferred, dinW.preferred), max: Math.max(kitW.max, dinW.max) },
     ]);
   }
   if (!colWidths) return null;
   const [cL, cC, cR] = sliceSpan(x0, W, colWidths);
 
-  const r2Max = hasWing ? Math.max(10.0, roundFt(14.9 - stepFt, 2)) : 14.9;
+  const r2Max = hasWing ? Math.max(8.75, roundFt(14.9 - stepFt, 2)) : 14.9;
+  const r2MinS = hasWing ? Math.max(8.75, roundFt(10.0 - stepFt, 2)) : 10.0;
   const rHeights = solveAxisFlex(H, [
-    { type: 'other_bedroom', min: r.bed3 ? 12.25 : 9.5, preferred: r.bed3 ? 13.5 : 12.5, max: 14.9, noBoost: true },
+    { type: 'other_bedroom', min: r.bed3 ? (H < 32.0 ? 11.875 : 12.25) : 9.5, preferred: r.bed3 ? 13.5 : 12.5, max: 14.9, noBoost: true },
     { type: 'dining', min: 9.0, preferred: 10.25, max: 14.5 },
-    { type: 'master_bedroom', min: 10.0, preferred: Math.min(13.0, r2Max), max: r2Max, noBoost: true },
+    { type: 'master_bedroom', min: r2MinS, preferred: Math.min(13.0, r2Max), max: r2Max, noBoost: true },
   ]);
   if (!rHeights) return null;
   const [r0, r1, r2] = sliceSpan(y0, H, rHeights);
@@ -1253,6 +1432,7 @@ function buildSouth3Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, altVar
   const wIdxRef = { n: 1 };
 
   // WEST: Bigger Bed 2 | Bigger Baths + Pass | Bigger Master (stepped forward on Option 3 L-shape!)
+  if (hasWing && roundFt(r2.size + stepFt, 3) > 14.9) return null;
   rooms.push(mkRoom(r.bed2, cL.start, r0.start, cL.size, r0.size));
   if (!placeWestBathsWithPassage(rooms, r, cL.start, r1.start, cL.size, r1.size, true, pIdxRef)) return null;
   rooms.push(mkRoom(r.master, cL.start, r2.start, cL.size, roundFt(r2.size + stepFt, 3)));
@@ -1265,8 +1445,17 @@ function buildSouth3Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, altVar
     const pStripH = 3.25;
     const b3H = roundFt(r0.size - pStripH - T, 3);
     if (b3H < 8.0) return null;
-    rooms.push(mkRoom(r.bed3, cC.start, r0.start, cC.size, b3H));
-    rooms.push(mkPassage(0, pIdxRef.n++, cC.start, roundFt(r0.start + b3H + T, 3), cC.size, pStripH, 'Passage'));
+    if (cC.size > 14.9 && cC.size - 14.0 - T >= 1.5) {
+      const b3W = roundFt(Math.min(14.5, cC.size - 1.5 - T), 3);
+      const b3Rem = roundFt(cC.size - b3W - T, 3);
+      rooms.push(mkRoom(r.bed3, cC.start, r0.start, b3W, b3H));
+      rooms.push(mkPassage(0, pIdxRef.n++, cC.start, roundFt(r0.start + b3H + T, 3), b3W, pStripH, 'Passage'));
+      rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, roundFt(cC.start + b3W + T, 3), r0.start, b3Rem, r0.size));
+    } else {
+      if (cC.size > 14.9) return null;
+      rooms.push(mkRoom(r.bed3, cC.start, r0.start, cC.size, b3H));
+      rooms.push(mkPassage(0, pIdxRef.n++, cC.start, roundFt(r0.start + b3H + T, 3), cC.size, pStripH, 'Passage'));
+    }
     if (hasDrawing) rooms.push(mkRoom(r.living, cC.start, r1.start, cC.size, r1.size, { mergeGroup: 'living' }));
     else rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, cC.start, r1.start, cC.size, r1.size));
   } else {
@@ -1285,8 +1474,7 @@ function buildSouth3Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, altVar
   } else {
     rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, cR.start, y0, cR.size, eastSplit.neH));
   }
-  rooms.push(mkRoom(r.dining, cR.start, eastSplit.dinY, cR.size, eastSplit.dinH));
-  rooms.push(mkRoom(r.kitchen, cR.start, eastSplit.kitY, cR.size, eastSplit.kitH));
+  pushSplitNsEastDiningKitchen(rooms, r, cR.start, cR.size, eastSplit, wIdxRef, false);
 
   return {
     rooms,
@@ -1323,11 +1511,12 @@ function buildSouth4Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
   if (!colWidths) return null;
   const [c0, c1, c2, c3] = sliceSpan(x0, W, colWidths);
 
-  const r2Max = hasWing ? Math.max(10.0, roundFt(14.9 - stepFt, 2)) : 14.9;
+  const r2Max = hasWing ? Math.max(8.5, roundFt(14.9 - stepFt, 2)) : 14.9;
+  const r2Min = hasWing ? Math.max(8.5, roundFt(10.0 - stepFt, 2)) : 10.0;
   const rHeights = solveAxisFlex(H, [
     { type: 'other_bedroom', min: r.bed3 ? 12.25 : 10.0, preferred: r.bed3 ? 13.5 : 12.5, max: 14.9, noBoost: true },
     { type: 'dining', min: 9.0, preferred: 10.5, max: 17.25 },
-    { type: 'master_bedroom', min: 10.0, preferred: Math.min(13.5, r2Max), max: r2Max, noBoost: true },
+    { type: 'master_bedroom', min: r2Min, preferred: Math.min(13.5, r2Max), max: r2Max, noBoost: true },
   ]);
   if (!rHeights) return null;
   const [r0, r1, r2] = sliceSpan(y0, H, rHeights);
@@ -1339,6 +1528,7 @@ function buildSouth4Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
   const pIdxRef = { n: 1 };
   const wIdxRef = { n: 1 };
 
+  if (hasWing && roundFt(r2.size + stepFt, 3) > 14.9) return null;
   rooms.push(mkRoom(r.bed2, c0.start, r0.start, c0.size, r0.size));
   if (!placeWestBathsWithPassage(rooms, r, c0.start, r1.start, c0.size, r1.size, true, pIdxRef)) return null;
   rooms.push(mkRoom(r.master, c0.start, r2.start, c0.size, roundFt(r2.size + stepFt, 3)));
@@ -1372,8 +1562,7 @@ function buildSouth4Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
   } else {
     rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, c3.start, y0, c3.size, eastSplit.neH));
   }
-  rooms.push(mkRoom(r.dining, c3.start, eastSplit.dinY, c3.size, eastSplit.dinH, { mergeGroup: 'dining' }));
-  rooms.push(mkRoom(r.kitchen, c3.start, eastSplit.kitY, c3.size, eastSplit.kitH));
+  pushSplitNsEastDiningKitchen(rooms, r, c3.start, c3.size, eastSplit, wIdxRef, true);
 
   return {
     rooms,
@@ -1391,10 +1580,12 @@ function buildSouth4Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
 
 function buildEast2Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingInner = null) {
   if (r.bed3) return null;
-  if (hasDrawing && W < 33.5) return null;
-  if (W < 27.0 || W > 40.0 || H < 19.0) return null;
+  if (hasDrawing && W < 30.0) return null;
 
   const hasWing = Boolean(wingInner && Math.abs(wingInner.x - (x0 + W)) <= 0.1 && Math.abs((wingInner.y + wingInner.h) - (y0 + H)) <= 0.1);
+  const stepFtE2 = hasWing ? roundFt(wingInner.w, 3) : 0;
+  const compactWingE2 = hasWing && !hasDrawing && W >= 25.0 && W + stepFtE2 >= 30.0;
+  if ((W < 27.0 && !compactWingE2) || W > 56.0 || H < 19.0) return null;
 
   const bed2W = getRoomWidthRange('other_bedroom', plotWidth);
   const livW = getRoomWidthRange('living', plotWidth);
@@ -1403,29 +1594,32 @@ function buildEast2Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingInn
   const dinW = getRoomWidthRange('dining', plotWidth);
   const poojaW = getRoomWidthRange('pooja', plotWidth);
 
+  const tightHE2 = H < 19.0;
   const leftSplit = solveAxisFlex(H, [
-    { type: 'other_bedroom', ...bed2W, min: Math.max(bed2W.min, 10.0), max: 14.9, noBoost: true },
-    { type: 'master_bedroom', ...mastW, min: Math.max(mastW.min, 10.0), max: 14.9, noBoost: true },
+    { type: 'other_bedroom', ...bed2W, min: tightHE2 ? 8.8 : Math.max(bed2W.min, 10.0), max: 14.9, noBoost: true },
+    { type: 'master_bedroom', ...mastW, min: tightHE2 ? 8.8 : Math.max(mastW.min, 10.0), max: 14.9, noBoost: true },
   ]);
   const rightSplit = hasWing
-    ? (H - wingInner.h - T >= (hasDrawing ? 11.75 : livW.min) ? [roundFt(H - wingInner.h - T, 3), wingInner.h] : null)
+    ? (H - wingInner.h - T >= (hasDrawing ? 11.75 : (tightHE2 ? 8.8 : livW.min)) ? [roundFt(H - wingInner.h - T, 3), wingInner.h] : null)
     : solveAxisFlex(H, [
-        { type: 'living', ...livW, min: hasDrawing ? 11.75 : livW.min },
-        { type: 'kitchen', min: Math.max(kitW.min, dinW.min), preferred: Math.max(kitW.preferred, dinW.preferred), max: Math.max(kitW.max, dinW.max) },
+        { type: 'living', ...livW, min: hasDrawing ? 11.75 : (tightHE2 ? 8.8 : livW.min), max: Math.max(livW.max, 22.0) },
+        { type: 'kitchen', min: tightHE2 ? 8.8 : Math.max(kitW.min, dinW.min), preferred: Math.max(kitW.preferred, dinW.preferred), max: Math.max(kitW.max, dinW.max, 18.0) },
       ]);
   if (!leftSplit || !rightSplit) return null;
   const [hNW, hSW] = leftSplit;
   const [hNE, hSE] = rightSplit;
 
   // Give West bedrooms generous length (capped <= 14.9 ft) while keeping East Drawing/Living balanced!
+  const shallowE2 = W < 29.0;
   const dinShrink = _activeAiPrefs?.roomSizeBias?.f0_dining || _activeAiPrefs?.roomSizeBias?.dining;
   const dinRatioFrac = (dinShrink && (dinShrink.widthDelta < 0 || dinShrink.depthDelta < 0))
     ? 0.64
     : (hasDrawing ? 0.49 : 0.54);
-  const seamX = roundFt(x0 + clamp(W * dinRatioFrac, 15.0, Math.min(20.0, W - (hasDrawing ? 16.0 : 12.5) - T)), 3);
+  const minEastSpanReq = hasDrawing ? 14.8 : (W < 27.0 ? 11.5 : (shallowE2 && !hasWing ? 13.45 : (shallowE2 ? 12.75 : 12.5)));
+  const seamX = roundFt(x0 + clamp(W * dinRatioFrac, W < 27.0 ? 12.85 : (shallowE2 ? 13.15 : 13.8), Math.min(20.0, W - minEastSpanReq - T)), 3);
   const westSpan = seamX - x0;
   const eastSpan = (x0 + W) - (seamX + T);
-  if (westSpan < 13.4 || eastSpan < (hasDrawing ? 15.75 : 12.0)) return null;
+  if (westSpan < (W < 27.0 ? 12.8 : (shallowE2 ? 13.1 : 13.4)) || eastSpan < (hasDrawing ? 14.8 : (W < 27.0 ? 11.3 : 12.0))) return null;
 
   const rooms = [];
   let pIdx = 1;
@@ -1438,14 +1632,14 @@ function buildEast2Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingInn
     || _activeAiPrefs?.roomSizeBias?.attached_bath
     || _activeAiPrefs?.roomSizeBias?.common_bath;
   const bathDelta = Number.isFinite(bathBias?.depthDelta) ? bathBias.depthDelta : (Number.isFinite(bathBias?.widthDelta) ? bathBias.widthDelta : 0);
-  const maxSafeBathWD = Math.max(4.25, Math.min(5.75, roundFt(westSpan - 10.0 - T, 3)));
-  const bathWD = roundFt(clamp(5.0 + clamp(bathDelta, -0.75, 0.75), 4.25, maxSafeBathWD), 3);
+  const maxSafeBathWD = Math.max(4.125, Math.min(5.75, roundFt(westSpan - (W < 27.0 ? 8.2 : (shallowE2 ? 8.75 : 9.5)) - T, 3)));
+  const bathWD = roundFt(clamp(5.0 + clamp(bathDelta, -0.75, 0.75), 4.125, maxSafeBathWD), 3);
   const b2D = roundFt(westSpan - bathWD - T, 3);
   const cbH = roundFt(clamp(hNW - 3.5 - T, 4.25, 8.25), 3);
   const cbPassH = roundFt(hNW - cbH - T, 3);
   const abH = roundFt(clamp(hSW - 3.5 - T, 4.25, 8.25), 3);
   const abPassH = roundFt(hSW - abH - T, 3);
-  if (b2D < 9.5 || b2D > 15.0 || cbPassH < 3.0 || abPassH < 3.0) return null;
+  if (b2D < (W < 27.0 ? 8.2 : (shallowE2 ? 8.75 : 9.25)) || b2D > 15.0 || cbPassH < 3.0 || abPassH < 3.0) return null;
 
   rooms.push(mkRoom(r.bed2, x0, y0, b2D, hNW));
   const e2BathTop = (_activeAiPrefs?.preferBathBed2 === true && r.bathBed2) ? r.bathBed2 : r.bathCommon;
@@ -1459,19 +1653,30 @@ function buildEast2Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingInn
   // East Half: NO FOYER! Drawing (when enabled) cleanly on East Front + Living Hall + NE Pooja!
   const ex0 = roundFt(seamX + T, 3);
   if (hasDrawing) {
-    const drawW = roundFt(clamp(eastSpan - 7.25 - T, 7.5, 9.0), 3);
+    const drawW = roundFt(clamp(eastSpan - 7.0 - T, 7.5, 9.0), 3);
     const livD = roundFt(eastSpan - drawW - T, 3);
-    if (livD < 7.25 || drawW < 7.5) return null;
+    if (livD < 7.0 || drawW < 7.5) return null;
     if (hasPooja) {
-      const pD = 4.5;
-      const pH = roundFt(clamp(4.0, 3.85, Math.min(4.75, hNE - 7.5 - T)), 3);
-      const drawH = roundFt(hNE - pH - T, 3);
+      const pD = roundFt(clamp(4.25, 4.0, drawW - 2.75 - T), 3);
+      const pH = roundFt(clamp(4.5, 4.0, Math.min(5.0, hNE - 7.5 - T)), 3);
+      const remNEH = roundFt(hNE - pH - T, 3);
+      let drawH = roundFt(clamp(remNEH, 7.5, 9.0), 3);
+      let midStripH = roundFt(remNEH - drawH - T, 3);
+      if (midStripH > 0.02 && midStripH < 1.5 && remNEH - 1.5 - T >= 7.5) {
+        drawH = roundFt(remNEH - 1.5 - T, 3);
+        midStripH = roundFt(remNEH - drawH - T, 3);
+      }
       const aboveDrawW = roundFt(drawW - pD - T, 3);
-      if (drawH < 7.5 || drawH > 9.0 || aboveDrawW < 1.5) return null;
+      if (drawH < 7.5 || drawH > 9.0 || aboveDrawW < 2.75 || (midStripH > 0.02 && midStripH < 1.5)) return null;
       rooms.push(mkRoom(r.living, ex0, y0, livD, hNE, { mergeGroup: 'living' }));
       rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, roundFt(ex0 + livD + T, 3), y0, aboveDrawW, pH));
       rooms.push(mkRoom(r.pooja, roundFt(ex0 + eastSpan - pD, 3), y0, pD, pH));
-      rooms.push(mkRoom(r.drawing, roundFt(ex0 + livD + T, 3), roundFt(y0 + pH + T, 3), drawW, drawH));
+      if (midStripH >= 1.5) {
+        rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, roundFt(ex0 + livD + T, 3), roundFt(y0 + pH + T, 3), drawW, midStripH));
+        rooms.push(mkRoom(r.drawing, roundFt(ex0 + livD + T, 3), roundFt(y0 + pH + T + midStripH + T, 3), drawW, drawH));
+      } else {
+        rooms.push(mkRoom(r.drawing, roundFt(ex0 + livD + T, 3), roundFt(y0 + pH + T, 3), drawW, drawH));
+      }
     } else {
       const drawH = Math.min(9.0, hNE);
       const topStripH = roundFt(hNE - drawH - T, 3);
@@ -1484,29 +1689,55 @@ function buildEast2Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingInn
       }
     }
   } else if (hasPooja) {
-    const pD = roundFt(clamp(4.75, 4.25, 5.5), 3);
+    const pD = eastSpan < 14.0 ? (eastSpan < 12.5 ? 4.0 : 4.25) : roundFt(clamp(4.75, 4.25, 5.5), 3);
     const pH = roundFt(clamp(4.5, 4.0, Math.min(poojaW.max, hNE - 4.0 - T)), 3);
     const livD = roundFt(eastSpan - pD - T, 3);
     const wingH = roundFt(hNE - pH - T, 3);
-    if (livD < 8.5 || wingH < 3.85 || pH < 4.0) return null;
-    rooms.push(mkRoom(r.living, ex0, y0, livD, hNE, { mergeGroup: 'living' }));
+    const minLivD = eastSpan < 13.5 ? (hasWing ? 6.85 : 7.5) : 8.5;
+    if (livD < minLivD || wingH < 3.85 || pH < 4.0) return null;
+    const maxLivD2 = roundFt(hNE * 2.15, 3);
+    const maxLivH2 = roundFt(livD * 2.12, 3);
+    if (livD > maxLivD2 && livD - 2.75 - T >= 8.5) {
+      const mainLivD = Math.min(maxLivD2, roundFt(livD - 2.75 - T, 3));
+      const wingLivD = roundFt(livD - mainLivD - T, 3);
+      rooms.push(mkRoom(r.living, ex0, y0, mainLivD, hNE, { mergeGroup: 'living' }));
+      rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, roundFt(ex0 + mainLivD + T, 3), y0, wingLivD, hNE));
+    } else if (hNE > maxLivH2 && hNE - 2.65 - T >= 7.0) {
+      const mainLivH = roundFt(Math.min(maxLivH2, hNE - 2.65 - T), 3);
+      const wingLivH = roundFt(hNE - mainLivH - T, 3);
+      rooms.push(mkRoom(r.living, ex0, y0, livD, mainLivH, { mergeGroup: 'living' }));
+      rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, ex0, roundFt(y0 + mainLivH + T, 3), livD, wingLivH));
+    } else {
+      rooms.push(mkRoom(r.living, ex0, y0, livD, hNE, { mergeGroup: 'living' }));
+    }
     rooms.push(mkRoom(r.pooja, roundFt(ex0 + livD + T, 3), y0, pD, pH));
     rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, roundFt(ex0 + livD + T, 3), roundFt(y0 + pH + T, 3), pD, wingH));
   } else {
-    rooms.push(mkRoom(r.living, ex0, y0, eastSpan, hNE, { mergeGroup: 'living' }));
+    const maxLivD2 = roundFt(hNE * 2.15, 3);
+    if (eastSpan > maxLivD2 && eastSpan - 2.75 - T >= 8.5) {
+      const mainLivD = Math.min(maxLivD2, roundFt(eastSpan - 2.75 - T, 3));
+      const wingLivD = roundFt(eastSpan - mainLivD - T, 3);
+      rooms.push(mkRoom(r.living, ex0, y0, mainLivD, hNE, { mergeGroup: 'living' }));
+      rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, roundFt(ex0 + mainLivD + T, 3), y0, wingLivD, hNE));
+    } else {
+      rooms.push(mkRoom(r.living, ex0, y0, eastSpan, hNE, { mergeGroup: 'living' }));
+    }
   }
 
   // Kitchen length (E-W plot-depth axis = rect.w) strictly <= 7.5 ft; when East SE L-wing is active,
   // Kitchen sits flush inside the stepped-forward SE wing wall and Dining expands seamlessly behind it!
   const seEndX = hasWing ? roundFt(wingInner.x + wingInner.w, 3) : roundFt(x0 + W, 3);
   const seTotalD = roundFt(seEndX - ex0, 3);
-  const kitD = roundFt(clamp(seTotalD - 7.0 - T, 6.75, 7.5), 3);
+  const kitD = roundFt(clamp(seTotalD - (shallowE2 ? 6.4 : 7.0) - T, 6.5, 7.5), 3);
   const dinAreaSpan = roundFt(seTotalD - kitD - T, 3);
-  if (dinAreaSpan < 6.6 || kitD < 6.5) return null;
+  if (dinAreaSpan < (shallowE2 ? 6.35 : 6.6) || kitD < 6.5) return null;
 
   const dinShrinkWanted = dinShrink && (dinShrink.widthDelta < 0 || dinShrink.depthDelta < 0);
-  if (dinShrinkWanted && !hasDrawing && dinAreaSpan >= 10.25) {
-    const compactDinD = roundFt(clamp(7.75, 7.0, dinAreaSpan - 2.2 - T), 3);
+  const maxDinW2 = roundFt(hSE * 2.15, 3);
+  if ((dinShrinkWanted || dinAreaSpan > maxDinW2) && dinAreaSpan >= 10.25) {
+    const compactDinD = dinShrinkWanted
+      ? roundFt(clamp(7.75, 7.0, Math.min(maxDinW2, dinAreaSpan - 2.2 - T)), 3)
+      : roundFt(clamp(maxDinW2, 7.0, dinAreaSpan - 2.2 - T), 3);
     const livExtW = roundFt(dinAreaSpan - compactDinD - T, 3);
     if (livExtW >= 2.2 && compactDinD >= 7.0) {
       const rowY = roundFt(y0 + hNE + T, 3);
@@ -1533,9 +1764,11 @@ function buildEast2Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingInn
 }
 
 function buildEast3Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, altVariant = false, wingInner = null) {
-  if (W < 27.5 || H < 29.75) return null;
-
+  const minH3E = (r.bed3 || (hasDrawing && W < 30.0)) ? 27.5 : 29.75;
   const hasWing = Boolean(wingInner && Math.abs(wingInner.x - (x0 + W)) <= 0.1 && Math.abs((wingInner.y + wingInner.h) - (y0 + H)) <= 0.1);
+  const stepFtE = hasWing ? roundFt(wingInner.w, 3) : 0;
+  const compactWingE3 = hasWing && !hasDrawing && W >= 22.0 && W + stepFtE >= 27.0;
+  if ((W < 27.0 && !compactWingE3) || H < minH3E) return null;
 
   const mastW = getRoomWidthRange('master_bedroom', plotWidth);
   const bed2W = getRoomWidthRange('other_bedroom', plotWidth);
@@ -1544,31 +1777,36 @@ function buildEast3Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, altVari
   const livW = getRoomWidthRange('living', plotWidth);
   const drawW = getRoomWidthRange('drawing', plotWidth);
 
+  const tightH = H < 29.75;
   const r0CapE = Math.min(bed2W.max, 14.9);
   const r2CapE = Math.min(mastW.max, 14.9);
+  const r0MinE = tightH ? 8.625 : Math.max(bed2W.min, 9.0);
+  const r1MinE = tightH ? 8.875 : Math.max(livW.min, 10.0);
+  const r2MinE = tightH ? 9.0 : Math.max(mastW.min, kitW.min, dinW.min);
   const rowHeights = hasWing
     ? (() => {
         const rest = solveAxisFlex(roundFt(H - wingInner.h - T, 3), [
-          { type: 'other_bedroom', min: Math.max(bed2W.min, 9.0), preferred: Math.min(r0CapE, Math.max(bed2W.preferred, 10.5) + 0.5), max: r0CapE, noBoost: true },
-          { type: 'living', min: Math.max(livW.min, 10.0), preferred: hasDrawing ? drawW.preferred : Math.max(livW.preferred, 11.0), max: 17.5 },
+          { type: 'other_bedroom', min: r0MinE, preferred: Math.min(r0CapE, Math.max(bed2W.preferred, 10.5) + 0.5), max: r0CapE, noBoost: true },
+          { type: 'living', min: r1MinE, preferred: hasDrawing ? drawW.preferred : Math.max(livW.preferred, 11.0), max: 18.25, noBoost: true },
         ]);
         return rest ? [rest[0], rest[1], wingInner.h] : null;
       })()
     : solveAxisFlex(H, [
-        { type: 'other_bedroom', min: Math.max(bed2W.min, 9.0), preferred: Math.min(r0CapE, Math.max(bed2W.preferred, 10.5) + 0.5), max: r0CapE, noBoost: true },
-        { type: 'living', min: Math.max(livW.min, 10.0), preferred: hasDrawing ? drawW.preferred : Math.max(livW.preferred, 11.0), max: 17.5 },
-        { type: 'master_bedroom', min: Math.max(mastW.min, kitW.min, dinW.min), preferred: Math.min(r2CapE, Math.max(mastW.preferred, kitW.preferred) + 0.5), max: r2CapE, noBoost: true },
+        { type: 'other_bedroom', min: r0MinE, preferred: Math.min(r0CapE, Math.max(bed2W.preferred, 10.5) + 0.5), max: r0CapE, noBoost: true },
+        { type: 'living', min: r1MinE, preferred: hasDrawing ? drawW.preferred : Math.max(livW.preferred, 11.0), max: 18.25, noBoost: true },
+        { type: 'master_bedroom', min: r2MinE, preferred: Math.min(r2CapE, Math.max(mastW.preferred, kitW.preferred) + 0.5), max: r2CapE, noBoost: true },
       ]);
   if (!rowHeights) return null;
   const [r0, r1, r2] = sliceSpan(y0, H, rowHeights);
 
   const colWidths = solveAxisFlex(W, [
-    { type: 'master_bedroom', min: 10.0, preferred: 14.0, max: 14.9, noBoost: true },
-    { type: 'dining', min: 8.5, preferred: 10.5, max: 14.9, noBoost: true },
-    { type: 'living', min: 9.5, preferred: 12.0, max: 19.0 },
+    { type: 'master_bedroom', min: W < 29.5 ? 9.0 : 10.0, preferred: 14.0, max: 14.9, noBoost: true },
+    { type: 'dining', min: W < 29.5 ? 8.25 : 8.5, preferred: 10.5, max: 14.9, noBoost: true },
+    { type: 'living', min: W < 27.0 ? 4.0 : (W < 29.5 ? 8.5 : 9.5), preferred: W < 27.0 ? 6.0 : 12.0, max: 19.0 },
   ]);
   if (!colWidths) return null;
   const [cL, cC, cR] = sliceSpan(x0, W, colWidths);
+  if (cR.size < 8.5 && hasPooja && r0.size - 4.5 - T < 2.75) return null;
 
   // Kitchen length (E-W depth axis = rect.w) strictly <= 7.5 ft; freed width expands Dining seamlessly!
   const kitD = 7.25;
@@ -1637,29 +1875,254 @@ function buildEast3Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, altVari
   };
 }
 
-function buildEast4Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing) {
-  if (W < 30.0 || H < 34.0) return null;
-  const rowH = solveAxisFlex(H, [
-    { type: 'other_bedroom', min: 9.5, preferred: 10.75, max: 13.5 },
-    { type: 'living', min: 9.5, preferred: 11.25, max: 14.0 },
-    { type: 'drawing', min: 9.0, preferred: 10.5, max: 13.0 },
-    { type: 'master_bedroom', min: 9.5, preferred: 11.0, max: 13.5 },
+function buildEastSpine3Bhk(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingInner = null) {
+  if (!r.bed3 || !(r.bathBed2 || r.bathCommon) || hasDrawing) return null;
+  const hasWing = Boolean(
+    wingInner &&
+    Math.abs(wingInner.x - (x0 + W)) <= 0.1 &&
+    Math.abs((wingInner.y + wingInner.h) - (y0 + H)) <= 0.1
+  );
+  const stepFt = hasWing ? roundFt(wingInner.w, 3) : 0;
+  if (hasWing && stepFt > 5.0) return null;
+  const sW = roundFt(W + stepFt, 3);
+  if (sW < 33.5 || W < 30.0 || H < 20.5 || H >= 30.5) return null;
+
+  const hS = hasWing
+    ? roundFt(wingInner.h, 3)
+    : roundFt(clamp(H * 0.42, 9.5, Math.min(13.0, H - (hasPooja ? 14.1 : 10.5) - T)), 3);
+  const hN = roundFt(H - hS - T, 3);
+  if (hN < 10.25 || hS < 9.5) return null;
+
+  const kitMin = hasWing ? Math.max(7.25, Math.min(7.5, stepFt + 2.5)) : 7.0;
+  if (kitMin > 7.5) return null;
+  const bathMin = sW >= 35.5 ? 4.35 : 4.22;
+  const bayWidths = solveAxisFlex(sW, [
+    { type: 'master_bedroom', min: 9.0, preferred: 11.75, max: 15.0, noBoost: true },
+    { type: 'attached_bath',  min: bathMin, preferred: 4.75, max: 5.5, noBoost: true },
+    { type: 'attached_bath',  min: bathMin, preferred: 4.75, max: 5.5, noBoost: true },
+    { type: 'other_bedroom',  min: 9.0, preferred: 11.25, max: 15.0, noBoost: true },
+    { type: 'kitchen',        min: kitMin, preferred: 7.25, max: 7.5, noBoost: true },
   ]);
+  if (!bayWidths) return null;
+  const [bM, bBM, bB2, bBed2, bKit] = sliceSpan(x0, sW, bayWidths);
+
+  const yS = roundFt(y0 + hN + T, 3);
+  const bathH = roundFt(clamp(hS - 3.25 - T, 4.25, 8.5), 3);
+  const passS = roundFt(hS - bathH - T, 3);
+  if (bathH < 4.25 || passS < 3.0 || Math.max(bathH, bBM.size) / Math.min(bathH, bBM.size) > 2.15) return null;
+
+  const rooms = [];
+  const wIdxRef = { n: 1 };
+  const passSpanW = roundFt(bBM.size + T + bB2.size, 3);
+
+  // South Spine (W -> E): Master (SW) -> Att Bath M -> Att Bath B2 -> Bed 2 -> Kitchen (SE, <= 7.5 ft!)
+  rooms.push(mkRoom(r.master, bM.start, yS, bM.size, hS));
+  rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, bBM.start, yS, passSpanW, passS));
+  const secondBathE = (r.bathCommon?.required && !r.bathBed2?.required) ? r.bathCommon : (r.bathBed2 || r.bathCommon);
+  rooms.push(mkRoom(r.bathMaster, bBM.start, roundFt(yS + passS + T, 3), bBM.size, bathH));
+  rooms.push(mkRoom(secondBathE, bB2.start, roundFt(yS + passS + T, 3), bB2.size, bathH));
+  rooms.push(mkRoom(r.bed2, bBed2.start, yS, bBed2.size, hS));
+  rooms.push(mkRoom(r.kitchen, bKit.start, yS, bKit.size, hS));
+
+  // North Row (W -> E): Bed 3 (NW) -> Living Hall (N) -> Dining (above Kitchen inside innerRect) -> Living/Pooja (NE East Front!)
+  const b3W = bM.size;
+  if (hN > 14.9) {
+    const b3H = roundFt(Math.min(14.5, hN - 2.65 - T), 3);
+    if (b3H < 8.5) return null;
+    rooms.push(mkRoom(r.bed3, x0, y0, b3W, b3H));
+    rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, x0, roundFt(y0 + b3H + T, 3), b3W, roundFt(hN - b3H - T, 3)));
+  } else {
+    rooms.push(mkRoom(r.bed3, x0, y0, b3W, hN));
+  }
+
+  const eastFrontStripW = roundFt(Math.min(4.25, Math.max(3.75, bKit.size - stepFt - 2.5 - T)), 3);
+  const kitAvailInInner = roundFt((x0 + W) - bKit.start, 3);
+  const livX = roundFt(x0 + b3W + T, 3);
+
+  if (kitAvailInInner < eastFrontStripW + T + 2.65) {
+    // Stepped-forward East SE L-wing: if Dining+Kitchen fit horizontally across yS (when stepFt >= 4.75),
+    // put Master|Baths|Dining|Kitchen in South row and Bed3+Bed2+Living+Pooja in North row so Kitchen<->Dining shares full hS!
+    if (kitAvailInInner < 2.65) {
+      if (!hasWing || H < 23.0) return null;
+      const seEndAlt = roundFt(x0 + W + stepFt, 3);
+      const kitDAlt = 7.25;
+      const kitXAlt = roundFt(seEndAlt - kitDAlt, 3);
+      const southRem = roundFt(kitXAlt - T - x0, 3);
+      const mastMinA = Math.max(9.0, roundFt(southRem * 0.34, 3));
+      const southSpecs = solveAxisFlex(southRem, [
+        { type: 'master_bedroom', min: 9.0, preferred: Math.min(12.5, mastMinA + 0.5), max: 14.5, noBoost: true },
+        { type: 'attached_bath', min: 4.22, preferred: 4.5, max: 5.25, noBoost: true },
+        { type: 'attached_bath', min: 4.22, preferred: 4.5, max: 5.25, noBoost: true },
+        { type: 'dining', min: 7.0, preferred: 9.0, max: 14.5 },
+      ]);
+      if (!southSpecs) return null;
+      const [sM, sBM, sB2, sDin] = sliceSpan(x0, southRem, southSpecs);
+      const bathHAlt = roundFt(clamp(hS - 3.25 - T, 4.25, 8.5), 3);
+      const passSAlt = roundFt(hS - bathHAlt - T, 3);
+      if (bathHAlt < 4.25 || passSAlt < 3.0 || Math.max(bathHAlt, sBM.size) / Math.min(bathHAlt, sBM.size) > 2.15) return null;
+
+      const corrH = roundFt(Math.max(3.25, hN - 14.5 - T), 3);
+      const bedNH = roundFt(hN - corrH - T, 3);
+      const b3Min = 8.8;
+      const b2Min = 8.8;
+      const neLivX = roundFt(x0 + Math.max(b3Min + b2Min + T, sM.size + T + sBM.size + T + sB2.size * 0.5) + T, 3);
+      const maxBedSpan = roundFt(x0 + W * (2 / 3) - 0.1 - x0, 3);
+      const bedSpan = roundFt(Math.min(maxBedSpan, Math.max(b3Min + b2Min + T, sM.size + T + sBM.size + T + sB2.size)), 3);
+      const neLivW = roundFt((x0 + W) - (x0 + bedSpan + T), 3);
+      if (bedNH < 8.0 || bedNH > 14.9 || bedSpan < b3Min + b2Min + T || neLivW < 9.5 || bedSpan / 2 > 14.9) return null;
+
+      const b3WAlt = roundFt((bedSpan - T) / 2, 3);
+      const b2WAlt = roundFt(bedSpan - b3WAlt - T, 3);
+      if (b3WAlt * bedNH < 80 || b2WAlt * bedNH < 80) return null;
+
+      const roomsAlt = [];
+      const wAlt = { n: 1 };
+      const passSpanAlt = roundFt(sBM.size + T + sB2.size, 3);
+      roomsAlt.push(mkRoom(r.master, sM.start, yS, sM.size, hS));
+      roomsAlt.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wAlt.n++, sBM.start, yS, passSpanAlt, passSAlt));
+      roomsAlt.push(mkRoom(r.bathMaster, sBM.start, roundFt(yS + passSAlt + T, 3), sBM.size, bathHAlt));
+      roomsAlt.push(mkRoom(secondBathE, sB2.start, roundFt(yS + passSAlt + T, 3), sB2.size, bathHAlt));
+      roomsAlt.push(mkRoom(r.dining, sDin.start, yS, sDin.size, hS, { mergeGroup: 'dining' }));
+      roomsAlt.push(mkRoom(r.kitchen, kitXAlt, yS, kitDAlt, hS));
+
+      roomsAlt.push(mkRoom(r.bed3, x0, y0, b3WAlt, bedNH));
+      roomsAlt.push(mkRoom(r.bed2, roundFt(x0 + b3WAlt + T, 3), y0, b2WAlt, bedNH));
+      roomsAlt.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wAlt.n++, x0, roundFt(y0 + bedNH + T, 3), bedSpan, corrH));
+      const livNeX = roundFt(x0 + bedSpan + T, 3);
+      if (hasPooja) {
+        const pRngA = getRoomWidthRange('pooja', plotWidth);
+        const pWA = roundFt(clamp(4.25, 4.0, Math.min(pRngA.max, neLivW - 2.75 - T)), 3);
+        const pHA = roundFt(clamp(4.5, 4.0, Math.min(5.0, hN - 7.0 - T)), 3);
+        const remWA = roundFt(neLivW - pWA - T, 3);
+        const remHA = roundFt(hN - pHA - T, 3);
+        if (remWA < 2.75 || remHA < 6.5) return null;
+        roomsAlt.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wAlt.n++, livNeX, y0, remWA, pHA));
+        roomsAlt.push(mkRoom(r.pooja, roundFt(livNeX + remWA + T, 3), y0, pWA, pHA));
+        pushSplitHorizontal(roomsAlt, r.living, 'living', livNeX, roundFt(y0 + pHA + T, 3), neLivW, remHA, wAlt);
+      } else {
+        pushSplitHorizontal(roomsAlt, r.living, 'living', livNeX, y0, neLivW, hN, wAlt);
+      }
+      return {
+        rooms: roomsAlt,
+        strategyId: 'E_SPINE_3BHK',
+        strategyLabel: 'East Vastu Spine 3BHK (Open Hall · Dual Att. Baths)',
+        preferredEntryRoomIds: [r.living.id],
+      };
+    }
+    const dinMinW = hasPooja ? 7.75 : 7.25;
+    const dinW = roundFt(clamp(Math.max(dinMinW, kitAvailInInner + 3.5), dinMinW, 10.5), 3);
+    const dinX = roundFt((x0 + W) - dinW, 3);
+    const livW = roundFt(dinX - T - livX, 3);
+    if (livW < 7.25) return null;
+    const pHSpine = hasPooja ? 4.0 : 0;
+    const dinH = roundFt(clamp(hN * 0.45, 6.25, Math.min(7.5, hasPooja ? hN - pHSpine - T - 2.65 - T : hN - 4.0 - T)), 3);
+    const aboveDinH = roundFt(hN - dinH - T, 3);
+    const entryW = roundFt(clamp(3.6, 3.25, dinW - (hasPooja ? 4.0 + T : 0)), 3);
+    if (dinH < 6.25 || aboveDinH < (hasPooja ? pHSpine + T + 2.65 : 3.5) || entryW < 3.25) return null;
+    const entryX = roundFt((x0 + W) - entryW, 3);
+    const aboveDinLeftW = roundFt(entryX - T - dinX, 3);
+    rooms.push(mkRoom(r.living, livX, y0, livW, hN, { mergeGroup: 'living' }));
+    if (hasPooja) {
+      const pW = Math.min(4.25, aboveDinLeftW);
+      if (pW < 4.0 || (dinX + aboveDinLeftW * 0.5) < x0 + W * (2 / 3) - 0.1) return null;
+      const underPoojaH = roundFt(aboveDinH - pHSpine - T, 3);
+      if (underPoojaH < 2.65) return null;
+      const remTopLeft = roundFt(aboveDinLeftW - pW - T, 3);
+      if (remTopLeft >= 1.5) {
+        rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, dinX, y0, remTopLeft, pHSpine));
+        rooms.push(mkRoom(r.pooja, roundFt(dinX + remTopLeft + T, 3), y0, pW, pHSpine));
+      } else {
+        rooms.push(mkRoom(r.pooja, dinX, y0, aboveDinLeftW, pHSpine));
+      }
+      rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, dinX, roundFt(y0 + pHSpine + T, 3), roundFt(entryX - T - dinX, 3), underPoojaH));
+    } else if (aboveDinLeftW >= 1.5) {
+      rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, dinX, y0, aboveDinLeftW, aboveDinH));
+    } else {
+      return null;
+    }
+    rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, entryX, y0, entryW, aboveDinH));
+    rooms.push(mkRoom(r.dining, dinX, roundFt(y0 + aboveDinH + T, 3), dinW, dinH, { mergeGroup: 'dining' }));
+    return {
+      rooms,
+      strategyId: 'E_SPINE_3BHK',
+      strategyLabel: 'East Vastu Spine 3BHK (Open Hall · Dual Att. Baths)',
+      preferredEntryRoomIds: [r.living.id],
+    };
+  }
+
+  const dinW = roundFt(clamp(7.5, 7.0, Math.min(10.5, (x0 + W) - eastFrontStripW - T - (x0 + b3W + T) - 7.5 - T)), 3);
+  const dinX = roundFt((x0 + W) - eastFrontStripW - T - dinW, 3);
+  const livW = roundFt(dinX - T - livX, 3);
+  const dinKitOv = roundFt(Math.min(dinX + dinW, x0 + W) - Math.max(dinX, bKit.start), 3);
+  if (dinW < 7.0 || livW < 7.25 || dinKitOv < 2.75) return null;
+
+  const pHSpine = hasPooja ? roundFt(clamp(4.25, 4.0, Math.min(5.0, hN - 4.25 - T)), 3) : 0;
+  const maxDinSpineH = hasPooja ? Math.min(8.75, roundFt(hN - pHSpine - T - 2.65 - T, 3)) : Math.min(hN, 8.75);
+  if (hasPooja && maxDinSpineH < 6.4) return null;
+  const dinH = roundFt(clamp(hN * 0.65, 6.4, maxDinSpineH), 3);
+  const aboveDinH = roundFt(hN - dinH - T, 3);
+  if (aboveDinH >= 2.0) {
+    rooms.push(mkRoom(r.living, livX, y0, livW, hN, { mergeGroup: 'living' }));
+    rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, dinX, y0, dinW, aboveDinH));
+    rooms.push(mkRoom(r.dining, dinX, roundFt(y0 + aboveDinH + T, 3), dinW, dinH, { mergeGroup: 'dining' }));
+  } else {
+    rooms.push(mkRoom(r.living, livX, y0, livW, hN, { mergeGroup: 'living' }));
+    rooms.push(mkRoom(r.dining, dinX, y0, dinW, hN, { mergeGroup: 'dining' }));
+  }
+
+  const neX = roundFt((x0 + W) - eastFrontStripW, 3);
+  if (hasPooja) {
+    const entryLivH = roundFt(hN - pHSpine - T, 3);
+    if (entryLivH < 4.0 || aboveDinH < pHSpine + T + 2.65) return null;
+    rooms.push(mkRoom(r.pooja, neX, y0, eastFrontStripW, pHSpine));
+    rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, neX, roundFt(y0 + pHSpine + T, 3), eastFrontStripW, entryLivH));
+  } else {
+    rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, neX, y0, eastFrontStripW, hN));
+  }
+
+  return {
+    rooms,
+    strategyId: 'E_SPINE_3BHK',
+    strategyLabel: 'East Vastu Spine 3BHK (Open Hall · Dual Att. Baths)',
+    preferredEntryRoomIds: [r.living.id],
+  };
+}
+
+function buildEast4Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingInner = null) {
+  const hasWing = Boolean(wingInner && Math.abs(wingInner.x - (x0 + W)) <= 0.1 && Math.abs((wingInner.y + wingInner.h) - (y0 + H)) <= 0.1);
+  if (W < (hasWing ? 26.5 : 29.0) || H < 34.0) return null;
+  const rowH = hasWing
+    ? (() => {
+        const rest = solveAxisFlex(roundFt(H - wingInner.h - T, 3), [
+          { type: 'other_bedroom', min: 9.5, preferred: 10.75, max: 13.5 },
+          { type: 'living', min: 9.5, preferred: 11.25, max: 14.0 },
+          { type: 'drawing', min: 9.0, preferred: 10.5, max: 13.0 },
+        ]);
+        return rest ? [rest[0], rest[1], rest[2], wingInner.h] : null;
+      })()
+    : solveAxisFlex(H, [
+        { type: 'other_bedroom', min: 9.5, preferred: 10.75, max: 13.5 },
+        { type: 'living', min: 9.5, preferred: 11.25, max: 14.0 },
+        { type: 'drawing', min: 9.0, preferred: 10.5, max: 13.0 },
+        { type: 'master_bedroom', min: 9.5, preferred: 11.0, max: 13.5 },
+      ]);
   if (!rowH) return null;
   const [r0, r1, r2, r3] = sliceSpan(y0, H, rowH);
 
+  const cRMin4E = hasWing ? 8.0 : 10.35;
   const colW = solveAxisFlex(W, [
-    { type: 'master_bedroom', min: 10.0, preferred: 14.0, max: 16.0 },
-    { type: 'dining', min: 9.0, preferred: 10.5, max: 14.0 },
-    { type: 'living', min: 9.5, preferred: 11.5, max: 15.0 },
+    { type: 'master_bedroom', min: W < 29.0 ? 9.25 : 10.0, preferred: 14.0, max: 14.9, noBoost: true },
+    { type: 'dining', min: W < 29.0 ? 8.25 : 9.0, preferred: 10.5, max: 14.0 },
+    { type: 'living', min: cRMin4E, preferred: 11.5, max: 15.0 },
   ]);
   if (!colW) return null;
   const [cL, cC, cR] = sliceSpan(x0, W, colW);
 
   const kitD = 7.25;
-  const kitX = roundFt((x0 + W) - kitD, 3);
+  const seEndX = hasWing ? roundFt(wingInner.x + wingInner.w, 3) : roundFt(x0 + W, 3);
+  const kitX = roundFt(seEndX - kitD, 3);
   const dinWTotal = roundFt(kitX - T - cC.start, 3);
-  if (dinWTotal < 7.0 || dinWTotal / r3.size > 2.2) return null;
+  if (dinWTotal < 7.0) return null;
 
   const rooms = [];
   const pIdxRef = { n: 1 };
@@ -1673,8 +2136,28 @@ function buildEast4Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing) {
 
   rooms.push(mkRoom(r.living, cC.start, r0.start, cC.size, r0.size, { mergeGroup: 'living' }));
   rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, cC.start, r1.start, cC.size, r1.size));
-  rooms.push(mkRoom(r.utility, cC.start, r2.start, cC.size, r2.size));
-  rooms.push(mkRoom(r.dining, cC.start, r3.start, dinWTotal, r3.size, { mergeGroup: 'dining' }));
+  const maxDinW4 = roundFt(r3.size * 2.15, 3);
+  const wantUtil4 = Boolean(r.utility && !_activeAiPrefs?.disableUtility);
+  const splitUtilToR3 = wantUtil4 && dinWTotal - 4.5 - T >= 7.0;
+  const splitLivToR3 = !splitUtilToR3 && dinWTotal > maxDinW4 && dinWTotal - 2.75 - T >= 7.0;
+  rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, cC.start, r2.start, cC.size, r2.size));
+  if (splitUtilToR3) {
+    const minU4 = Math.max(4.5, dinWTotal - maxDinW4 - T);
+    const utilW = roundFt(clamp(minU4, 4.5, Math.min(8.0, dinWTotal - 7.0 - T)), 3);
+    const dinRemW = roundFt(dinWTotal - utilW - T, 3);
+    if (dinRemW / r3.size > 2.25) return null;
+    rooms.push(mkRoom(r.utility, cC.start, r3.start, utilW, r3.size));
+    rooms.push(mkRoom(r.dining, roundFt(cC.start + utilW + T, 3), r3.start, dinRemW, r3.size, { mergeGroup: 'dining' }));
+  } else if (splitLivToR3) {
+    const livStripW4 = roundFt(clamp(dinWTotal - maxDinW4 - T, 2.75, cC.size), 3);
+    const dinRemW = roundFt(dinWTotal - livStripW4 - T, 3);
+    if (dinRemW / r3.size > 2.25) return null;
+    rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, cC.start, r3.start, livStripW4, r3.size));
+    rooms.push(mkRoom(r.dining, roundFt(cC.start + livStripW4 + T, 3), r3.start, dinRemW, r3.size, { mergeGroup: 'dining' }));
+  } else {
+    if (dinWTotal / r3.size > 2.25) return null;
+    rooms.push(mkRoom(r.dining, cC.start, r3.start, dinWTotal, r3.size, { mergeGroup: 'dining' }));
+  }
 
   if (hasPooja) {
     placeNePoojaWithLiving(rooms, r.pooja, r.living, cR.start, r0.start, cR.size, r0.size, plotWidth, wIdxRef, 'living');
@@ -1683,7 +2166,7 @@ function buildEast4Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing) {
   }
   rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, cR.start, r1.start, cR.size, r1.size));
   if (hasDrawing) rooms.push(mkRoom(r.drawing, cR.start, r2.start, cR.size, r2.size));
-  else rooms.push(mkMergedWing(r.dining.id, 'dining', r.dining.name, 'dining', 0, wIdxRef.n++, cR.start, r2.start, cR.size, r2.size));
+  else rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, cR.start, r2.start, cR.size, r2.size));
   rooms.push(mkRoom(r.kitchen, kitX, r3.start, kitD, r3.size));
 
   return {
@@ -1720,7 +2203,7 @@ function buildWestSpine(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
   const sX0 = hasWing ? wingInner.x : x0;
   const sW = roundFt(W + stepFt, 3);
 
-  if (hasDrawing && W < 35.0) return null;
+  if (hasDrawing && W < 30.0) return null;
   if (sW < 33.5 || W < 30.0 || H < 20.5) return null;
 
   // South row width: locked to frontWingInnerRect height on Option 3 L-shape; else up to 14 ft (Master & Bed 2 up to 14×16!)
@@ -1732,21 +2215,22 @@ function buildWestSpine(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
 
   // 5 bays along E–W South chain depth sW (4 internal walls = 1.5 ft):
   //   Master | Att. Bath (M) | Att. Bath (B2) | Bedroom 2 | Kitchen (SE, strictly <= 7.5 ft!)
-  const mMin = Math.max(sW >= 36.0 ? 10.0 : (sW >= 35.0 ? 9.5 : 9.0), hasDrawing ? 8.6 + stepFt : 6.0 + stepFt);
-  const bathSpineMin = sW >= 35.5 ? 4.35 : 4.22;
+  const mMin = Math.max(sW >= 38.0 ? 10.0 : (sW >= 35.0 ? 9.5 : 9.0), 5.0 + stepFt);
+  const bathSpineMin = (sW >= 38.0 || (!r.bed3 && sW >= 35.5)) ? 4.35 : 4.22;
+  const kitMinW = (r.bed3 && hasPooja) ? (sW < 38.0 ? 6.75 : 7.125) : 6.5;
   const bayWidths = solveAxisFlex(sW, [
     { type: 'master_bedroom', min: mMin, preferred: 12.75, max: 15.0, noBoost: true },
     { type: 'attached_bath',  min: bathSpineMin, preferred: 4.85, max: 5.5, noBoost: true },
     { type: 'attached_bath',  min: bathSpineMin, preferred: 4.85, max: 5.5, noBoost: true },
-    { type: 'other_bedroom',  min: 9.0, preferred: 12.25, max: 15.0, noBoost: true },
-    { type: 'kitchen',        min: 6.5, preferred: 7.25, max: 7.5, noBoost: true },
+    { type: 'other_bedroom',  min: sW < 38.0 ? 8.75 : 9.0, preferred: 12.25, max: 15.0, noBoost: true },
+    { type: 'kitchen',        min: kitMinW, preferred: 7.25, max: 7.5, noBoost: true },
   ]);
   if (!bayWidths) return null;
   const [bM, bBM, bB2, bBed2, bKit] = sliceSpan(sX0, sW, bayWidths);
-  if (!r.bathBed2) return null;
+  if (!(r.bathBed2 || r.bathCommon)) return null;
   // North Living portion inside innerRect must fit seating cleanly
   const livBaseW = roundFt((bM.start + bM.size) - x0, 3);
-  if (livBaseW < 6.0) return null;
+  if (livBaseW < 5.0) return null;
 
   const yS = roundFt(y0 + hN + T, 3);
   const rooms = [];
@@ -1761,20 +2245,27 @@ function buildWestSpine(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
   rooms.push(mkRoom(r.master, bM.start, yS, bM.size, hS));
   const passSpanW = roundFt(bBM.size + T + bB2.size, 3);
   rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, bBM.start, yS, passSpanW, passS));
+  const secondBathW = (r.bathCommon?.required && !r.bathBed2?.required) ? r.bathCommon : (r.bathBed2 || r.bathCommon);
   rooms.push(mkRoom(r.bathMaster, bBM.start, roundFt(yS + passS + T, 3), bBM.size, bathH));
-  rooms.push(mkRoom(r.bathBed2, bB2.start, roundFt(yS + passS + T, 3), bB2.size, bathH));
+  rooms.push(mkRoom(secondBathW, bB2.start, roundFt(yS + passS + T, 3), bB2.size, bathH));
   rooms.push(mkRoom(r.bed2, bBed2.start, yS, bBed2.size, hS));
   rooms.push(mkRoom(r.kitchen, bKit.start, yS, bKit.size, hS));
 
   // === NORTH (LEFT) PUBLIC ZONE: ZERO Common Bath, ONE clean open hall ===
   const frontRec = hasDrawing ? r.drawing : r.living;
+  const frontNorthSpan = roundFt((bB2.start + bB2.size) - x0, 3);
   if (hasDrawing) {
-    if (livBaseW < 8.5) return null;
-    rooms.push(mkRoom(r.drawing, x0, y0, livBaseW, hN));
-    rooms.push(mkRoom(r.living, bBM.start, y0, passSpanW, hN, { mergeGroup: 'living' }));
+    let drawW = livBaseW;
+    let livFrontW = passSpanW;
+    if (drawW < 7.5 || drawW > 9.0 || livFrontW < 7.5) {
+      drawW = roundFt(clamp(frontNorthSpan * 0.5, 7.5, Math.min(9.0, frontNorthSpan - 7.5 - T)), 3);
+      livFrontW = roundFt(frontNorthSpan - drawW - T, 3);
+    }
+    if (drawW < 7.5 || livFrontW < 7.5) return null;
+    rooms.push(mkRoom(r.drawing, x0, y0, drawW, hN));
+    rooms.push(mkRoom(r.living, roundFt(x0 + drawW + T, 3), y0, livFrontW, hN, { mergeGroup: 'living' }));
   } else {
-    const livSpanW = roundFt(livBaseW + T + passSpanW, 3);
-    rooms.push(mkRoom(r.living, x0, y0, livSpanW, hN, { mergeGroup: 'living' }));
+    rooms.push(mkRoom(r.living, x0, y0, frontNorthSpan, hN, { mergeGroup: 'living' }));
   }
 
   const pH = hasPooja ? roundFt(clamp(4.75, 4.0, Math.min(5.25, hN - 7.0 - T)), 3) : 0;
@@ -1791,15 +2282,15 @@ function buildWestSpine(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
       rooms.push(mkRoom(r.pooja, roundFt(bKit.start + passLeftW + T, 3), y0, pW, pH));
       return true;
     }
-    if (bKit.size <= pRng.max + 0.05) {
+    if (!r.bed3) {
+      // On 2BHK West Spine, Living wing sits immediately West of Pooja (zero Bed 3 wall block),
+      // so spanning bKit.size (6.5–7.25 ft) keeps Pooja cleanly connected without pinching < 2.75 ft arch!
       rooms.push(mkRoom(r.pooja, bKit.start, y0, bKit.size, pH));
       return true;
     }
-    const pW = r.bed3 && roundFt(bKit.size - 4.0 - T, 3) >= 2.15
-      ? 4.0
-      : roundFt(clamp(4.5, 4.0, pRng.max), 3);
+    const pW = roundFt(clamp(4.0, 4.0, Math.min(pRng.max, bKit.size - 2.15 - T)), 3);
     const passLeftW = roundFt(bKit.size - pW - T, 3);
-    if (passLeftW < 1.2) return false;
+    if (passLeftW < 2.15) return false;
     rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, bKit.start, y0, passLeftW, pH));
     rooms.push(mkRoom(r.pooja, roundFt(bKit.start + passLeftW + T, 3), y0, pW, pH));
     return true;
@@ -1809,10 +2300,11 @@ function buildWestSpine(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
     const pStripH = 3.5;
     const rawB3H = roundFt(hN - pStripH - T, 3);
     if (rawB3H < 8.5) return null;
-    if (rawB3H > 15.5 + 4.0 + T) {
-      const b3H = 15.5;
+    if (rawB3H > 14.9) {
+      const b3H = roundFt(clamp(rawB3H - 2.65 - T, 8.5, 14.5), 3);
       const topH = roundFt(rawB3H - b3H - T, 3);
-      rooms.push(mkRoom(r.utility, bBed2.start, y0, bBed2.size, topH));
+      if (topH < 1.5 || b3H > 14.9) return null;
+      rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, bBed2.start, y0, bBed2.size, topH));
       rooms.push(mkRoom(r.bed3, bBed2.start, roundFt(y0 + topH + T, 3), bBed2.size, b3H));
     } else {
       rooms.push(mkRoom(r.bed3, bBed2.start, y0, bBed2.size, rawB3H));
@@ -1821,18 +2313,20 @@ function buildWestSpine(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingIn
 
     if (hasPooja) {
       if (!placeSpinePooja()) return null;
-      const dinH3 = Math.min(openEastH, 13.5);
+      const canRearLiv = openEastH - 3.0 - T >= 6.85;
+      const dinH3 = canRearLiv ? roundFt(clamp(openEastH - 3.0 - T, 6.85, 8.75), 3) : Math.min(openEastH, 13.5);
       const midH3 = roundFt(openEastH - dinH3 - T, 3);
-      if (midH3 >= 1.2) {
+      if (midH3 >= 3.0 || (midH3 >= 1.2 && !canRearLiv)) {
         rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, bKit.start, roundFt(y0 + pH + T, 3), bKit.size, midH3));
         rooms.push(mkRoom(r.dining, bKit.start, roundFt(y0 + hN - dinH3, 3), bKit.size, dinH3, { mergeGroup: 'dining' }));
       } else {
         rooms.push(mkRoom(r.dining, bKit.start, roundFt(y0 + pH + T, 3), bKit.size, openEastH, { mergeGroup: 'dining' }));
       }
     } else {
-      const dinH3 = Math.min(hN, 13.5);
+      const canRearLivNoP = hN - 3.0 - T >= 6.85;
+      const dinH3 = canRearLivNoP ? roundFt(clamp(hN - 3.0 - T, 6.85, 9.0), 3) : Math.min(hN, 13.5);
       const topH3 = roundFt(hN - dinH3 - T, 3);
-      if (topH3 >= 1.2) {
+      if (topH3 >= 3.0 || (topH3 >= 1.2 && !canRearLivNoP)) {
         rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, bKit.start, y0, bKit.size, topH3));
         rooms.push(mkRoom(r.dining, bKit.start, roundFt(y0 + hN - dinH3, 3), bKit.size, dinH3, { mergeGroup: 'dining' }));
       } else {
@@ -1937,7 +2431,7 @@ function buildWestCompactSpine(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing,
   const stepFt = hasWing ? roundFt(x0 - wingInner.x, 3) : 0;
   const sX0 = hasWing ? wingInner.x : x0;
   const sW = roundFt(W + stepFt, 3);
-  if (sW < 29.0 || W < 25.5 || W >= 36.0 || H < 18.0) return null;
+  if (sW < 29.0 || W < 25.5 || (W >= 36.0 && H >= 20.5) || H < 18.0) return null;
 
   // Row split: hS locked to frontWingInnerRect height on Option 3/L-shape (now >= 10–12 ft on 32+ ft plots!).
   const hS = hasWing
@@ -1997,14 +2491,25 @@ function buildWestCompactSpine(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing,
   if (livW < 7.5 || minB2Main < 9.0) return null;
   if (hasPooja && (poojaX + poojaW / 2) < x0 + W * 0.20) return null;
 
-  // Cap Bedroom 2 height strictly <= 15.0 ft (using <= 13.5 ft when hN > 15.0 so Living strip >= 1.5 ft, zero slivers!)
-  const b2MainH = hN > 15.0 ? Math.min(13.5, roundFt(hN - 1.5 - T, 3)) : hN;
-  const b2ExcessH = roundFt(hN - b2MainH - (hN > 15.0 ? T : 0), 3);
-  const useB2Cap = b2ExcessH >= 1.5;
+  // Cap Bedroom 2 height strictly <= 15.0 ft (using <= 14.5 ft when hN > 15.0 so Living strip >= 1.5 ft)
+  // while keeping Att. Bath 2 strictly OUTSIDE NE (y >= y0 + H/3 + 0.05)!
+  const useB2Cap = hN > 15.0;
+  const pHCheck = hasPooja ? roundFt(clamp(4.6, 4.0, Math.min(5.0, hN - 3.25 - T)), 3) : 0;
+  const topLivNeededForPooja = hasPooja ? roundFt(pHCheck + T + 2.65, 3) : 1.5;
+  const putCapStripOnTop = useB2Cap && (!hasPooja || hN - 10.5 - T >= topLivNeededForPooja);
+  const b2TopStripH = putCapStripOnTop ? roundFt(Math.max(hasPooja ? topLivNeededForPooja : 1.5, hN - 14.5 - T), 3) : 0;
+  const b2MainH = useB2Cap
+    ? (putCapStripOnTop ? roundFt(hN - b2TopStripH - T, 3) : Math.min(14.5, roundFt(hN - 1.5 - T, 3)))
+    : hN;
+  const b2ExcessH = putCapStripOnTop ? b2TopStripH : roundFt(hN - b2MainH - (useB2Cap ? T : 0), 3);
+  const b2StartY = putCapStripOnTop ? roundFt(y0 + b2TopStripH + T, 3) : y0;
   const finalB2H = useB2Cap ? b2MainH : hN;
-  const b2AlcoveH = roundFt(finalB2H - bb2H_rear - T, 3);
-  if (b2AlcoveH < 3.5) return null;
-  const b2MainArea = b2MainW * finalB2H + bathNW_rear * b2AlcoveH;
+  // Pin Att. Bath 2 flush at the BOTTOM of North row when capped so it NEVER creeps upward into NE 1/3!
+  const b2AlcoveH = useB2Cap && !putCapStripOnTop
+    ? roundFt(hN - bb2H_rear - T, 3)
+    : roundFt(finalB2H - bb2H_rear - T, 3);
+  if (b2AlcoveH < 3.5 || (useB2Cap && !putCapStripOnTop && b2AlcoveH > 14.9)) return null;
+  const b2MainArea = b2MainW * finalB2H + bathNW_rear * Math.min(b2AlcoveH, finalB2H);
 
   // Keep Dining compact & strictly smaller than Bed 2 (never stealing from Master Bed!)
   const yS = roundFt(y0 + hN + T, 3);
@@ -2021,7 +2526,7 @@ function buildWestCompactSpine(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing,
   const wIdxRef = { n: 1 };
 
   // === NORTH ROW ===
-  rooms.push(mkRoom(r.living, x0, y0, livW, hN, { mergeGroup: 'living' }));
+  pushSplitHorizontal(rooms, r.living, 'living', x0, y0, livW, hN, wIdxRef);
 
   if (hasPooja) {
     const pH = roundFt(clamp(4.6, 4.0, Math.min(5.0, hN - 3.25 - T)), 3);
@@ -2033,12 +2538,17 @@ function buildWestCompactSpine(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing,
 
   // Bedroom 2 (sharing front wall with Pooja) + Att. Bath 2 tucked on OPPOSITE (East-South rear) wall above Kitchen!
   const b2BathX = roundFt(b2StartX + b2MainW + T, 3);
-  const b2BathY = roundFt(y0 + b2AlcoveH + T, 3);
-  rooms.push(mkRoom(r.bed2, b2StartX, y0, b2MainW, finalB2H, { mergeGroup: 'bed_2' }));
-  rooms.push(mkMergedWing(r.bed2.id, 'other_bedroom', r.bed2.name, 'bed_2', 0, wIdxRef.n++, b2BathX, y0, bathNW_rear, b2AlcoveH));
+  const b2BathY = useB2Cap ? roundFt(y0 + hN - bb2H_rear, 3) : roundFt(y0 + b2AlcoveH + T, 3);
+  if (H >= 20.5 && b2BathY < y0 + H / 3 + 0.04) return null;
+  rooms.push(mkRoom(r.bed2, b2StartX, b2StartY, b2MainW, finalB2H, { mergeGroup: 'bed_2' }));
+  rooms.push(mkMergedWing(r.bed2.id, 'other_bedroom', r.bed2.name, 'bed_2', 0, wIdxRef.n++, b2BathX, b2StartY, bathNW_rear, putCapStripOnTop ? roundFt(finalB2H - bb2H_rear - T, 3) : b2AlcoveH));
   rooms.push(mkRoom(r.bathBed2, b2BathX, b2BathY, bathNW_rear, bb2H_rear));
   if (useB2Cap) {
-    rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, b2StartX, roundFt(y0 + finalB2H + T, 3), b2TotalW, b2ExcessH));
+    if (putCapStripOnTop) {
+      rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, b2StartX, y0, b2TotalW, b2TopStripH));
+    } else {
+      rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, b2StartX, roundFt(y0 + finalB2H + T, 3), b2MainW, b2ExcessH));
+    }
   }
 
   // === SOUTH ROW ===
@@ -2046,7 +2556,20 @@ function buildWestCompactSpine(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing,
   rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, sX1, yS, bathSW, mastWingH));
   rooms.push(mkRoom(r.bathMaster, sX1, roundFt(yS + mastWingH + T, 3), bathSW, abH));
 
-  if (placeDinStrip) {
+  const maxDinW_CS = roundFt(finalDinH * 2.15, 3);
+  const splitDinCS = dinColW > maxDinW_CS && dinColW - 2.75 - T >= 6.5 && (placeDinStrip || mastWingH >= 2.0);
+  if (splitDinCS) {
+    const leftExtraW = roundFt(clamp(dinColW - Math.min(12.0, maxDinW_CS) - T, 2.75, Math.max(2.75, dinColW - 6.5 - T)), 3);
+    const dinActualW = roundFt(dinColW - leftExtraW - T, 3);
+    if (placeDinStrip) {
+      rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, sX2, yS, dinColW, dinTopStripH));
+      rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, sX2, roundFt(yS + dinTopStripH + T, 3), leftExtraW, finalDinH));
+      rooms.push(mkRoom(r.dining, roundFt(sX2 + leftExtraW + T, 3), roundFt(yS + dinTopStripH + T, 3), dinActualW, finalDinH));
+    } else {
+      rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, sX2, yS, leftExtraW, hS));
+      rooms.push(mkRoom(r.dining, roundFt(sX2 + leftExtraW + T, 3), yS, dinActualW, hS));
+    }
+  } else if (placeDinStrip) {
     rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, sX2, yS, dinColW, dinTopStripH));
     rooms.push(mkRoom(r.dining, sX2, roundFt(yS + dinTopStripH + T, 3), dinColW, finalDinH));
   } else {
@@ -2068,8 +2591,8 @@ function buildWest2Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing) {
   if (W < 25.5 || W > 40.0 || H < 18.0 || H >= 32.0) return null;
 
   // Compact fallback with Kitchen STRICTLY <= 7.5 ft and Bed 2 >= Dining whenever feasible!
-  const hN = hasPooja && H >= 21.5
-    ? roundFt(clamp(H * 0.54, 12.0, 13.0), 3)
+  const hN = hasPooja && H >= 20.5
+    ? roundFt(clamp(H * 0.55, 11.625, 13.0), 3)
     : roundFt(clamp(H * 0.50, 9.0, 14.0), 3);
   const hS = roundFt(H - hN - T, 3);
   if (hS < 8.75) return null;
@@ -2104,10 +2627,10 @@ function buildWest2Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing) {
   rooms.push(mkPassage(0, pIdxRef.n++, x1c, roundFt(y0 + hN + T, 3), cBath, pH2));
   rooms.push(mkRoom(r.bathMaster, x1c, roundFt(y0 + hN + T + pH2 + T, 3), cBath, abH));
 
-  if (hasPooja && hN >= 12.0) {
+  if (hasPooja && hN >= 11.55) {
     const pStripH = 3.0;
     const b2H = roundFt(hN - pStripH - T, 3);
-    if (b2H < 8.3) return null;
+    if (b2H < 8.15) return null;
     rooms.push(mkRoom(r.bed2, x2c, y0, cM, b2H));
     rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, x2c, roundFt(y0 + b2H + T, 3), cM, pStripH));
 
@@ -2119,7 +2642,7 @@ function buildWest2Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing) {
     const pH = roundFt(clamp(4.75, 4.0, Math.min(5.25, b2H)), 3);
     const remE = roundFt(cE - pW - T, 3);
     const remH = roundFt(hN - pH - T, 3);
-    if (remE >= 3.0) {
+    if (remE >= 2.75) {
       rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, x3c, y0, remE, pH));
       rooms.push(mkRoom(r.pooja, roundFt(x3c + remE + T, 3), y0, pW, pH));
     } else {
@@ -2164,7 +2687,7 @@ function buildWest2Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing) {
 }
 
 function buildWest3Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, altVariant = false, wingInner = null) {
-  if (W < 27.5 || H < 29.5) return null;
+  if (W < 26.25 || H < (r.bed3 ? 29.5 : 27.5)) return null;
 
   const hasWing = Boolean(
     wingInner &&
@@ -2178,31 +2701,36 @@ function buildWest3Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, altVari
   const livW = getRoomWidthRange('living', plotWidth);
   const drawW = getRoomWidthRange('drawing', plotWidth);
 
-  const r0Min = r.bed3 ? 12.25 : Math.max(bed2W.min, 9.0);
+  const tightW2 = !r.bed3 && H < 29.5;
+  const compactWing3W = hasWing && r.bed3 && (H - wingInner.h - T < 22.0);
+  const r0Min = r.bed3 ? (compactWing3W ? 11.75 : 12.25) : (tightW2 ? 8.75 : Math.max(bed2W.min, 9.0));
   const r0Pref = r.bed3 ? 13.0 : Math.max(bed2W.preferred, 10.5) + 0.5;
+  const r1MinW3 = (tightW2 || compactWing3W) ? 8.5 : Math.max(livW.min, 9.75);
+  const r2MinW3 = tightW2 ? 9.0 : Math.max(mastW.min, 9.5);
   const r0CapW = 14.9;
   const r2CapW = 14.9;
   let rowHeights = null;
   if (hasWing) {
     const rest = solveAxisFlex(roundFt(H - wingInner.h - T, 3), [
       { type: 'other_bedroom', min: r0Min, preferred: Math.min(r0Pref, r0CapW), max: r0CapW, noBoost: true },
-      { type: 'living', min: Math.max(livW.min, 9.75), preferred: hasDrawing ? drawW.preferred : Math.max(livW.preferred, 11.0), max: 17.5 },
+      { type: 'living', min: r1MinW3, preferred: hasDrawing ? drawW.preferred : Math.max(livW.preferred, 11.0), max: 17.5 },
     ]);
     if (rest) rowHeights = [rest[0], rest[1], wingInner.h];
   } else {
     rowHeights = solveAxisFlex(H, [
       { type: 'other_bedroom', min: r0Min, preferred: Math.min(r0Pref, r0CapW), max: r0CapW, noBoost: true },
-      { type: 'living', min: Math.max(livW.min, 9.75), preferred: hasDrawing ? drawW.preferred : Math.max(livW.preferred, 11.0), max: 17.5 },
-      { type: 'master_bedroom', min: Math.max(mastW.min, 9.5), preferred: Math.min(Math.max(mastW.preferred, 11.5), r2CapW), max: r2CapW, noBoost: true },
+      { type: 'living', min: r1MinW3, preferred: hasDrawing ? drawW.preferred : Math.max(livW.preferred, 11.0), max: 17.5 },
+      { type: 'master_bedroom', min: r2MinW3, preferred: Math.min(Math.max(mastW.preferred, 11.5), r2CapW), max: r2CapW, noBoost: true },
     ]);
   }
   if (!rowHeights) return null;
   const [r0, r1, r2] = sliceSpan(y0, H, rowHeights);
 
   // East rear column cR locked strictly to 6.75–7.5 ft so Kitchen depth <= 7.5 ft with ZERO waste strip!
-  const cLMax = hasWing ? Math.max(10.0, roundFt(14.9 - stepFt, 2)) : 14.9;
+  const cLMax = hasWing ? Math.max(9.0, roundFt(14.9 - stepFt, 2)) : 14.9;
+  const cLMinW3 = Math.min(W < 27.5 ? 9.25 : 9.5, cLMax);
   const colWidths = solveAxisFlex(W, [
-    { type: 'master_bedroom', min: 9.5, preferred: Math.min(13.5, cLMax), max: cLMax, noBoost: true },
+    { type: 'master_bedroom', min: cLMinW3, preferred: Math.min(13.5, cLMax), max: cLMax, noBoost: true },
     { type: 'dining', min: 8.5, preferred: 11.5, max: 20.0 },
     { type: 'kitchen', min: 6.75, preferred: 7.25, max: 7.5, noBoost: true },
   ]);
@@ -2221,6 +2749,7 @@ function buildWest3Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, altVari
   } else {
     rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, cL.start, r1.start, cL.size, r1.size));
   }
+  if (hasWing && roundFt(cL.size + stepFt, 3) > 14.9) return null;
   rooms.push(mkRoom(r.master, hasWing ? wingInner.x : cL.start, r2.start, roundFt(cL.size + stepFt, 3), r2.size));
 
   // CENTER: N=Bed3 (capped <= 14.5)+Passage OR Living wing | C=Living Hall | S=Bigger Baths (<= 8 ft each) + Pass
@@ -2269,7 +2798,15 @@ function buildWest3Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, altVari
   } else {
     rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, cR.start, r0.start, cR.size, r0.size));
   }
-  rooms.push(mkRoom(r.dining, cR.start, r1.start, cR.size, r1.size));
+  const maxDinH3W = roundFt(cR.size * 2.1, 3);
+  if (r1.size > maxDinH3W && r1.size - 2.65 - T >= 6.5) {
+    const dinH3W = roundFt(Math.min(maxDinH3W, r1.size - 2.65 - T), 3);
+    const topLivH3W = roundFt(r1.size - dinH3W - T, 3);
+    rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, cR.start, r1.start, cR.size, topLivH3W));
+    rooms.push(mkRoom(r.dining, cR.start, roundFt(r1.start + topLivH3W + T, 3), cR.size, dinH3W));
+  } else {
+    rooms.push(mkRoom(r.dining, cR.start, r1.start, cR.size, r1.size));
+  }
   rooms.push(mkRoom(r.kitchen, cR.start, r2.start, cR.size, r2.size));
 
   return {
@@ -2283,7 +2820,7 @@ function buildWest3Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, altVari
 }
 
 function buildWest4Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingInner = null) {
-  if (W < 30.0 || H < 34.0) return null;
+  if (W < 26.5 || H < 34.0) return null;
 
   const hasWing = Boolean(
     wingInner &&
@@ -2311,10 +2848,10 @@ function buildWest4Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingInn
   if (!rowH) return null;
   const [r0, r1, r2, r3] = sliceSpan(y0, H, rowH);
 
-  const cLMax = hasWing ? Math.max(10.0, roundFt(16.0 - stepFt, 2)) : 16.5;
+  const cLMax = hasWing ? Math.max(9.25, roundFt(14.9 - stepFt, 2)) : 14.9;
   const colW = solveAxisFlex(W, [
-    { type: 'master_bedroom', min: 9.5, preferred: Math.min(13.5, cLMax), max: cLMax },
-    { type: 'dining', min: 9.0, preferred: 11.5, max: 18.0 },
+    { type: 'master_bedroom', min: W < 29.0 ? 9.25 : 9.5, preferred: Math.min(13.5, cLMax), max: cLMax, noBoost: true },
+    { type: 'dining', min: 8.85, preferred: 11.5, max: 18.0 },
     { type: 'kitchen', min: 6.75, preferred: 7.25, max: 7.5, noBoost: true },
   ]);
   if (!colW) return null;
@@ -2328,14 +2865,24 @@ function buildWest4Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingInn
   rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, cL.start, r1.start, cL.size, r1.size));
   if (hasDrawing) rooms.push(mkRoom(r.drawing, cL.start, r2.start, cL.size, r2.size));
   else rooms.push(mkMergedWing(r.master.id, 'master_bedroom', r.master.name, 'master', 0, wIdxRef.n++, cL.start, r2.start, cL.size, r2.size));
+  if (hasWing && roundFt(cL.size + stepFt, 3) > 14.9) return null;
   rooms.push(mkRoom(r.master, hasWing ? wingInner.x : cL.start, r3.start, roundFt(cL.size + stepFt, 3), r3.size, { mergeGroup: 'master' }));
 
   if (r.bed3) {
     const pStripH = 3.25;
     const b3H = roundFt(r0.size - pStripH - T, 3);
     if (b3H < 8.0) return null;
-    rooms.push(mkRoom(r.bed3, cC.start, r0.start, cC.size, b3H));
-    rooms.push(mkPassage(0, pIdxRef.n++, cC.start, roundFt(r0.start + b3H + T, 3), cC.size, pStripH, 'Passage'));
+    if (cC.size > 14.9 && cC.size - 14.0 - T >= 1.5) {
+      const b3W = roundFt(Math.min(14.5, cC.size - 1.5 - T), 3);
+      const b3Rem = roundFt(cC.size - b3W - T, 3);
+      rooms.push(mkRoom(r.bed3, cC.start, r0.start, b3W, b3H));
+      rooms.push(mkPassage(0, pIdxRef.n++, cC.start, roundFt(r0.start + b3H + T, 3), b3W, pStripH, 'Passage'));
+      rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, roundFt(cC.start + b3W + T, 3), r0.start, b3Rem, r0.size));
+    } else {
+      if (cC.size > 14.9) return null;
+      rooms.push(mkRoom(r.bed3, cC.start, r0.start, cC.size, b3H));
+      rooms.push(mkPassage(0, pIdxRef.n++, cC.start, roundFt(r0.start + b3H + T, 3), cC.size, pStripH, 'Passage'));
+    }
   } else {
     rooms.push(mkMergedWing(r.living.id, 'living', r.living.name, 'living', 0, wIdxRef.n++, cC.start, r0.start, cC.size, r0.size));
   }
@@ -2611,9 +3158,10 @@ function buildGroundByStrategy(strategyId, req, geom, input) {
     else if (strategyId === 'S_3COL_ALT') built = buildSouth3Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, true, wingInner);
     else if (strategyId === 'S_2COL_COMPACT') built = buildSouth2Col(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingInner);
   } else if (facing === 'east') {
-    if (!wingInner && strategyId === 'E_4ROW_GRAND') built = buildEast4Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing);
+    if (strategyId === 'E_4ROW_GRAND') built = buildEast4Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingInner);
     else if (strategyId === 'E_3ROW_VASTU') built = buildEast3Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, false, wingInner);
     else if (strategyId === 'E_3ROW_ALT') built = buildEast3Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, true, wingInner);
+    else if (strategyId === 'E_SPINE_3BHK') built = buildEastSpine3Bhk(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingInner);
     else if (strategyId === 'E_2ROW_COMPACT') built = buildEast2Row(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingInner);
   } else if (facing === 'west') {
     if (strategyId === 'W_SPINE_VASTU') built = buildWestSpine(r, x0, y0, W, H, plotWidth, hasPooja, hasDrawing, wingInner);
@@ -2659,54 +3207,109 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
   const stairEdge = externalStair.sharedEdge;
   const overlap1D = (a0, a1, b0, b1) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
 
-  // Compact upper-floor fallback (W < 28, H >= 27, rectangular only):
+  const isNS = side === 'north' || side === 'south';
+  const wingOnWestCol = Boolean(wingInner && isNS && Math.abs(wingInner.x - x0) <= 0.1);
+
+  // Compact upper-floor fallback (W < 28, H >= 27, rectangular or North/South West-column L-wing):
   // Keep beds[0] SW, beds[1] NW, Family Lounge strictly in N/E, Open Terrace in SE.
-  if (!wingInner && W < 28.0 && H >= 27.0) {
-    const topH = roundFt(clamp(H * 0.48, 12.75, 16.5), 3);
-    const botH = roundFt(H - topH - T, 3);
-    const topY = y0;
-    const botY = roundFt(y0 + topH + T, 3);
-    const wL = roundFt(clamp(W * 0.52, 11.5, 14.5), 3);
+  if (W < 28.0 && H >= 27.0 && (!wingInner || wingOnWestCol)) {
+    const maxWLFor3South = (!wingOnWestCol && side === 'south' && beds.length >= 3)
+      ? Math.max(10.5, roundFt(W - 8.5 - 2.75 - 2 * T, 3))
+      : 14.5;
+    const wL = wingOnWestCol
+      ? roundFt(wingInner.w, 3)
+      : roundFt(clamp(Math.min(W * 0.52, maxWLFor3South), 10.5, maxWLFor3South), 3);
     const wR = roundFt(W - wL - T, 3);
     const xR = roundFt(x0 + wL + T, 3);
-    if (botH < 12.5 || wR < 9.0) return null;
+    if (wL < 9.5 || wL > 15.0 || wR < 8.5) return null;
 
     if (beds.length === 1) {
-      // North: Family Lounge (N/NE); South: beds[0] (SW) + Att. Bath (W) + Open Terrace (SE)
-      rooms.push(mkRoom(loungeReq, x0, topY, W, topH, { mergeGroup: 'lounge' }));
-      const abW = 4.75;
-      const bW = roundFt(wL - abW - T, 3);
-      if (bW < 8.5) {
-        rooms.push(mkRoom(attBath, x0, botY, abW, Math.min(botH, 8.25)));
-        if (botH > 8.25 + 3.0 + T) {
-          rooms.push(mkTerrace(fIdx, tIdx++, x0, roundFt(botY + 8.25 + T, 3), abW, roundFt(botH - 8.25 - T, 3)));
-        }
-        rooms.push(mkRoom(beds[0], roundFt(x0 + abW + T, 3), botY, roundFt(W - abW - T, 3), botH));
-      } else {
-        rooms.push(mkRoom(attBath, x0, botY, abW, Math.min(botH, 8.25)));
-        if (botH > 8.25 + 3.0 + T) {
-          rooms.push(mkTerrace(fIdx, tIdx++, x0, roundFt(botY + 8.25 + T, 3), abW, roundFt(botH - 8.25 - T, 3)));
-        }
-        rooms.push(mkRoom(beds[0], roundFt(x0 + abW + T, 3), botY, bW, botH));
-        rooms.push(mkTerrace(fIdx, tIdx++, xR, botY, wR, botH));
+      // North: Family Lounge (N/NE); South: [Entry Terrace on South stair] + beds[0] (SW <= 14.5) + Att. Bath + Open Terrace (SE)
+      const botStrip1 = side === 'south' ? (wingOnWestCol && wingInner.h >= 1.5 ? 2.75 : 3.25) : 0;
+      const realBotH1 = roundFt(clamp(H * 0.44, 10.5, 14.5), 3);
+      const botH1 = botStrip1 > 0 ? roundFt(realBotH1 + botStrip1 + T, 3) : realBotH1;
+      const topH1 = roundFt(H - botH1 - T, 3);
+      const topY1 = y0;
+      const botY1 = roundFt(y0 + topH1 + T, 3);
+      if (topH1 < 11.5 || botH1 < 11.5 || realBotH1 < 9.25 || realBotH1 > 14.9) return null;
+
+      if (wingOnWestCol && side === 'north') {
+        rooms.push(mkTerrace(fIdx, tIdx++, wingInner.x, wingInner.y, wingInner.w, wingInner.h, 'Entry Balcony'));
+        rooms[rooms.length - 1].mergeGroup = 'entry_balcony';
       }
+      if (topH1 > roundFt(W * 2.15, 3) || topH1 > 19.0) {
+        const livH1 = roundFt(clamp(topH1 * 0.5, 11.5, Math.min(18.0, roundFt(W * 2.15, 3))), 3);
+        const wingLivH1 = roundFt(topH1 - livH1 - T, 3);
+        if (wingLivH1 >= 2.65) {
+          rooms.push(mkRoom(loungeReq, x0, topY1, W, livH1, { mergeGroup: 'lounge' }));
+          rooms.push(mkMergedWing(loungeReq.id, 'family_lounge', loungeReq.name, 'lounge', fIdx, wIdxRef.n++, x0, roundFt(topY1 + livH1 + T, 3), W, wingLivH1));
+        } else {
+          rooms.push(mkRoom(loungeReq, x0, topY1, W, topH1, { mergeGroup: 'lounge' }));
+        }
+      } else {
+        rooms.push(mkRoom(loungeReq, x0, topY1, W, topH1, { mergeGroup: 'lounge' }));
+      }
+
+      const bW = roundFt(clamp(W * 0.46, 9.5, Math.min(14.5, W - 4.25 - T)), 3);
+      const abMaxW = Math.min(5.25, roundFt(W - bW - T - (W >= 18.5 ? 2.0 + T : 0), 3));
+      const abW = roundFt(clamp(4.75, 4.25, Math.max(4.25, abMaxW)), 3);
+      const abH = roundFt(Math.min(realBotH1, 8.25), 3);
+      const abX = roundFt(x0 + bW + T, 3);
+      const remTerW = roundFt(W - bW - abW - 2 * T, 3);
+      if (side === 'south' && remTerW < 2.0) return null;
+
+      rooms.push(mkRoom(beds[0], x0, botY1, bW, realBotH1));
+      if (realBotH1 - abH - T >= 1.5) {
+        rooms.push(mkMergedWing(loungeReq.id, 'family_lounge', loungeReq.name, 'lounge', fIdx, wIdxRef.n++, abX, botY1, abW, roundFt(realBotH1 - abH - T, 3)));
+        rooms.push(mkRoom(attBath, abX, roundFt(botY1 + realBotH1 - abH, 3), abW, abH));
+      } else {
+        rooms.push(mkRoom(attBath, abX, botY1, abW, realBotH1 <= 9.0 ? realBotH1 : abH));
+      }
+      if (remTerW >= 2.0) {
+        rooms.push(mkTerrace(fIdx, tIdx++, roundFt(abX + abW + T, 3), botY1, remTerW, realBotH1));
+      }
+      if (botStrip1 > 0) {
+        rooms.push(mkTerrace(fIdx, tIdx++, x0, roundFt(botY1 + realBotH1 + T, 3), W, botStrip1, 'Open Terrace'));
+        if (wingOnWestCol) {
+          rooms.push(mkTerrace(fIdx, tIdx++, wingInner.x, wingInner.y, wingInner.w, wingInner.h, 'Open Terrace'));
+        }
+      }
+      labelTerraceComponents(rooms, stairEdge);
       return { floorIndex: fIdx, floorName: floorReq.floorName, rooms };
     }
 
     // 2–3 beds on compact width: NW=beds[1], SW=beds[0], W mid baths, NE=Family Lounge, SE=Open Terrace/beds[2]
-    const bH = roundFt(clamp(4.75, 4.25, Math.min(6.0, topH - 8.5 - T)), 3);
-    const stairAtTopLeft = side === 'north' && overlap1D(x0, x0 + wL, stairEdge.start, stairEdge.end) >= 2.6 && overlap1D(xR, xR + wR, stairEdge.start, stairEdge.end) < 2.6;
-    const stairAtBotLeft = side === 'south' && overlap1D(x0, x0 + wL, stairEdge.start, stairEdge.end) >= 2.6 && overlap1D(xR, xR + wR, stairEdge.start, stairEdge.end) < 2.6;
-    const topStrip = stairAtTopLeft ? 3.0 : 0;
-    const botStrip = stairAtBotLeft ? 3.0 : 0;
-    const b2H = roundFt(topH - bH - T - (topStrip > 0 ? topStrip + T : 0), 3);
+    const stairAtTopLeft = side === 'north' && (wingOnWestCol || (overlap1D(x0, x0 + wL, stairEdge.start, stairEdge.end) >= 2.6 && overlap1D(xR, xR + wR, stairEdge.start, stairEdge.end) < 2.6));
+    const stairAtBotLeft = side === 'south' && (wingOnWestCol || (overlap1D(x0, x0 + wL, stairEdge.start, stairEdge.end) >= 2.6 && overlap1D(xR, xR + wR, stairEdge.start, stairEdge.end) < 2.6));
+    const topStrip = stairAtTopLeft ? (wingOnWestCol && wingInner.h >= 2.0 ? 2.75 : 3.0) : 0;
+    const botStrip = stairAtBotLeft ? (wingOnWestCol && wingInner.h >= 2.0 ? 2.75 : 3.0) : 0;
+
     const bathW = roundFt(clamp(wL - 3.25 - T, 4.0, 8.25), 3);
-    if (b2H < 8.4 || bathW < 4.0) return null;
+    const maxBathHtC = Math.min(8.25, roundFt(bathW * 2.05, 3));
+    const minBedSideC = wL >= 10.25 ? 8.0 : 8.4;
+    const minBathSideC = bathW >= 5.0 ? 4.0 : 4.25;
+    const minBotNeed = minBedSideC + minBathSideC + T + (botStrip > 0 ? botStrip + T : 0);
+    const maxTopH = topStrip > 0 ? Math.min(26.5, roundFt(H - minBotNeed - T, 3)) : 23.0;
+    const minTopH = topStrip > 0 ? Math.min(maxTopH, 16.25) : 12.75;
+    const prefTopH = H > 34.0 ? roundFt((H - T) * 0.50, 3) : Math.max(H * 0.48, topStrip > 0 ? 16.5 : 0);
+    const topH = roundFt(clamp(prefTopH, minTopH, Math.max(minTopH, maxTopH)), 3);
+    const botH = roundFt(H - topH - T, 3);
+    const topY = y0;
+    const botY = roundFt(y0 + topH + T, 3);
+    if (botH < minBotNeed || maxTopH < minBedSideC + minBathSideC + T) return null;
+
+    const availTopRoomH = roundFt(topH - (topStrip > 0 ? topStrip + T : 0), 3);
+    const desiredBH = availTopRoomH - 14.5 - T > 4.75 ? availTopRoomH - 14.5 - T : 4.75;
+    const bH = roundFt(clamp(desiredBH, minBathSideC, Math.min(maxBathHtC, availTopRoomH - minBedSideC - T)), 3);
+    const b2H = roundFt(availTopRoomH - bH - T, 3);
+    if (bH < minBathSideC || b2H < minBedSideC || b2H > 14.9 || bathW < 4.0) return null;
     const passX = roundFt(x0 + bathW + T, 3);
     const passW = roundFt(wL - bathW - T, 3);
     const b2Y = topStrip > 0 ? roundFt(topY + topStrip + T, 3) : topY;
     if (topStrip > 0) {
-      rooms.push(mkTerrace(fIdx, tIdx++, x0, topY, wL, topStrip, 'Entry Balcony'));
+      const entryY = wingOnWestCol && side === 'north' ? wingInner.y : topY;
+      const entryH = roundFt(topStrip + (wingOnWestCol && side === 'north' ? wingInner.h : 0), 3);
+      rooms.push(mkTerrace(fIdx, tIdx++, x0, entryY, wL, entryH, 'Entry Balcony'));
       rooms[rooms.length - 1].mergeGroup = 'entry_balcony';
     }
     rooms.push(mkRoom(beds[1], x0, b2Y, wL, b2H));
@@ -2717,21 +3320,56 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
       rooms.push(mkPassage(fIdx, pIdxRef.n++, x0, roundFt(b2Y + b2H + T, 3), wL, bH));
     }
 
-    const abH = roundFt(clamp(4.75, 4.25, Math.min(6.0, botH - 8.5 - T)), 3);
-    const mH = roundFt(botH - abH - T - (botStrip > 0 ? botStrip + T : 0), 3);
-    if (mH < 8.4) return null;
+    const availBotRoomH = roundFt(botH - (botStrip > 0 ? botStrip + T : 0), 3);
+    const desiredAbH = availBotRoomH - 14.5 - T > 4.75 ? availBotRoomH - 14.5 - T : 4.75;
+    const abH = roundFt(clamp(desiredAbH, minBathSideC, Math.min(maxBathHtC, availBotRoomH - minBedSideC - T)), 3);
+    const mH = roundFt(availBotRoomH - abH - T, 3);
+    if (abH < minBathSideC || mH < minBedSideC || mH > 14.9) return null;
     // Align bottom Passage flush with top Passage so BOTH connect directly to Family Lounge (zero ISOLATED_ROOM!)
     rooms.push(mkRoom(attBath, x0, botY, bathW, abH));
     rooms.push(mkPassage(fIdx, pIdxRef.n++, passX, botY, passW, abH));
     rooms.push(mkRoom(beds[0], x0, roundFt(botY + abH + T, 3), wL, mH));
     if (botStrip > 0) {
-      rooms.push(mkTerrace(fIdx, tIdx++, x0, roundFt(botY + abH + T + mH + T, 3), wL, botStrip, 'Entry Balcony'));
+      const entryH = roundFt(botStrip + (wingOnWestCol && side === 'south' ? wingInner.h : 0), 3);
+      rooms.push(mkTerrace(fIdx, tIdx++, x0, roundFt(botY + abH + T + mH + T, 3), wL, entryH, 'Entry Balcony'));
       rooms[rooms.length - 1].mergeGroup = 'entry_balcony';
     }
 
-    rooms.push(mkRoom(loungeReq, xR, topY, wR, topH, { mergeGroup: 'lounge' }));
-    if (beds.length >= 3) rooms.push(mkRoom(beds[2], xR, botY, wR, botH));
-    else rooms.push(mkTerrace(fIdx, tIdx++, xR, botY, wR, botH));
+    const maxLivTopH = roundFt(wR * 2.15, 3);
+    if (topH > maxLivTopH && topH - 2.65 - T >= 8.5) {
+      const livH_c = roundFt(Math.min(maxLivTopH, topH - 2.65 - T), 3);
+      rooms.push(mkRoom(loungeReq, xR, topY, wR, livH_c, { mergeGroup: 'lounge' }));
+      rooms.push(mkMergedWing(loungeReq.id, 'family_lounge', loungeReq.name, 'lounge', fIdx, wIdxRef.n++, xR, roundFt(topY + livH_c + T, 3), wR, roundFt(topH - livH_c - T, 3)));
+    } else {
+      rooms.push(mkRoom(loungeReq, xR, topY, wR, topH, { mergeGroup: 'lounge' }));
+    }
+    if (beds.length >= 3) {
+      const needSouthCorridor = stairAtBotLeft && botStrip > 0;
+      const corridorW = needSouthCorridor || (botH > 14.9 && wR - 2.75 - T >= 8.5) ? 2.75 : 0;
+      const bedBoxX = corridorW > 0 ? roundFt(xR + corridorW + T, 3) : xR;
+      const bedBoxW = corridorW > 0 ? roundFt(wR - corridorW - T, 3) : wR;
+      if (corridorW > 0) {
+        rooms.push(mkTerrace(fIdx, tIdx++, xR, botY, corridorW, botH, 'Open Terrace'));
+      }
+      const b2w = bedBoxW > 14.9 ? roundFt(Math.min(14.5, bedBoxW - 1.5 - T), 3) : bedBoxW;
+      const b2h = botH > 14.9 ? roundFt(Math.min(14.5, botH - 1.5 - T), 3) : botH;
+      if (b2w < 8.5 || b2h < 8.5) return null;
+      let bedBoxY = botY;
+      if (b2h < botH && corridorW === 0) {
+        const remH = roundFt(botH - b2h - T, 3);
+        if (abH - remH - T < 2.65) return null;
+        rooms.push(mkTerrace(fIdx, tIdx++, bedBoxX, botY, b2w, remH));
+        bedBoxY = roundFt(botY + remH + T, 3);
+      } else if (b2h < botH) {
+        rooms.push(mkTerrace(fIdx, tIdx++, bedBoxX, roundFt(botY + b2h + T, 3), b2w, roundFt(botH - b2h - T, 3)));
+      }
+      if (b2w < bedBoxW) {
+        rooms.push(mkTerrace(fIdx, tIdx++, roundFt(bedBoxX + b2w + T, 3), botY, roundFt(bedBoxW - b2w - T, 3), botH));
+      }
+      rooms.push(mkRoom(beds[2], bedBoxX, bedBoxY, b2w, b2h));
+    } else {
+      rooms.push(mkTerrace(fIdx, tIdx++, xR, botY, wR, botH));
+    }
     labelTerraceComponents(rooms, stairEdge);
     return { floorIndex: fIdx, floorName: floorReq.floorName, rooms };
   }
@@ -2741,38 +3379,43 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
   // zero NE baths, unified East Open Terrace, and flat-landing entry (never straight into a bedroom!).
   if (H < 27.5 && W >= 27.5) {
     const wingOnSouth = Boolean(wingInner && side === 'west' && Math.abs((wingInner.y + wingInner.h) - (y0 + H)) <= 0.1);
-    if (wingInner && !wingOnSouth) return null;
+    const wingOnEast = Boolean(wingInner && side === 'east' && Math.abs(wingInner.x - (x0 + W)) <= 0.1 && Math.abs((wingInner.y + wingInner.h) - (y0 + H)) <= 0.1);
+    if (wingInner && !wingOnSouth && !wingOnEast) return null;
+    if (wingOnEast && beds.length >= 3) return null;
 
-    const hS = wingOnSouth ? roundFt(wingInner.h, 3) : roundFt(clamp(H * 0.48, 9.0, 12.0), 3);
+    const hS = (wingOnSouth || wingOnEast) ? roundFt(wingInner.h, 3) : roundFt(clamp(H * 0.48, 9.0, H > 26.5 ? 13.5 : 12.0), 3);
     const hN = roundFt(H - hS - T, 3);
     if (hS < 9.0 || hN < 9.0) return null;
     const yS = roundFt(y0 + hN + T, 3);
     const isWest = side === 'west';
-    const eStrip = isWest ? 3.25 : 0;
+    const stairHitsNwOnly = isWest && overlap1D(y0, y0 + H * 0.5, stairEdge.start, stairEdge.end) >= 2.0 && overlap1D(y0 + H * 0.5, y0 + H, stairEdge.start, stairEdge.end) < 2.0;
+    const needSwEntryBalcony = isWest && !stairHitsNwOnly;
+    const eStrip = needSwEntryBalcony ? 3.25 : 0;
 
     if (beds.length === 1) {
       // North row: Family Lounge (N/NW, centroid strictly in N!) + Open Terrace (NE)
       // South row: [Entry Balcony on West] + beds[0] (SW) + Att. Bath (S, 0% NE) + Open Terrace (SE -> unified with NE!)
       const b0W = roundFt(clamp(W * 0.34, 9.0, 13.5), 3);
       const abW = roundFt(clamp(4.75, 4.25, 6.0), 3);
-      const southUsed = roundFt((isWest ? eStrip + T : 0) + b0W + T + abW, 3);
-      const livW = roundFt(clamp(Math.max(W * 0.68, southUsed), southUsed, W - 4.5 - T), 3);
-      const terWN = roundFt(W - livW - T, 3);
+      const southUsed = roundFt((needSwEntryBalcony ? eStrip + T : 0) + b0W + T + abW, 3);
+      const targetLivW = roundFt(clamp(Math.max(W * 0.68, southUsed), southUsed, W - 4.5 - T), 3);
+      const terWN = roundFt(W - targetLivW - T, 3);
       const terWS = roundFt(W - southUsed - T, 3);
       if (terWN < 4.5 || terWS < 4.5) return null;
 
       const abEnd = roundFt(x0 + southUsed, 3);
       const abH = roundFt(Math.min(hS, 8.25), 3);
       const abTop = roundFt(yS + hS - abH, 3);
-      const b0X = isWest ? roundFt(x0 + eStrip + T, 3) : x0;
+      const b0X = needSwEntryBalcony ? roundFt(x0 + eStrip + T, 3) : x0;
       const b0Cx = b0X + b0W / 2;
       if (b0Cx >= x0 + W * (2 / 3) - 0.1) return null;
-      if ((x0 + livW / 2) <= x0 + W / 3 + 0.05) return null;
+      if ((x0 + targetLivW / 2) <= x0 + W / 3 + 0.05) return null;
 
-      rooms.push(mkRoom(loungeReq, x0, y0, livW, hN, { mergeGroup: 'lounge' }));
-      rooms.push(mkTerrace(fIdx, tIdx++, roundFt(x0 + livW + T, 3), y0, terWN, hN, 'Open Terrace'));
+      const maxLivWN1 = roundFt(hN * 2.15, 3);
+      pushSplitHorizontal(rooms, loungeReq, 'lounge', x0, y0, targetLivW, hN, wIdxRef, 8.5);
+      rooms.push(mkTerrace(fIdx, tIdx++, roundFt(x0 + targetLivW + T, 3), y0, terWN, hN, 'Open Terrace'));
 
-      if (isWest) {
+      if (needSwEntryBalcony) {
         const ebX = wingOnSouth ? wingInner.x : x0;
         const ebW = roundFt((wingOnSouth ? wingInner.w : 0) + eStrip, 3);
         rooms.push(mkTerrace(fIdx, tIdx++, ebX, yS, ebW, hS, 'Entry Balcony'));
@@ -2784,6 +3427,9 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
       }
       rooms.push(mkRoom(attBath, roundFt(b0X + b0W + T, 3), abTop, abW, abH));
       rooms.push(mkTerrace(fIdx, tIdx++, roundFt(abEnd + T, 3), yS, terWS, hS, 'Open Terrace'));
+      if (wingOnEast) {
+        rooms.push(mkTerrace(fIdx, tIdx++, roundFt(wingInner.x + T, 3), wingInner.y, roundFt(wingInner.w - T, 3), wingInner.h, 'Open Terrace'));
+      }
 
       // Optional common bath omitted on ultra-narrow 1-bed upper floor unless explicitly required (it's optional!)
       if (comBath?.required) return null;
@@ -2793,28 +3439,41 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
 
     // 2–3 beds on narrow H < 27.5 && W >= 27.5:
     // North row: beds[1] (NW) | Family Lounge (N/C) | Open Terrace (NE)
-    // Mid spine (on West-facing with H >= 22.0): seamless 3.0 ft Family Lounge strip linking Entry Balcony -> Lounge & baths!
+    // Mid spine (on West-facing when nH >= 8.6): seamless 3.0 ft Family Lounge strip linking Entry Balcony -> Lounge & baths!
     // South row: [Entry Balcony W] | beds[0] (SW) | Att. Bath + Com. Bath (S, 0% NE) | [beds[2] SE or Open Terrace SE]
-    const useMidHall = isWest && H >= 22.0 && !wingOnSouth;
+    const useMidHall = isWest && (wingOnSouth ? (H - wingInner.h - 3.0 - 2 * T >= 8.6) : H >= 22.0);
     const midH = useMidHall ? 3.0 : 0;
-    const nH = useMidHall ? roundFt((H - midH - 2 * T) * 0.50, 3) : hN;
-    const sH = useMidHall ? roundFt(H - nH - midH - 2 * T, 3) : hS;
+    const nH = useMidHall
+      ? (wingOnSouth ? roundFt(H - wingInner.h - midH - 2 * T, 3) : roundFt((H - midH - 2 * T) * 0.50, 3))
+      : hN;
+    const sH = useMidHall
+      ? (wingOnSouth ? roundFt(wingInner.h, 3) : roundFt(H - nH - midH - 2 * T, 3))
+      : hS;
     const midY = roundFt(y0 + nH + T, 3);
     const realYS = useMidHall ? roundFt(midY + midH + T, 3) : yS;
     if (nH < 8.6 || sH < 8.5) return null;
 
     const b1W = roundFt(clamp(W * 0.28, 9.0, 12.0), 3);
-    const b0W = roundFt(clamp(W * 0.28, 9.0, 12.0), 3);
+    let b0W = roundFt(clamp(W * 0.28, 9.0, 12.0), 3);
     const groupTwoSouthNarrow = isWest && beds.length === 2 && Boolean(attBath && attBath2);
+    if (stairHitsNwOnly && beds.length >= 2 && !groupTwoSouthNarrow) return null;
     const bathMinW = (groupTwoSouthNarrow || comBath) ? 8.375 : 4.25;
-    const minSouth = (isWest ? eStrip + T : 0) + b0W + T + bathMinW;
+    const minSouth = (needSwEntryBalcony ? eStrip + T : 0) + b0W + T + bathMinW;
     const eastColW = roundFt(W - minSouth - T, 3);
     if (eastColW < ((beds.length >= 3 || groupTwoSouthNarrow) ? 8.75 : 4.5)) return null;
 
-    const b0X = isWest ? roundFt(x0 + eStrip + T, 3) : x0;
-    const bathX = roundFt(b0X + b0W + T, 3);
+    const b0X = needSwEntryBalcony ? roundFt(x0 + eStrip + T, 3) : x0;
+    let bathX = roundFt(b0X + b0W + T, 3);
     const bathColW = (groupTwoSouthNarrow || comBath) ? roundFt(clamp(eastColW >= 10.0 ? 9.0 : 8.375, 8.375, 11.0), 3) : 4.75;
-    const realEastW = roundFt(W - ((bathX - x0) + bathColW + T), 3);
+    let realEastW = roundFt(W - ((bathX - x0) + bathColW + T), 3);
+    if ((beds.length >= 3 || groupTwoSouthNarrow) && realEastW > 14.9 && realEastW < 16.4) {
+      const growB0 = roundFt(Math.min(14.5 - b0W, realEastW - 14.85), 3);
+      if (growB0 > 0) {
+        b0W = roundFt(b0W + growB0, 3);
+        bathX = roundFt(b0X + b0W + T, 3);
+        realEastW = roundFt(W - ((bathX - x0) + bathColW + T), 3);
+      }
+    }
     if (realEastW < ((beds.length >= 3 || groupTwoSouthNarrow) ? 8.75 : 4.5)) return null;
 
     const livW = roundFt(W - b1W - T - realEastW - T, 3);
@@ -2826,10 +3485,18 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
 
     if (groupTwoSouthNarrow) {
       // Both West upper bedrooms grouped cleanly on South spine (zero split beds, zero Common Bath!)
-      rooms.push(mkRoom(loungeReq, x0, y0, roundFt(b1W + T + livW, 3), nH, { mergeGroup: 'lounge' }));
+      const fullLivWN = roundFt(b1W + T + livW, 3);
+      pushSplitHorizontal(rooms, loungeReq, 'lounge', x0, y0, fullLivWN, nH, wIdxRef, 8.5);
     } else {
-      rooms.push(mkRoom(beds[1], x0, y0, b1W, nH));
-      rooms.push(mkRoom(loungeReq, roundFt(x0 + b1W + T, 3), y0, livW, nH, { mergeGroup: 'lounge' }));
+      if (nH > 14.9) {
+        const b1H = roundFt(Math.min(14.5, nH - 2.65 - T), 3);
+        if (b1H < 8.0) return null;
+        rooms.push(mkRoom(beds[1], x0, y0, b1W, b1H));
+        rooms.push(mkPassage(fIdx, pIdxRef.n++, x0, roundFt(y0 + b1H + T, 3), b1W, roundFt(nH - b1H - T, 3)));
+      } else {
+        rooms.push(mkRoom(beds[1], x0, y0, b1W, nH));
+      }
+      pushSplitHorizontal(rooms, loungeReq, 'lounge', roundFt(x0 + b1W + T, 3), y0, livW, nH, wIdxRef, 8.5);
     }
     rooms.push(mkTerrace(fIdx, tIdx++, roundFt(x0 + b1W + T + livW + T, 3), y0, realEastW, nH, 'Open Terrace'));
 
@@ -2844,7 +3511,7 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
       }
     }
 
-    if (isWest) {
+    if (needSwEntryBalcony) {
       const ebX = wingOnSouth ? wingInner.x : x0;
       const ebW = roundFt((wingOnSouth ? wingInner.w : 0) + eStrip, 3);
       rooms.push(mkTerrace(fIdx, tIdx++, ebX, realYS, ebW, sH, 'Entry Balcony'));
@@ -2855,10 +3522,12 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
     const bH = useMidHall
       ? roundFt(Math.min(sH, 8.25), 3)
       : roundFt(clamp(sH - 3.25 - T, 4.25, 8.25), 3);
-    const topStripH = useMidHall ? (sH > bH + 0.5 ? roundFt(sH - bH - T, 3) : 0) : roundFt(sH - bH - T, 3);
+    const topStripH = useMidHall
+      ? (sH > 9.5 ? (sH >= 10.125 ? roundFt(sH - bH - T, 3) : 1.5) : 0)
+      : roundFt(sH - bH - T, 3);
     if (!useMidHall && topStripH < 3.0) return null;
     if (topStripH >= 0.9) {
-      if (beds.length >= 3 && !useMidHall) {
+      if (!useMidHall) {
         rooms.push(mkPassage(fIdx, pIdxRef.n++, bathX, realYS, bathColW, topStripH));
       } else {
         rooms.push(mkMergedWing(loungeReq.id, 'family_lounge', loungeReq.name, 'lounge', fIdx, wIdxRef.n++, bathX, realYS, bathColW, topStripH));
@@ -2881,9 +3550,21 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
     }
 
     const eastX = roundFt(bathX + bathColW + T, 3);
-    if (beds.length >= 3) rooms.push(mkRoom(beds[2], eastX, realYS, realEastW, sH));
-    else if (groupTwoSouthNarrow) rooms.push(mkRoom(beds[1], eastX, realYS, realEastW, sH));
-    else rooms.push(mkTerrace(fIdx, tIdx++, eastX, realYS, realEastW, sH, 'Open Terrace'));
+    const eastBed = beds.length >= 3 ? beds[2] : (groupTwoSouthNarrow ? beds[1] : null);
+    if (eastBed) {
+      if (realEastW > 14.9 && realEastW - 14.5 - T >= 1.5) {
+        rooms.push(mkRoom(eastBed, eastX, realYS, 14.5, sH));
+        rooms.push(mkTerrace(fIdx, tIdx++, roundFt(eastX + 14.5 + T, 3), realYS, roundFt(realEastW - 14.5 - T, 3), sH, 'Open Terrace'));
+      } else {
+        if (realEastW > 14.9) return null;
+        rooms.push(mkRoom(eastBed, eastX, realYS, realEastW, sH));
+      }
+    } else {
+      rooms.push(mkTerrace(fIdx, tIdx++, eastX, realYS, realEastW, sH, 'Open Terrace'));
+      if (wingOnEast) {
+        rooms.push(mkTerrace(fIdx, tIdx++, roundFt(wingInner.x + T, 3), wingInner.y, roundFt(wingInner.w - T, 3), wingInner.h, 'Open Terrace'));
+      }
+    }
 
     labelTerraceComponents(rooms, stairEdge);
     for (const rq of floorReq.rooms) {
@@ -2894,8 +3575,6 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
 
   if (W < 26.5 || H < 27.5) return null;
 
-  const isNS = side === 'north' || side === 'south';
-  const wingOnWestCol = Boolean(wingInner && isNS && Math.abs(wingInner.x - x0) <= 0.1);
   const wingOnSouthRow = Boolean(wingInner && side === 'west' && Math.abs((wingInner.y + wingInner.h) - (y0 + H)) <= 0.1);
   const wingOnEastRow = Boolean(wingInner && side === 'east' && Math.abs(wingInner.x - (x0 + W)) <= 0.1 && Math.abs((wingInner.y + wingInner.h) - (y0 + H)) <= 0.1);
   if (wingInner && !wingOnWestCol && !wingOnSouthRow && !wingOnEastRow) return null;
@@ -2906,29 +3585,30 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
 
   // Estimate column widths — widen L slightly on West-facing so Entry Terrace (3.25 ft) + beds[0] (>= 9 ft) fit comfortably,
   // while keeping EVERY upper-floor bedroom strictly <= 15.0 ft!
-  const cLMin = isWestEntryViaL2 ? 12.625 : 10.0;
+  const cLMin = isWestEntryViaL2 ? 12.375 : (W < 30.0 ? 9.5 : 10.0);
   const cLPref = isWestEntryViaL2 ? 13.75 : 12.25;
   const cLMax = isWestEntryViaL2 ? 16.5 : 14.9;
-  const cRMin = beds.length >= 3 ? 10.0 : 5.75;
+  const cCMin = W < 31.5 ? 8.75 : 9.5;
+  const cRMin = beds.length >= 3 && (side === 'west' || side === 'south') ? 9.0 : 5.75;
 
   let colWidths = null;
   if (wingOnWestCol) {
     const rest = solveAxisFlex(roundFt(W - wingInner.w - T, 3), [
-      { type: 'family_lounge', roomId: loungeReq?.id, min: 9.5, preferred: 12.5, max: 18.0 },
+      { type: 'family_lounge', roomId: loungeReq?.id, min: cCMin, preferred: 12.5, max: 18.0 },
       { type: 'other_bedroom', roomId: beds[1]?.id || beds[0]?.id, min: cRMin, preferred: 11.75, max: 14.9, noBoost: true },
     ], fIdx);
     if (rest) colWidths = [wingInner.w, rest[0], rest[1]];
   } else {
     colWidths = solveAxisFlex(W, [
       { type: 'master_bedroom', roomId: beds[0]?.id, min: cLMin, preferred: cLPref, max: cLMax, noBoost: true },
-      { type: 'family_lounge', roomId: loungeReq?.id, min: 9.5, preferred: 12.5, max: 18.0 },
+      { type: 'family_lounge', roomId: loungeReq?.id, min: cCMin, preferred: 12.5, max: 18.0 },
       { type: 'other_bedroom', roomId: beds[1]?.id, min: cRMin, preferred: 11.75, max: 14.9, noBoost: true },
     ], fIdx);
   }
   if (!colWidths) return null;
   const [cL, cC, cR] = sliceSpan(x0, W, colWidths);
 
-  // Determine whether L_0 (North) or L_2 (South) needs a 3.25 ft Entry Terrace strip to route stair landing -> Lounge!
+  // Determine whether L_0 (North) or L_2 (South) needs an Entry Terrace strip to route stair landing -> Lounge!
   const stairOvL0 = side === 'north' ? overlap1D(cL.start, cL.start + cL.size, stairEdge.start, stairEdge.end) : 0;
   const stairOvC0 = side === 'north' ? overlap1D(cC.start, cC.start + cC.size, stairEdge.start, stairEdge.end) : 0;
   const stairOvR0 = side === 'north' ? overlap1D(cR.start, cR.start + cR.size, stairEdge.start, stairEdge.end) : 0;
@@ -2937,23 +3617,28 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
 
   const needNorthL0Strip = (side === 'north' && (wingOnWestCol || (stairOvL0 >= 3.0 && stairOvC0 < 3.0 && stairOvR0 < 3.0)));
   const needSouthL2Strip = (side === 'south' && (wingOnWestCol || (stairOvL2 >= 3.0 && stairOvR2 < 3.0)));
-  const r0Min = needNorthL0Strip && beds.length >= 2 ? 13.75 : 10.0;
-  const r2Min = needSouthL2Strip ? 13.75 : 10.0;
+  const northEntryInRect = (wingOnWestCol && wingInner.h >= 1.5) ? 2.65 : entryStripFt;
+  const southEntryInRect = (wingOnWestCol && wingInner.h >= 1.5) ? 2.65 : entryStripFt;
+  const minUpBedH = cL.size >= 10.5 ? 8.0 : 8.25;
+  const r0Min = (needNorthL0Strip && beds.length >= 2) ? roundFt(minUpBedH + T + northEntryInRect, 3) : (isWestEntryViaL2 ? 8.75 : 9.25);
+  const r2Min = needSouthL2Strip
+    ? roundFt(minUpBedH + T + southEntryInRect, 3)
+    : (cL.size >= 10.5 ? (wingOnWestCol && H < 30.0 ? 8.35 : 8.8) : 9.5);
   const r0Max = needNorthL0Strip && beds.length >= 2 ? 18.25 : 14.9;
   const r2Max = needSouthL2Strip ? 18.25 : 14.9;
-  const r1Min = 9.0;
+  const r1Min = isWestEntryViaL2 ? 8.25 : 9.0;
 
   let rowHeights = null;
   if (wingOnSouthRow || wingOnEastRow) {
     const rest = solveAxisFlex(roundFt(H - wingInner.h - T, 3), [
       { type: 'other_bedroom', roomId: beds[1]?.id, min: r0Min, preferred: Math.min(13.5, r0Max), max: r0Max, noBoost: true },
-      { type: 'dining', roomId: loungeReq?.id, min: r1Min, preferred: 11.5, max: 17.5 },
+      { type: 'dining', roomId: loungeReq?.id, min: r1Min, preferred: 11.5, max: 28.0 },
     ], fIdx);
     if (rest) rowHeights = [rest[0], rest[1], wingInner.h];
   } else {
     rowHeights = solveAxisFlex(H, [
       { type: 'other_bedroom', roomId: beds[1]?.id, min: r0Min, preferred: Math.max(12.5, r0Min + 0.5), max: r0Max, noBoost: true },
-      { type: 'dining', roomId: loungeReq?.id, min: r1Min, preferred: 11.5, max: 17.5 },
+      { type: 'dining', roomId: loungeReq?.id, min: r1Min, preferred: 11.5, max: 28.0 },
       { type: 'master_bedroom', roomId: beds[0]?.id, min: r2Min, preferred: Math.max(12.5, r2Min + 0.5), max: r2Max, noBoost: true },
     ], fIdx);
   }
@@ -2978,6 +3663,46 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
     const cr = cellRects[key];
     rooms.push(mkRoom(reqObj, cr.x, cr.y, cr.w, cr.h, extra));
     used.add(key);
+  };
+
+  const putUpperL0Bed = (bedReq) => {
+    const cr = cellRects.L_0;
+    if (cr.w > 14.9) {
+      const bW = roundFt(Math.min(14.5, cr.w - 2.65 - T), 3);
+      if (bW < 8.5 || cr.h > 14.9) return false;
+      rooms.push(mkRoom(bedReq, cr.x, cr.y, bW, cr.h));
+      rooms.push(mkMergedWing(loungeReq.id, 'family_lounge', loungeReq.name, 'lounge', fIdx, wIdxRef.n++, roundFt(cr.x + bW + T, 3), cr.y, roundFt(cr.w - bW - T, 3), cr.h));
+      used.add('L_0');
+      return true;
+    }
+    if (cr.h > 14.9) return false;
+    put('L_0', bedReq);
+    return true;
+  };
+  const putUpperR2Bed = (bedReq) => {
+    const cr = cellRects.R_2;
+    let bw = cr.w;
+    let bh = cr.h;
+    if (bw > 14.9) {
+      bw = roundFt(Math.min(14.5, cr.w - 1.5 - T), 3);
+      if (bw < 8.5) return false;
+      rooms.push(mkTerrace(fIdx, tIdx++, roundFt(cr.x + bw + T, 3), cr.y, roundFt(cr.w - bw - T, 3), cr.h, 'Open Terrace'));
+    }
+    let bedY = cr.y;
+    if (bh > 14.9) {
+      bh = roundFt(Math.min(14.5, cr.h - 1.5 - T), 3);
+      if (bh < 8.5) return false;
+      const remH = roundFt(cr.h - bh - T, 3);
+      if (!isWestEntryViaL2 && needSouthL2Strip) {
+        rooms.push(mkTerrace(fIdx, tIdx++, cr.x, roundFt(cr.y + bh + T, 3), bw, remH, 'Open Terrace'));
+      } else {
+        rooms.push(mkTerrace(fIdx, tIdx++, cr.x, cr.y, bw, remH, 'Open Terrace'));
+        bedY = roundFt(cr.y + remH + T, 3);
+      }
+    }
+    rooms.push(mkRoom(bedReq, cr.x, bedY, bw, bh));
+    used.add('R_2');
+    return true;
   };
 
   // === 1. FAMILY LOUNGE: ALWAYS N / C (C_0 main + C_1 merged wing — NEVER SW or SE!) ===
@@ -3020,7 +3745,7 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
       ? roundFt(cr.h - roundFt(clamp(cr.h - 3.25 - T, 4.25, 8.25), 3) - T, 3)
       : groupTwoBedsSouth
         ? roundFt(cr.h - bH - T, 3)
-        : (cr.h > bH + 0.5 ? roundFt(cr.h - bH - T, 3) : 0);
+        : (cr.h > 9.5 ? (cr.h >= 10.125 ? roundFt(cr.h - bH - T, 3) : 1.5) : 0);
     const realBathH = topStripH > 0 ? roundFt(cr.h - topStripH - T, 3) : cr.h;
     if ((needPass || groupTwoBedsSouth) && (topStripH < 3.0 || realBathH < 4.25)) return null;
     if (topStripH >= 0.9) {
@@ -3031,7 +3756,7 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
       }
     }
     const bathY = topStripH >= 0.9 ? roundFt(cr.y + topStripH + T, 3) : cr.y;
-    const placeBathH = topStripH >= 0.9 ? realBathH : Math.min(cr.h, 8.25);
+    const placeBathH = topStripH >= 0.9 ? realBathH : cr.h;
 
     if (groupTwoBedsSouth && attBath && attBath2) {
       const hw = roundFt((cr.w - T) / 2, 3);
@@ -3076,10 +3801,10 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
       const nw = cellRects.L_0;
       rooms.push(mkMergedWing(loungeReq.id, 'family_lounge', loungeReq.name, 'lounge', fIdx, wIdxRef.n++, nw.x, nw.y, nw.w, nw.h));
       used.add('L_0');
-      put('R_2', beds[1]);
+      if (!putUpperR2Bed(beds[1])) return null;
     } else if (beds.length >= 2) {
       // Non-grouped fallback: beds[1] -> NW (L_0)
-      put('L_0', beds[1]);
+      if (!putUpperL0Bed(beds[1])) return null;
     } else {
       // 1-bed upper floors: extend Family Lounge seamlessly into NW
       const nw = cellRects.L_0;
@@ -3087,7 +3812,9 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
       used.add('L_0');
     }
     // beds[2] -> SE (R_2, opens West into C_2 Passage — NE & E remain airy unified Open Terrace!)
-    if (beds.length >= 3) put('R_2', beds[2]);
+    if (beds.length >= 3) {
+      if (!putUpperR2Bed(beds[2])) return null;
+    }
 
     // All remaining cells (R_0 NE, R_1 E, plus R_2 if <= 2 beds & L_0 if 1 bed) -> unified wall-free Open Terrace!
     for (const [k, rct] of Object.entries(cellRects)) {
@@ -3099,8 +3826,16 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
     // === 3. NORTH / SOUTH / EAST-FACING: West Baths (L_1), beds[0] SW (L_2), beds[1] NW (L_0), East Open Terrace ===
     const bathPair = { bathCommon: comBath, bathMaster: attBath };
     if (comBath && attBath) {
-      // masterIsBelow = true -> Attached Bath sits at South edge of L_1, directly touching beds[0] (L_2 SW)!
-      if (!placeWestBathsWithPassage(rooms, bathPair, cL.start, r1.start, cL.size, r1.size, true, pIdxRef, fIdx)) return null;
+      if (r1.size > 18.5) {
+        const bathSubH = 17.0;
+        const extraTopH = roundFt(r1.size - bathSubH - T, 3);
+        if (extraTopH < 1.5) return null;
+        rooms.push(mkMergedWing(loungeReq.id, 'family_lounge', loungeReq.name, 'lounge', fIdx, wIdxRef.n++, cL.start, r1.start, cL.size, extraTopH));
+        if (!placeWestBathsWithPassage(rooms, bathPair, cL.start, roundFt(r1.start + extraTopH + T, 3), cL.size, bathSubH, true, pIdxRef, fIdx)) return null;
+      } else {
+        // masterIsBelow = true -> Attached Bath sits at South edge of L_1, directly touching beds[0] (L_2 SW)!
+        if (!placeWestBathsWithPassage(rooms, bathPair, cL.start, r1.start, cL.size, r1.size, true, pIdxRef, fIdx)) return null;
+      }
       used.add('L_1');
     } else if (attBath) {
       const bh = roundFt(Math.min(8.25, r1.size), 3);
@@ -3116,12 +3851,13 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
 
     // L_0 (NW): North Option 3 L-shape OR stair-on-L_0 routes landing via Entry Terrace straight East to C_0 Lounge!
     if (needNorthL0Strip) {
+      const b1H = Math.min(14.5, roundFt(r0.size - northEntryInRect - T, 3));
+      const actualNorthStrip = roundFt(r0.size - b1H - T, 3);
       const entryY = wingInner ? wingInner.y : r0.start;
-      const entryH = roundFt((wingInner ? wingInner.h : 0) + entryStripFt, 3);
+      const entryH = roundFt((wingInner ? wingInner.h : 0) + actualNorthStrip, 3);
       if (beds.length >= 2) {
-        const b1Y = roundFt(r0.start + entryStripFt + T, 3);
-        const b1H = roundFt(r0.size - entryStripFt - T, 3);
-        if (b1H < 8.4) return null;
+        const b1Y = roundFt(r0.start + actualNorthStrip + T, 3);
+        if (b1H < 8.0 || cL.size > 14.9) return null;
         rooms.push(mkTerrace(fIdx, tIdx++, cL.start, entryY, cL.size, entryH, 'Entry Balcony'));
         rooms[rooms.length - 1].mergeGroup = 'entry_balcony';
         rooms.push(mkRoom(beds[1], cL.start, b1Y, cL.size, b1H));
@@ -3130,7 +3866,7 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
       }
       used.add('L_0');
     } else if (beds.length >= 2) {
-      put('L_0', beds[1]);
+      if (!putUpperL0Bed(beds[1])) return null;
     } else {
       // 1-bed upper floors: extend Family Lounge seamlessly into NW (eliminates detached Balcony!)
       const nw = cellRects.L_0;
@@ -3139,16 +3875,18 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
     }
 
     // L_2 (SW): Primary bedroom ALWAYS in SW!
-    // When South Option 3 L-shape OR stair-on-L_2 hits L_2, carve South 3.25 ft Entry Terrace (merged with wingInner)!
+    // When South Option 3 L-shape OR stair-on-L_2 hits L_2, carve South Entry Terrace (merged with wingInner)!
     if (needSouthL2Strip) {
-      const b0H = roundFt(r2.size - entryStripFt - T, 3);
-      if (b0H < 8.4) return null;
-      const entryY = roundFt(r2.start + r2.size - entryStripFt, 3);
-      const entryH = roundFt(entryStripFt + (wingInner ? wingInner.h : 0), 3);
+      const b0H = Math.min(14.5, roundFt(r2.size - southEntryInRect - T, 3));
+      const actualSouthStrip = roundFt(r2.size - b0H - T, 3);
+      if (b0H < 8.0 || cL.size > 14.9) return null;
+      const entryY = roundFt(r2.start + b0H + T, 3);
+      const entryH = roundFt(actualSouthStrip + (wingInner ? wingInner.h : 0), 3);
       rooms.push(mkRoom(beds[0], cL.start, r2.start, cL.size, b0H));
       rooms.push(mkTerrace(fIdx, tIdx++, cL.start, entryY, cL.size, entryH, 'Open Terrace'));
       used.add('L_2');
     } else {
+      if (cL.size > 14.9 || r2.size > 14.9) return null;
       put('L_2', beds[0]);
     }
 
@@ -3156,17 +3894,25 @@ export function buildUpperFloorPlan(floorReq, groundPlan, geom, externalStair) {
     // so C_2 keeps a continuous Entry Terrace -> Family Lounge path!
     if (beds.length >= 3) {
       if (needSouthL2Strip) {
-        const c2StripY = roundFt(r2.start + r2.size - entryStripFt, 3);
-        const c2LoungeH = roundFt(r2.size - entryStripFt - T, 3);
+        const c2StripY = roundFt(r2.start + r2.size - southEntryInRect, 3);
+        const c2LoungeH = roundFt(r2.size - southEntryInRect - T, 3);
         if (c2LoungeH < 6.0) return null;
         rooms.push(mkMergedWing(loungeReq.id, 'family_lounge', loungeReq.name, 'lounge', fIdx, wIdxRef.n++, cC.start, r2.start, cC.size, c2LoungeH));
-        rooms.push(mkTerrace(fIdx, tIdx++, cC.start, c2StripY, cC.size, entryStripFt, 'Open Terrace'));
+        rooms.push(mkTerrace(fIdx, tIdx++, cC.start, c2StripY, cC.size, southEntryInRect, 'Open Terrace'));
         used.add('C_2');
-        put('R_2', beds[2]);
+        if (!putUpperR2Bed(beds[2])) return null;
       } else {
-        if (cC.size > 14.9 && cC.size - 14.5 - T >= 1.5) {
-          rooms.push(mkRoom(beds[2], cC.start, r2.start, 14.5, r2.size));
-          rooms.push(mkTerrace(fIdx, tIdx++, roundFt(cC.start + 14.5 + T, 3), r2.start, roundFt(cC.size - 14.5 - T, 3), r2.size, 'Open Terrace'));
+        if (cC.size > 14.9 || r2.size > 14.9) {
+          const cw = cC.size > 14.9 ? roundFt(Math.min(14.5, cC.size - 1.5 - T), 3) : cC.size;
+          const ch = r2.size > 14.9 ? roundFt(Math.min(14.5, r2.size - 1.5 - T), 3) : r2.size;
+          if (cw < 8.5 || ch < 8.5) return null;
+          rooms.push(mkRoom(beds[2], cC.start, r2.start, cw, ch));
+          if (cw < cC.size) {
+            rooms.push(mkTerrace(fIdx, tIdx++, roundFt(cC.start + cw + T, 3), r2.start, roundFt(cC.size - cw - T, 3), ch, 'Open Terrace'));
+          }
+          if (ch < r2.size) {
+            rooms.push(mkTerrace(fIdx, tIdx++, cC.start, roundFt(r2.start + ch + T, 3), cC.size, roundFt(r2.size - ch - T, 3), 'Open Terrace'));
+          }
           used.add('C_2');
         } else {
           put('C_2', beds[2]);
@@ -3288,7 +4034,7 @@ export function generateRawCandidates(input, requirements) {
     const strategiesByFacing = {
       north: ['N_4COL_GRAND', 'N_3COL_VASTU', 'N_3COL_ALT', 'N_2COL_COMPACT'],
       south: ['S_REF_EAST_ENTRY', 'S_4COL_GRAND', 'S_3COL_VASTU', 'S_3COL_ALT', 'S_2COL_COMPACT'],
-      east:  ['E_4ROW_GRAND', 'E_3ROW_VASTU', 'E_3ROW_ALT', 'E_2ROW_COMPACT'],
+      east:  ['E_4ROW_GRAND', 'E_3ROW_VASTU', 'E_3ROW_ALT', 'E_SPINE_3BHK', 'E_2ROW_COMPACT'],
       west:  ['W_SPINE_VASTU', 'W_COMPACT_SPINE', 'W_4ROW_GRAND', 'W_3ROW_VASTU', 'W_3ROW_ALT', 'W_2ROW_COMPACT'],
     };
 

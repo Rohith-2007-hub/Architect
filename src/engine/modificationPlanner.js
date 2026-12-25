@@ -27,6 +27,7 @@ export const MODIFICATION_ACTIONS = Object.freeze([
   'set_optional_room',
   'improve_ventilation',
   'adjust_staircase',
+  'adjust_setbacks',
   'select_layout_variant',
   'update_program',
 ]);
@@ -284,6 +285,30 @@ export function validateModificationSchema(modifications, currentCandidate) {
       continue;
     }
 
+    if (action === 'adjust_setbacks') {
+      const rearFt = raw.rear_ft != null ? Number(raw.rear_ft) : null;
+      const sideFt = raw.side_ft != null ? Number(raw.side_ft) : null;
+      const op = raw.operation && VALID_OPERATIONS.includes(raw.operation) ? raw.operation : null;
+      const amt = raw.amount_ft != null ? Number(raw.amount_ft) : 1.0;
+      if (rearFt !== null && (!Number.isFinite(rearFt) || rearFt < 0 || rearFt > 25)) {
+        return { ok: false, error: 'Rear setback must be a positive number of feet.', validated: [] };
+      }
+      if (sideFt !== null && (!Number.isFinite(sideFt) || sideFt < 0 || sideFt > 15)) {
+        return { ok: false, error: 'Side setback must be a positive number of feet.', validated: [] };
+      }
+      if (rearFt === null && sideFt === null && !op) {
+        return { ok: false, error: 'Specify rear_ft, side_ft, or an operation for adjust_setbacks.', validated: [] };
+      }
+      validated.push({
+        action,
+        rear_ft: rearFt,
+        side_ft: sideFt,
+        operation: op,
+        amount_ft: Number.isFinite(amt) && amt > 0 ? Math.min(amt, 6) : 1.0,
+      });
+      continue;
+    }
+
     if (action === 'select_layout_variant') {
       const variant = String(raw.variant || 'alternative').trim().toLowerCase();
       if (!VALID_VARIANTS.includes(variant)) {
@@ -434,6 +459,28 @@ export function evaluateModificationProposal({ currentInput, currentCandidate, m
             : `Ensure staircase stays in front outer bay (${mod.preference.replace('_', ' ')})`
       );
       tradeoffs.add('Adjusts front setback, L-shaped front wing, and rear yard preset cleanly within stair rules.');
+    } else if (mod.action === 'adjust_setbacks') {
+      affectedRooms.add('Building Setbacks & Envelope');
+      if (mod.rear_ft !== null && (mod.rear_ft < 2.0 || mod.rear_ft > 9.0)) {
+        blockedReasons.push(
+          `Mandatory setback rules require the rear setback to stay between 2 ft minimum and 9 ft maximum (requested ${mod.rear_ft} ft).`
+        );
+        continue;
+      }
+      if (mod.side_ft !== null && (mod.side_ft < 2.0 || mod.side_ft > 6.0)) {
+        blockedReasons.push(
+          `Mandatory setback rules require side setbacks to stay between 2 ft minimum and 6 ft maximum (requested ${mod.side_ft} ft).`
+        );
+        continue;
+      }
+      const parts = [];
+      if (mod.rear_ft !== null) parts.push(`rear setback to ${mod.rear_ft} ft`);
+      if (mod.side_ft !== null) parts.push(`wide side setback to ${mod.side_ft} ft`);
+      if (parts.length === 0 && mod.operation) {
+        parts.push(`${mod.operation} open setback by ~${mod.amount_ft} ft`);
+      }
+      requestedChanges.push(`Adjust ${parts.join(' and ')}`);
+      tradeoffs.add('Room depths and front/rear courtyard proportions will adjust while preserving >= 2 ft minimum clearances.');
     } else if (mod.action === 'select_layout_variant') {
       affectedRooms.add('Overall Floor Arrangement');
       requestedChanges.push(`Switch to a different valid layout arrangement (${mod.variant.replace('_', ' ')})`);
@@ -613,6 +660,23 @@ export function applyModificationProposal({ currentInput, currentCandidate, modi
         prefs.stairGapPreference = 'open';
         prefs.presetBias = 'wide_yard';
       }
+    } else if (mod.action === 'adjust_setbacks') {
+      const curRear = currentCandidate?.plotGeom?.setbacks?.rear ?? 4.0;
+      if (mod.rear_ft !== null) {
+        prefs.rearTargetFt = clamp(mod.rear_ft, 2.0, 9.0);
+      } else if (mod.operation === 'increase') {
+        prefs.rearTargetFt = clamp(curRear + (mod.amount_ft ?? 1.5), 2.0, 9.0);
+      } else if (mod.operation === 'decrease') {
+        prefs.rearTargetFt = clamp(curRear - (mod.amount_ft ?? 1.5), 2.0, 9.0);
+      }
+      if (Number.isFinite(prefs.rearTargetFt)) {
+        if (prefs.rearTargetFt <= 2.5) prefs.presetBias = 'spacious';
+        else if (prefs.rearTargetFt <= 5.5) prefs.presetBias = 'balanced';
+        else prefs.presetBias = 'wide_yard';
+      }
+      if (mod.side_ft !== null) {
+        prefs.wideSideTargetFt = clamp(mod.side_ft, 2.0, 6.0);
+      }
     } else if (mod.action === 'select_layout_variant') {
       if (mod.variant === 'alternative') {
         if (currentCandidate?.strategyId) prefs.avoidStrategyId = currentCandidate.strategyId;
@@ -671,6 +735,14 @@ export function applyModificationProposal({ currentInput, currentCandidate, modi
   // Build transparent summary comparing before vs after for the exact targeted rooms
   const summaryLines = [...preCheck.preview.requestedChanges];
   const isEW = chosen.input.facing === 'east' || chosen.input.facing === 'west';
+  const setbackMods = preCheck.preview.validatedModifications.filter((m) => m.action === 'adjust_setbacks');
+  if (setbackMods.length > 0 && chosen.plotGeom?.setbacks) {
+    const prevRear = currentCandidate?.plotGeom?.setbacks?.rear;
+    const nextRear = chosen.plotGeom.setbacks.rear;
+    if (Number.isFinite(prevRear) && Number.isFinite(nextRear) && Math.abs(nextRear - prevRear) >= 0.1) {
+      summaryLines.push(`Rear Setback: ${prevRear.toFixed(1)}' -> ${nextRear.toFixed(1)}'`);
+    }
+  }
   const resizeMods = preCheck.preview.validatedModifications.filter((m) => m.action === 'resize_room');
   let anyResizeChanged = resizeMods.length === 0;
   const unchangedLabels = [];

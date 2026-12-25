@@ -85,15 +85,26 @@ export function evaluateFloorVastu(floorPlan, plotGeom, isGroundFloor = true, ex
       status: 'ok',
     };
 
-    // 1. Kitchen — MANDATORY SE corner on ground floor (honors East SE stepped-forward L-wing!)
+    // 1. Kitchen — MANDATORY SE corner on ground floor (honors East/South stepped-forward L-wing!)
     if (room.type === 'kitchen' && isGroundFloor) {
       const wingIn = plotGeom.frontWingInnerRect;
-      const seEnv = (wingIn && room.x + room.w > envBounds.x + envBounds.w + 0.1)
-        ? { ...envBounds, w: (wingIn.x + wingIn.w) - envBounds.x }
-        : envBounds;
+      let seEnv = envBounds;
+      if (wingIn) {
+        const extEast = room.x + room.w > envBounds.x + envBounds.w + 0.1 && wingIn.x + wingIn.w > envBounds.x + envBounds.w + 0.1;
+        const extSouth = room.y + room.h > envBounds.y + envBounds.h + 0.1 && wingIn.y + wingIn.h > envBounds.y + envBounds.h + 0.1;
+        if (extEast || extSouth) {
+          seEnv = {
+            x: envBounds.x,
+            y: envBounds.y,
+            w: extEast ? (wingIn.x + wingIn.w) - envBounds.x : envBounds.w,
+            h: extSouth ? (wingIn.y + wingIn.h) - envBounds.y : envBounds.h,
+          };
+        }
+      }
       const seEdges = seEnv === envBounds ? edges : getTouchedEnvelopeEdges(room, seEnv, 0.08);
+      const seQuad = seEnv === envBounds ? quadrant : getQuadrantForRect(room, seEnv);
       const seRatio = getZoneOverlapRatio(room, 'SE', seEnv);
-      const inSeCorner = (seEdges.east && seEdges.south) || (quadrant === 'SE' && seRatio >= 0.45 && (seEdges.east || seEdges.south));
+      const inSeCorner = (seEdges.east && seEdges.south) || (seQuad === 'SE' && seRatio >= 0.45 && (seEdges.east || seEdges.south));
       const touchesExt = seEdges.east || seEdges.south || seEdges.north || seEdges.west;
       totalWeight += 30;
 
@@ -102,12 +113,12 @@ export function evaluateFloorVastu(floorPlan, plotGeom, isGroundFloor = true, ex
           code: 'KITCHEN_NOT_IN_SE',
           roomId: room.id,
           floor: floorPlan.floorIndex,
-          message: `Kitchen is in ${zone} (quadrant ${quadrant}, SE overlap ${(seRatio * 100).toFixed(0)}%), not in the required Southeast corner.`,
+          message: `Kitchen is in ${zone} (quadrant ${seQuad}, SE overlap ${(seRatio * 100).toFixed(0)}%), not in the required Southeast corner.`,
         });
         item.status = 'hard_fail';
       } else {
-        weightedPoints += edges.east && edges.south ? 30 : 25;
-        if (!(edges.east && edges.south)) {
+        weightedPoints += seEdges.east && seEdges.south ? 30 : 25;
+        if (!(seEdges.east && seEdges.south)) {
           deviations.push({
             roomId: room.id,
             floor: floorPlan.floorIndex,
@@ -133,30 +144,53 @@ export function evaluateFloorVastu(floorPlan, plotGeom, isGroundFloor = true, ex
     //    sharing a common wall with Kitchen, a North-exterior-wall Pooja placed directly
     //    in front of Bedroom 2 facing East is accepted with an explicit soft-rule deviation!)
     if (room.type === 'pooja' && isGroundFloor) {
-      const neRatio = getZoneOverlapRatio(room, 'NE', envBounds);
-      const inNeCorner = (edges.east && edges.north) || (quadrant === 'NE' && neRatio >= 0.5 && (edges.east || edges.north));
+      const wingIn = plotGeom.frontWingInnerRect;
+      let neEnv = envBounds;
+      if (wingIn) {
+        const extEast = room.x + room.w > envBounds.x + envBounds.w + 0.1 && wingIn.x + wingIn.w > envBounds.x + envBounds.w + 0.1;
+        const extNorth = room.y < envBounds.y - 0.1 && wingIn.y < envBounds.y - 0.1;
+        if (extEast || extNorth) {
+          neEnv = {
+            x: envBounds.x,
+            y: extNorth ? wingIn.y : envBounds.y,
+            w: extEast ? (wingIn.x + wingIn.w) - envBounds.x : envBounds.w,
+            h: extNorth ? (envBounds.y + envBounds.h) - wingIn.y : envBounds.h,
+          };
+        }
+      }
+      const neEdges = neEnv === envBounds ? edges : getTouchedEnvelopeEdges(room, neEnv, 0.08);
+      const neQuad = neEnv === envBounds ? quadrant : getQuadrantForRect(room, neEnv);
+      const neRatio = getZoneOverlapRatio(room, 'NE', neEnv);
+      const inNeCorner = (neEdges.east && neEdges.north) || (neQuad === 'NE' && neRatio >= 0.20 && (neEdges.east || neEdges.north));
       const inWestNorthFrontOfBed = plotGeom.facing === 'west'
-        && edges.north
+        && neEdges.north
         && (cy < envBounds.y + envBounds.h * 0.5)
         && (cx >= envBounds.x + envBounds.w * 0.20);
       totalWeight += 25;
 
-      if ((!inNeCorner && !inWestNorthFrontOfBed) || !(edges.east || edges.north)) {
+      if ((!inNeCorner && !inWestNorthFrontOfBed) || !(neEdges.east || neEdges.north)) {
         hardFailures.push({
           code: 'POOJA_NOT_IN_NE',
           roomId: room.id,
           floor: floorPlan.floorIndex,
-          message: `Pooja room is in ${zone} (quadrant ${quadrant}), not in the required Northeast corner.`,
+          message: `Pooja room is in ${zone} (quadrant ${neQuad}), not in the required Northeast corner.`,
         });
         item.status = 'hard_fail';
       } else if (inNeCorner) {
-        const eastPrefBonus = edges.east ? 25 : 20;
+        const strongNe = (neEdges.east && neEdges.north) || neRatio >= 0.5;
+        const eastPrefBonus = neEdges.east ? (strongNe ? 25 : 21) : (strongNe ? 20 : 18);
         weightedPoints += eastPrefBonus;
-        if (!edges.east) {
+        if (!neEdges.east) {
           deviations.push({
             roomId: room.id,
             floor: floorPlan.floorIndex,
             message: 'Pooja room is in NE zone but not along the preferred Eastern edge.',
+          });
+        } else if (!strongNe) {
+          deviations.push({
+            roomId: room.id,
+            floor: floorPlan.floorIndex,
+            message: `Pooja sits in NE quadrant along ${neEdges.east ? 'East' : 'North'} external wall (${(neRatio * 100).toFixed(0)}% NE zone overlap).`,
           });
         }
       } else {

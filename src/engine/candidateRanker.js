@@ -167,6 +167,16 @@ function computeAiPreferenceScoreAdj(evaluated, input) {
   if (prefs.preferStrategyId && evaluated.strategyId === prefs.preferStrategyId) adj += 10;
   if (prefs.avoidStrategyId && evaluated.strategyId === prefs.avoidStrategyId) adj -= 12;
 
+  if (Number.isFinite(prefs.rearTargetFt)) {
+    const rearDiff = Math.abs((evaluated.plotGeom.setbacks.rear || 0) - prefs.rearTargetFt);
+    adj += rearDiff <= 0.35 ? 16 : rearDiff <= 1.0 ? 8 : -Math.min(12, rearDiff * 2.5);
+  }
+  if (Number.isFinite(prefs.wideSideTargetFt)) {
+    const wideActual = Math.max(evaluated.plotGeom.setbacks.sideU0 || 0, evaluated.plotGeom.setbacks.sideU1 || 0);
+    const sideDiff = Math.abs(wideActual - prefs.wideSideTargetFt);
+    adj += sideDiff <= 0.35 ? 14 : sideDiff <= 1.0 ? 6 : -Math.min(10, sideDiff * 2.5);
+  }
+
   if (prefs.maximizeVentilation) {
     adj += ((evaluated.ventilation?.ventilationScore || 80) - 80) * 0.45;
     if (evaluated.plotGeom.setbacks.rear >= 3.5) adj += 5;
