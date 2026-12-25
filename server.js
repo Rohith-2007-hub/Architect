@@ -11,7 +11,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-import { loadEnvFile } from './src/server/envLoader.js';
+import { loadEnvFile, scrubSecrets } from './src/server/envLoader.js';
 import { getAiConfig } from './src/server/aiConfig.js';
 import {
   classifyUserRequest,
@@ -22,7 +22,8 @@ import {
   PUBLIC_UNAVAILABLE_REPLY,
   safeLogError,
 } from './src/server/securityGuard.js';
-import { buildAssistantSystemPrompt, buildAssistantUserPrompt } from './src/server/aiPromptBuilder.js';
+import { AI_TOOL_DECLARATIONS, buildAssistantSystemPrompt, buildAssistantUserPrompt } from './src/server/aiPromptBuilder.js';
+import { tryFastPathResponse } from './src/server/fastPathResponder.js';
 import { createProviderManager } from './src/server/providerManager.js';
 import {
   evaluateModificationProposal,
@@ -219,15 +220,118 @@ export function createAppServer({
           return;
         }
 
+        const fastReply = tryFastPathResponse({
+          message: classification.cleanMessage,
+          planContext,
+        });
+        if (fastReply) {
+          providerManager.usage.fastPathHits = (providerManager.usage.fastPathHits || 0) + 1;
+          duplicateGuard.setCached(dedupeKey, fastReply);
+          sendJson(res, 200, fastReply);
+          return;
+        }
+
+        const buildFinalPayload = (aiRes) => {
+          let responsePayload = {
+            ok: true,
+            intent: aiRes.data.intent,
+            reply: aiRes.data.reply,
+            modifications: [],
+            preview: null,
+            requires_clarification: Boolean(aiRes.data.requires_clarification),
+            clarification_question: aiRes.data.clarification_question || null,
+          };
+
+          if (aiRes.data.intent === 'modify_floor_plan') {
+            const stubCandidate = {
+              strategyId: planContext.strategyId,
+              plotGeom: { setbacks: planContext.setbacks || { rear: 4 }, innerRect: { x: 0, y: 0, w: 10, h: 10 } },
+              floors: [{ rooms: (planContext.rooms || []).map((r) => ({ id: r.id, name: r.name, type: r.type })) }],
+            };
+            const evalRes = evaluateModificationProposal({
+              currentInput: planContext.input,
+              currentCandidate: stubCandidate,
+              modifications: aiRes.data.modifications,
+              explanation: aiRes.data.explanation || aiRes.data.reply,
+            });
+
+            if (!evalRes.ok) {
+              responsePayload = {
+                ok: true,
+                intent: 'reject_constraint',
+                reply: evalRes.reason,
+                modifications: [],
+                preview: null,
+                requires_clarification: false,
+                clarification_question: null,
+              };
+            } else {
+              responsePayload.modifications = evalRes.preview.validatedModifications;
+              responsePayload.preview = evalRes.preview;
+            }
+          }
+          return responsePayload;
+        };
+
+        const wantStream = Boolean(body?.stream) || String(req.headers.accept || '').includes('text/event-stream');
+        const userPrompt = buildAssistantUserPrompt(planContext, classification.cleanMessage, history);
+
+        if (wantStream) {
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache, no-transform',
+            Connection: 'keep-alive',
+            'X-Content-Type-Options': 'nosniff',
+            'X-Frame-Options': 'SAMEORIGIN',
+            'Referrer-Policy': 'no-referrer',
+          });
+          const sendEvent = (evt, data) => {
+            if (res.writableEnded || res.destroyed) return;
+            res.write(`event: ${evt}\ndata: ${JSON.stringify(data)}\n\n`);
+          };
+          const secretEnv = {
+            GEMINI_API_KEY: cfg.keys.gemini,
+            GROQ_API_KEY: cfg.keys.groq,
+            ADMIN_STATUS_TOKEN: cfg.keys.adminToken,
+          };
+          const aiRes = await providerManager.completeWithFallback({
+            systemPrompt,
+            userPrompt,
+            history,
+            planContext,
+            tools: AI_TOOL_DECLARATIONS,
+            onDelta: (chunk) => {
+              const safeChunk = scrubSecrets(chunk, secretEnv);
+              if (safeChunk) sendEvent('delta', { text: safeChunk });
+            },
+          });
+          if (!aiRes.ok) {
+            sendEvent('error', {
+              ok: false,
+              errorCode: 'AI_UNAVAILABLE',
+              reply: PUBLIC_UNAVAILABLE_REPLY,
+              modifications: [],
+              preview: null,
+            });
+            res.end();
+            return;
+          }
+          const finalPayload = buildFinalPayload(aiRes);
+          duplicateGuard.setCached(dedupeKey, finalPayload);
+          sendEvent('done', finalPayload);
+          res.end();
+          return;
+        }
+
         let pending = duplicateGuard.getInFlight(dedupeKey);
         if (!pending) {
-          const userPrompt = buildAssistantUserPrompt(planContext, classification.cleanMessage);
           pending = providerManager
             .completeWithFallback({
               systemPrompt,
               userPrompt,
               history,
               planContext,
+              tools: AI_TOOL_DECLARATIONS,
             })
             .finally(() => {
               duplicateGuard.clearInFlight(dedupeKey);
@@ -247,44 +351,7 @@ export function createAppServer({
           return;
         }
 
-        let responsePayload = {
-          ok: true,
-          intent: aiRes.data.intent,
-          reply: aiRes.data.reply,
-          modifications: [],
-          preview: null,
-          requires_clarification: Boolean(aiRes.data.requires_clarification),
-          clarification_question: aiRes.data.clarification_question || null,
-        };
-
-        if (aiRes.data.intent === 'modify_floor_plan') {
-          const stubCandidate = {
-            strategyId: planContext.strategyId,
-            floors: [{ rooms: (planContext.rooms || []).map((r) => ({ id: r.id, name: r.name, type: r.type })) }],
-          };
-          const evalRes = evaluateModificationProposal({
-            currentInput: planContext.input,
-            currentCandidate: stubCandidate,
-            modifications: aiRes.data.modifications,
-            explanation: aiRes.data.explanation || aiRes.data.reply,
-          });
-
-          if (!evalRes.ok) {
-            responsePayload = {
-              ok: true,
-              intent: 'reject_constraint',
-              reply: evalRes.reason,
-              modifications: [],
-              preview: null,
-              requires_clarification: false,
-              clarification_question: null,
-            };
-          } else {
-            responsePayload.modifications = evalRes.preview.validatedModifications;
-            responsePayload.preview = evalRes.preview;
-          }
-        }
-
+        const responsePayload = buildFinalPayload(aiRes);
         duplicateGuard.setCached(dedupeKey, responsePayload);
         sendJson(res, 200, responsePayload);
         return;
@@ -318,7 +385,10 @@ export function createAppServer({
         const stubCandidate = planContext.hasPlan
           ? {
               strategyId: planContext.strategyId,
-              plotGeom: { innerRect: { x: 0, y: 0, w: 10, h: 10 } },
+              plotGeom: {
+                setbacks: planContext.setbacks || { rear: 4 },
+                innerRect: { x: 0, y: 0, w: 10, h: 10 },
+              },
               floors: [
                 {
                   rooms: (planContext.rooms || []).map((r) => ({

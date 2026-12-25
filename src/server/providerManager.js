@@ -3,6 +3,7 @@
  *
  * - Executes primary provider first (configured via AI_PRIMARY_PROVIDER, default Gemini)
  * - Falls back once to secondary provider (default Groq) on key/quota/timeout/network/malformed failure
+ * - Supports both standard single-shot completion and SSE token streaming (when no tool call occurs)
  * - Never retries in an infinite loop
  * - Never discloses internal provider errors, model IDs, or API keys to public callers
  */
@@ -11,6 +12,7 @@ import { getAiConfig } from './aiConfig.js';
 import { createGeminiProvider } from './providers/geminiProvider.js';
 import { createGroqProvider } from './providers/groqProvider.js';
 import { validateAiModelResponse } from './aiResponseValidator.js';
+import { AI_TOOL_DECLARATIONS } from './aiPromptBuilder.js';
 import { PUBLIC_UNAVAILABLE_REPLY } from './securityGuard.js';
 
 export function createProviderManager({
@@ -25,6 +27,7 @@ export function createProviderManager({
 
   const usage = {
     totalRequests: 0,
+    fastPathHits: 0,
     blockedPolicy: 0,
     blockedRateLimit: 0,
     cacheHits: 0,
@@ -33,7 +36,7 @@ export function createProviderManager({
     providerFailures: 0,
   };
 
-  async function completeWithFallback({ systemPrompt, userPrompt, history, planContext }) {
+  async function completeWithFallback({ systemPrompt, userPrompt, history, planContext, tools = AI_TOOL_DECLARATIONS, onDelta = null }) {
     const cfg = getConfig();
     const order = [cfg.primaryProvider, cfg.secondaryProvider].filter(
       (name, idx, arr) => name && providers[name] && arr.indexOf(name) === idx
@@ -52,30 +55,62 @@ export function createProviderManager({
         continue;
       }
 
-      const rawRes = await prov.generate({
-        apiKey,
-        model,
-        fallbackModels: cfg.fallbackModels?.[name] || [],
-        systemPrompt,
-        userPrompt,
-        history,
-        timeoutMs: cfg.timeoutMs,
-        maxResponseTokens: cfg.maxResponseTokens,
-      });
+      const useStream = Boolean(onDelta && typeof prov.generateStream === 'function');
+      let streamedChunks = false;
+      const safeOnDelta = useStream
+        ? (chunk) => {
+            if (!chunk) return;
+            streamedChunks = true;
+            onDelta(chunk);
+          }
+        : null;
+
+      const rawRes = useStream
+        ? await prov.generateStream({
+            apiKey,
+            model,
+            fallbackModels: cfg.fallbackModels?.[name] || [],
+            systemPrompt,
+            userPrompt,
+            history,
+            tools,
+            timeoutMs: cfg.timeoutMs,
+            maxResponseTokens: cfg.maxResponseTokens,
+            onDelta: safeOnDelta,
+          })
+        : await prov.generate({
+            apiKey,
+            model,
+            fallbackModels: cfg.fallbackModels?.[name] || [],
+            systemPrompt,
+            userPrompt,
+            history,
+            tools,
+            timeoutMs: cfg.timeoutMs,
+            maxResponseTokens: cfg.maxResponseTokens,
+          });
 
       if (!rawRes.ok) {
         lastFailureCode = rawRes.errorCode || 'PROVIDER_ERROR';
+        if (streamedChunks) break; // Never mix partial primary text with secondary output
         continue;
       }
 
-      const validated = validateAiModelResponse(rawRes.text, { planContext, env: {
-        GEMINI_API_KEY: cfg.keys.gemini,
-        GROQ_API_KEY: cfg.keys.groq,
-        ADMIN_STATUS_TOKEN: cfg.keys.adminToken,
-      } });
+      const validated = validateAiModelResponse(
+        { text: rawRes.text, toolCall: rawRes.toolCall || null },
+        {
+          planContext,
+          env: {
+            GEMINI_API_KEY: cfg.keys.gemini,
+            GROQ_API_KEY: cfg.keys.groq,
+            ADMIN_STATUS_TOKEN: cfg.keys.adminToken,
+          },
+        }
+      );
 
       if (!validated.ok) {
         lastFailureCode = validated.errorCode || 'MALFORMED_RESPONSE';
+        if (streamedChunks) break;
         continue;
       }
 
@@ -85,7 +120,7 @@ export function createProviderManager({
       return {
         ok: true,
         data: validated.data,
-        meta: { usedFallback: i > 0 },
+        meta: { usedFallback: i > 0, streamed: streamedChunks },
       };
     }
 

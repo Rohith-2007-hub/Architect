@@ -124,13 +124,32 @@ export function initAiAssistant({
     activePreviewCard = null;
   }
 
+  function renderSafeFormattedText(el, text) {
+    el.innerHTML = '';
+    const src = String(text ?? '');
+    const parts = src.split(/(\*\*[^*\n]+\*\*)/g);
+    for (const part of parts) {
+      if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+        const strong = document.createElement('strong');
+        strong.textContent = part.slice(2, -2);
+        el.appendChild(strong);
+      } else {
+        const lines = part.split('\n');
+        for (let i = 0; i < lines.length; i++) {
+          if (i > 0) el.appendChild(document.createElement('br'));
+          if (lines[i]) el.appendChild(document.createTextNode(lines[i]));
+        }
+      }
+    }
+  }
+
   function appendMessage(role, text, preview = null) {
     const row = document.createElement('div');
     row.className = `ai-msg ai-msg-${role}`;
 
     const bubble = document.createElement('div');
     bubble.className = 'ai-msg-bubble';
-    bubble.textContent = text;
+    renderSafeFormattedText(bubble, text);
     row.appendChild(bubble);
 
     if (preview && role === 'assistant') {
@@ -141,6 +160,7 @@ export function initAiAssistant({
 
     els.messages.appendChild(row);
     els.messages.scrollTop = els.messages.scrollHeight;
+    return { row, bubble };
   }
 
   function buildPreviewCard(preview) {
@@ -287,16 +307,76 @@ export function initAiAssistant({
     els.charCount.textContent = '0 / 1200';
 
     const ctx = getPlanContext();
+    let streamHolder = null;
     try {
       const resp = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message,
-          history: history.slice(-8),
+          history: history.slice(-6),
           planContext: ctx,
+          stream: true,
         }),
       });
+
+      const contentType = resp.headers.get('content-type') || '';
+      if (contentType.includes('text/event-stream') && resp.body) {
+        streamHolder = appendMessage('assistant', '');
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let sseBuf = '';
+        let streamedText = '';
+        let finalPayload = null;
+
+        const processFrame = (rawFrame) => {
+          const lines = rawFrame.split(/\r?\n/);
+          let evtName = 'message';
+          let dataLines = [];
+          for (const line of lines) {
+            if (line.startsWith('event:')) evtName = line.slice(6).trim();
+            else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+          }
+          if (dataLines.length === 0) return;
+          let payload;
+          try { payload = JSON.parse(dataLines.join('\n')); } catch { return; }
+          if (evtName === 'delta' && typeof payload?.text === 'string') {
+            streamedText += payload.text;
+            renderSafeFormattedText(streamHolder.bubble, streamedText);
+            els.messages.scrollTop = els.messages.scrollHeight;
+          } else if (evtName === 'done' || evtName === 'error') {
+            finalPayload = payload;
+          }
+        };
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          sseBuf += decoder.decode(value, { stream: true });
+          let sepIdx;
+          while ((sepIdx = sseBuf.indexOf('\n\n')) >= 0) {
+            const frame = sseBuf.slice(0, sepIdx);
+            sseBuf = sseBuf.slice(sepIdx + 2);
+            if (frame.trim()) processFrame(frame);
+          }
+        }
+        if (sseBuf.trim()) processFrame(sseBuf);
+
+        const replyText = finalPayload?.reply || streamedText || 'Our AI assistant is temporarily unavailable. Please try again later.';
+        renderSafeFormattedText(streamHolder.bubble, replyText);
+        if (finalPayload?.intent === 'modify_floor_plan' && finalPayload?.preview) {
+          dismissPendingPreview('Superseded by newer preview');
+          streamHolder.row.appendChild(buildPreviewCard(finalPayload.preview));
+        }
+        els.messages.scrollTop = els.messages.scrollHeight;
+
+        if (finalPayload?.ok !== false) {
+          history.push({ role: 'user', content: message });
+          history.push({ role: 'assistant', content: replyText });
+          if (history.length > 14) history = history.slice(-14);
+        }
+        return;
+      }
 
       const data = await resp.json().catch(() => null);
       if (!resp.ok && !data?.reply) {
@@ -310,9 +390,13 @@ export function initAiAssistant({
 
       history.push({ role: 'user', content: message });
       history.push({ role: 'assistant', content: replyText });
-      if (history.length > 20) history = history.slice(-20);
+      if (history.length > 14) history = history.slice(-14);
     } catch {
-      appendMessage('assistant', 'Our AI assistant is temporarily unavailable. Please try again later.');
+      if (streamHolder) {
+        renderSafeFormattedText(streamHolder.bubble, 'Our AI assistant is temporarily unavailable. Please try again later.');
+      } else {
+        appendMessage('assistant', 'Our AI assistant is temporarily unavailable. Please try again later.');
+      }
     } finally {
       inFlight = false;
       els.btnSend.disabled = false;

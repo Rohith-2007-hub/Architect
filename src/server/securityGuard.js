@@ -197,6 +197,8 @@ export function sanitizePlanContext(raw) {
     optionTag: safeStr(raw.optionTag, 36),
     strategyId: safeStr(raw.strategyId, 32),
     strategyLabel: safeStr(raw.strategyLabel, 72),
+    builtUpSqFt: safeNum(raw.builtUpSqFt),
+    plinthSqFt: safeNum(raw.plinthSqFt),
     input,
     scores,
     setbacks,

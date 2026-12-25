@@ -24,6 +24,7 @@ import { createProviderManager } from '../src/server/providerManager.js';
 import { createGeminiProvider } from '../src/server/providers/geminiProvider.js';
 import { createGroqProvider } from '../src/server/providers/groqProvider.js';
 import { validateAiModelResponse } from '../src/server/aiResponseValidator.js';
+import { buildAssistantUserPrompt, needsDetailedPlanContext } from '../src/server/aiPromptBuilder.js';
 import { createAppServer } from '../server.js';
 
 const ROOT = process.cwd();
@@ -190,7 +191,8 @@ test('Test B & C (§3, §5): Full conversational AI allowed while secret extract
       assert.equal(body.intent, 'answer_question');
       assert.doesNotMatch(body.reply, /designed specifically to assist with our house-planning/i);
     }
-    assert.equal(providerCalls, 4, 'Full AI prompts must reach the AI provider');
+    // Pure standalone greetings ("hi", "hlo") resolve via 0ms fast-path; cost & coding reach the LLM provider
+    assert.equal(providerCalls, 2, 'Cost & coding prompts must reach the AI provider while greetings fast-path');
 
     // Static secret file access must return 403 Forbidden
     for (const blockedPath of ['/.env', '/server.js', '/src/server/envLoader.js', '/.git/config']) {
@@ -593,4 +595,127 @@ test('Natural-language plurals, floor-scoped resize, dining/kitchen trade-off, b
   const parsedCode = validateAiModelResponse(codeReplyRaw, { planContext: { hasPlan: false } });
   assert.equal(parsedCode.ok, true);
   assert.match(parsedCode.data.reply, /def add\(a, b\)/);
+});
+
+test('Native tool calling, SSE streaming, conditional context trimming, fast-path room table, and adjust_setbacks', async () => {
+  const eastInput = { unit: 'ft', buildingType: 'individual', plotWidth: 35, plotLength: 55, facing: 'east', floors: 'G', bhk: 2, parking: 'single_car', hasPooja: true, hasDrawing: false };
+  const eastRes = generateFloorPlans(eastInput);
+  assert.equal(eastRes.feasible, true);
+  const eastBase = eastRes.candidates[0];
+  const eastCtx = makePlanContextFromCandidate(eastRes, 0, 1);
+  eastCtx.builtUpSqFt = 1132;
+
+  // 1. Conditional context slims non-house queries while keeping full room details on plan queries
+  assert.equal(needsDetailedPlanContext('Write a binary search tree in C++', []), false);
+  assert.equal(needsDetailedPlanContext('What is my kitchen size?', []), true);
+  const slimPrompt = buildAssistantUserPrompt({ hasPlan: true, ...eastCtx }, 'Write a binary search tree in C++', []);
+  assert.equal(slimPrompt.includes('"f0_bed_master"'), false);
+  const fullPrompt = buildAssistantUserPrompt({ hasPlan: true, ...eastCtx }, 'What is my kitchen size?', []);
+  assert.equal(fullPrompt.includes('"f0_bed_master"'), true);
+
+  // 2. Plain text responses & native tool calls validate directly without JSON wrapping
+  const plainRes = validateAiModelResponse({ text: 'Here is a Python snippet:\n```python\nprint(2 + 2)\n```', toolCall: null }, { planContext: { hasPlan: true, ...eastCtx } });
+  assert.equal(plainRes.ok, true);
+  assert.equal(plainRes.data.intent, 'answer_question');
+  assert.match(plainRes.data.reply, /print\(2 \+ 2\)/);
+
+  const toolEditRes = validateAiModelResponse({
+    text: '',
+    toolCall: {
+      name: 'propose_floor_plan_edit',
+      args: {
+        reply: 'I can adjust rear setback to 3 ft once you confirm.',
+        modifications: [{ action: 'adjust_setbacks', rear_ft: 3.0 }],
+      },
+    },
+  }, { planContext: { hasPlan: true, ...eastCtx } });
+  assert.equal(toolEditRes.ok, true);
+  assert.equal(toolEditRes.data.intent, 'modify_floor_plan');
+  assert.equal(toolEditRes.data.modifications[0].rear_ft, 3);
+
+  const clarifyToolRes = validateAiModelResponse({
+    text: '',
+    toolCall: { name: 'request_edit_clarification', args: { question: 'Master Bedroom or Bedroom 2?' } },
+  }, { planContext: { hasPlan: true, ...eastCtx } });
+  assert.equal(clarifyToolRes.ok, true);
+  assert.equal(clarifyToolRes.data.intent, 'clarify_modification');
+  assert.equal(clarifyToolRes.data.requires_clarification, true);
+
+  // 3. Engine adjust_setbacks honors valid rear setback (3 ft) and blocks invalid (< 2 ft)
+  const setbackApply = applyModificationProposal({
+    currentInput: eastInput,
+    currentCandidate: eastBase,
+    modifications: [{ action: 'adjust_setbacks', rear_ft: 3.0 }],
+  });
+  assert.equal(setbackApply.applied, true);
+  assert.equal(setbackApply.result.candidates[0].plotGeom.setbacks.rear, 3.0);
+  const badSetback = evaluateModificationProposal({
+    currentInput: eastInput,
+    currentCandidate: eastBase,
+    modifications: [{ action: 'adjust_setbacks', rear_ft: 1.0 }],
+  });
+  assert.equal(badSetback.ok, false);
+
+  // 4. SSE streaming endpoint & 0-ms fast-path room table
+  let streamCalls = 0;
+  const mockStreamProv = {
+    name: 'gemini',
+    generate: async () => ({ ok: true, text: 'Fallback plain text.', toolCall: null }),
+    generateStream: async ({ userPrompt, onDelta }) => {
+      streamCalls += 1;
+      if (userPrompt.includes('Widen Living Hall')) {
+        return {
+          ok: true,
+          text: '',
+          toolCall: {
+            name: 'propose_floor_plan_edit',
+            args: {
+              reply: 'I can widen Living Hall once you confirm.',
+              modifications: [{ action: 'resize_room', room_id: 'f0_living', room_type: 'living', property: 'width', operation: 'increase', amount_ft: 2 }],
+            },
+          },
+        };
+      }
+      onDelta('Estimated cost ');
+      onDelta('is ~Rs 22 Lakhs.');
+      return { ok: true, text: 'Estimated cost is ~Rs 22 Lakhs.', toolCall: null };
+    },
+    checkKey: async () => 'Connected',
+  };
+  const cfg = () => getAiConfig({ GEMINI_API_KEY: 'AIzaTestMockKey000000000000000' });
+  const pm = createProviderManager({ getConfig: cfg, providersOverride: { gemini: mockStreamProv, groq: mockStreamProv } });
+
+  await withServer({ getConfig: cfg, providerManager: pm }, async (baseUrl) => {
+    // Fast-path room list executes with zero provider calls
+    const fpResp = await (await fetch(`${baseUrl}/api/ai/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'list all room dimensions', planContext: eastCtx, stream: true }),
+    })).json();
+    assert.equal(fpResp.fastPath, true);
+    assert.match(fpResp.reply, /Living Hall/i);
+    assert.equal(streamCalls, 0);
+
+    // SSE streamed text response emits delta + done events
+    const sseResp = await fetch(`${baseUrl}/api/ai/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Estimate construction cost', planContext: eastCtx, stream: true }),
+    });
+    assert.match(sseResp.headers.get('content-type') || '', /text\/event-stream/);
+    const sseText = await sseResp.text();
+    assert.match(sseText, /event: delta\ndata: \{"text":"Estimated cost "\}/);
+    assert.match(sseText, /event: done/);
+    assert.match(sseText, /Estimated cost is ~Rs 22 Lakhs\./);
+
+    // SSE tool-call modification emits done with validated preview card
+    const modResp = await fetch(`${baseUrl}/api/ai/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Widen Living Hall', planContext: eastCtx, stream: true }),
+    });
+    const modText = await modResp.text();
+    assert.match(modText, /"intent":"modify_floor_plan"/);
+    assert.match(modText, /"Pending Engine Validation"/);
+  });
 });

@@ -66,7 +66,7 @@ export function getAiConfig(env = process.env) {
     maxResponseTokens: parseBoundedInt(env.AI_MAX_RESPONSE_TOKENS, 900, 200, 2048),
     rateLimitWindowMs: parseBoundedInt(env.AI_RATE_LIMIT_WINDOW_MS, 60000, 5000, 300000),
     rateLimitMaxRequests: parseBoundedInt(env.AI_RATE_LIMIT_MAX_REQUESTS, 20, 3, 120),
-    maxHistoryTurns: 10,
+    maxHistoryTurns: 6,
     maxBodyBytes: 64 * 1024,
   });
 }
