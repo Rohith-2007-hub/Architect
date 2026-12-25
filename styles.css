@@ -21,15 +21,23 @@
   box-sizing: border-box;
 }
 
+html,
+body {
+  overflow-x: hidden;
+  max-width: 100%;
+}
+
 body {
   margin: 0;
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
   font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
   background: var(--bg);
   color: var(--text);
   font-size: 13px;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .app-header {
@@ -384,6 +392,8 @@ select:focus {
   min-height: 480px;
   max-height: calc(100vh - 178px);
   overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y pinch-zoom;
   background-color: #f8fafc;
   background-image:
     linear-gradient(to right, #e2e8f0 1px, transparent 1px),
@@ -592,9 +602,129 @@ select:focus {
 @media (max-width: 800px) {
   .workspace {
     grid-template-columns: 1fr;
+    padding: 8px;
+    gap: 10px;
   }
   .panel {
     max-height: none;
+  }
+  .canvas-viewport {
+    min-height: 320px;
+    max-height: 68dvh;
+    padding: 8px;
+  }
+  .empty-state {
+    padding: 36px 16px;
+  }
+}
+
+@media (max-width: 640px) {
+  .app-header {
+    padding: 9px 12px;
+    gap: 8px;
+  }
+  .brand {
+    gap: 9px;
+    min-width: 0;
+  }
+  .brand-mark {
+    width: 32px;
+    height: 32px;
+    flex-shrink: 0;
+  }
+  .app-header h1 {
+    font-size: 14.5px;
+    line-height: 1.2;
+  }
+  .subtitle {
+    display: none;
+  }
+  .btn-ai-header {
+    padding: 7px 10px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .sidebar,
+  .inspector {
+    padding: 12px;
+  }
+  /* 16px avoids automatic iOS Safari focus zoom on form inputs */
+  input[type="number"],
+  select,
+  .ai-input-wrap textarea,
+  .ai-admin-row input {
+    font-size: 16px;
+    min-height: 40px;
+  }
+  .compass-picker {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .dir-btn span {
+    padding: 9px 4px;
+    font-size: 12.5px;
+  }
+  .toggle-field {
+    min-height: 34px;
+  }
+  .btn-block {
+    min-height: 44px;
+    font-size: 14px;
+  }
+  .stage-toolbar {
+    padding: 8px;
+    gap: 7px;
+  }
+  .tab-group {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .tab-group::-webkit-scrollbar {
+    display: none;
+  }
+  .tab-btn {
+    flex: none;
+    white-space: nowrap;
+    min-height: 34px;
+    padding: 6px 11px;
+  }
+  .toolbar-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .icon-btn,
+  .chip-toggle {
+    min-height: 34px;
+  }
+  .plan-primary-actions {
+    padding: 8px;
+    gap: 8px;
+  }
+  .btn-spotlight {
+    flex: 1 1 140px;
+    padding: 10px 12px;
+    font-size: 13px;
+    min-height: 44px;
+  }
+  .callout {
+    margin: 8px;
+    padding: 10px 12px;
+  }
+  .schedule-table {
+    font-size: 10.5px;
+    table-layout: fixed;
+  }
+  .schedule-table th,
+  .schedule-table td {
+    padding: 5px 3px;
+    word-break: break-word;
+  }
+  .app-footer {
+    padding: 8px 12px;
+    font-size: 10.5px;
   }
 }
 
@@ -935,10 +1065,32 @@ select:focus {
 
 @media (max-width: 640px) {
   .ai-drawer {
-    top: 56px;
-    left: 6px;
-    right: 6px;
-    bottom: 6px;
-    width: auto;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    height: 100dvh;
+    border-radius: 0;
+    border: none;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .ai-drawer-header {
+    padding: 10px 12px;
+  }
+  .ai-ctx-badge {
+    max-width: calc(100vw - 210px);
+  }
+  .ai-mini-btn {
+    padding: 6px 8px;
+    min-height: 32px;
+  }
+  .ai-close-btn {
+    font-size: 18px;
+    padding: 4px 8px;
+  }
+  .ai-send-btn {
+    min-height: 42px;
+    padding: 10px 14px;
   }
 }

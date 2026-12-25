@@ -81,26 +81,28 @@ export class Viewer3DModal {
     div.innerHTML = `
       <header class="v3d-topbar">
         <div class="v3d-brand">
-          <button id="v3dBack2d" class="v3d-btn" type="button">← Back to 2D Plan</button>
-          <div>
+          <button id="v3dBack2d" class="v3d-btn" type="button">← Back<span class="v3d-hide-xs"> to 2D Plan</span></button>
+          <button id="v3dMenuBtn" class="v3d-btn v3d-mobile-only" type="button" aria-expanded="false">☰ Rooms</button>
+          <div class="v3d-title-wrap">
             <div id="v3dTitle" class="v3d-title">3D House Studio</div>
             <div id="v3dSubtitle" class="v3d-subtitle">Exact geometry from generated 2D plan</div>
           </div>
         </div>
-        <div class="v3d-nav-group" role="tablist">
+        <div class="v3d-nav-group v3d-mode-tabs" role="tablist">
           <button id="v3dModeHouse" class="v3d-btn active" type="button">Full House</button>
           <button id="v3dModeGallery" class="v3d-btn" type="button">Explore Individual Rooms</button>
           <button id="v3dModeWalk" class="v3d-btn" type="button">Walkthrough</button>
           <button id="v3dToggle360" class="v3d-btn" type="button">360° View</button>
         </div>
-        <div class="v3d-nav-group">
-          <button id="v3dReset" class="v3d-btn" type="button">Reset View</button>
-          <button id="v3dFullscreen" class="v3d-btn" type="button">Full Screen</button>
+        <div class="v3d-nav-group v3d-util-group">
+          <button id="v3dReset" class="v3d-btn" type="button">Reset<span class="v3d-hide-xs"> View</span></button>
+          <button id="v3dFullscreen" class="v3d-btn v3d-hide-xs" type="button">Full Screen</button>
         </div>
       </header>
 
       <div class="v3d-body">
-        <aside class="v3d-sidebar">
+        <div id="v3dSidebarBackdrop" class="v3d-sidebar-backdrop" hidden></div>
+        <aside id="v3dSidebar" class="v3d-sidebar">
           <div>
             <h4 class="v3d-section-title">Floors</h4>
             <div id="v3dFloorBtns" class="v3d-pill-grid"></div>
@@ -157,8 +159,21 @@ export class Viewer3DModal {
           <!-- Walkthrough Floating HUD -->
           <div id="v3dWalkHud" class="v3d-walk-hud" hidden>
             <span id="v3dWalkFloor">Ground Floor</span>
-            <span>WASD / Arrows: Move · Drag: Look · Climb external stair for upper floors</span>
-            <button id="v3dExitWalk" class="v3d-btn v3d-btn-danger" type="button">Exit Walkthrough</button>
+            <span class="v3d-walk-hint-desktop">WASD / Arrows / Joystick: Move · Drag screen: Look · Climb external stair</span>
+            <span class="v3d-walk-hint-touch">Use pad: Walk · Drag screen: Look · Climb stairs</span>
+            <button id="v3dExitWalk" class="v3d-btn v3d-btn-danger" type="button">Exit<span class="v3d-hide-xs"> Walkthrough</span></button>
+          </div>
+
+          <!-- Virtual Joystick for Walkthrough (Mouse Click/Drag & Touch) -->
+          <div id="v3dWalkStickWrap" class="v3d-walk-stick-wrap" hidden>
+            <div id="v3dWalkStick" class="v3d-walk-stick" title="Click or drag joystick to walk" aria-label="Walkthrough movement joystick">
+              <span class="v3d-stick-dir v3d-stick-n">▲</span>
+              <span class="v3d-stick-dir v3d-stick-s">▼</span>
+              <span class="v3d-stick-dir v3d-stick-w">◀</span>
+              <span class="v3d-stick-dir v3d-stick-e">▶</span>
+              <div id="v3dWalkKnob" class="v3d-walk-knob"></div>
+            </div>
+            <div class="v3d-stick-caption">Drag pad to walk</div>
           </div>
 
           <!-- Bottom Camera Bar -->
@@ -199,13 +214,16 @@ export class Viewer3DModal {
   _bindEvents() {
     const q = (id) => this.el.querySelector(id);
     q('#v3dBack2d').addEventListener('click', () => this.close());
+    q('#v3dMenuBtn').addEventListener('click', () => this._setSidebarOpen(!this._sidebarOpen));
+    q('#v3dSidebarBackdrop').addEventListener('click', () => this._setSidebarOpen(false));
     q('#v3dStatusClose').addEventListener('click', () => this.close());
-    q('#v3dModeHouse').addEventListener('click', () => this._switchMode('house'));
-    q('#v3dModeGallery').addEventListener('click', () => this._switchMode('gallery'));
-    q('#v3dModeWalk').addEventListener('click', () => this._switchMode('walkthrough'));
+    q('#v3dModeHouse').addEventListener('click', () => { this._setSidebarOpen(false); this._switchMode('house'); });
+    q('#v3dModeGallery').addEventListener('click', () => { this._setSidebarOpen(false); this._switchMode('gallery'); });
+    q('#v3dModeWalk').addEventListener('click', () => { this._setSidebarOpen(false); this._switchMode('walkthrough'); });
     q('#v3dExitWalk').addEventListener('click', () => this._switchMode('house'));
     q('#v3dBackGallery').addEventListener('click', () => this._switchMode('gallery'));
     q('#v3dBackHouse').addEventListener('click', () => this._switchMode('house'));
+    this._bindWalkStick();
 
     q('#v3dToggle360').addEventListener('click', () => {
       if (this.mode === 'gallery' || this.mode === 'walkthrough') this._switchMode('house');
@@ -560,8 +578,70 @@ export class Viewer3DModal {
     requestAnimationFrame(step);
   }
 
+  _setSidebarOpen(open) {
+    this._sidebarOpen = Boolean(open);
+    const sb = this.el?.querySelector('#v3dSidebar');
+    const bd = this.el?.querySelector('#v3dSidebarBackdrop');
+    const btn = this.el?.querySelector('#v3dMenuBtn');
+    if (sb) sb.classList.toggle('open', this._sidebarOpen);
+    if (bd) bd.hidden = !this._sidebarOpen;
+    if (btn) btn.setAttribute('aria-expanded', this._sidebarOpen ? 'true' : 'false');
+  }
+
+  _bindWalkStick() {
+    const pad = this.el.querySelector('#v3dWalkStick');
+    const knob = this.el.querySelector('#v3dWalkKnob');
+    if (!pad || !knob) return;
+    let stickPtr = null;
+    const maxR = 32;
+
+    const resetStick = () => {
+      stickPtr = null;
+      knob.style.transform = 'translate(0px, 0px)';
+      this.walkCtrl?.setMoveVector(0, 0);
+    };
+
+    const updateStick = (clientX, clientY) => {
+      const rect = pad.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      let dx = clientX - cx;
+      let dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxR) {
+        dx = (dx / dist) * maxR;
+        dy = (dy / dist) * maxR;
+      }
+      knob.style.transform = `translate(${dx}px, ${dy}px)`;
+      this.walkCtrl?.setMoveVector(dx / maxR, -dy / maxR);
+    };
+
+    pad.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'touch' && e.button !== 0) return;
+      e.stopPropagation();
+      e.preventDefault();
+      stickPtr = e.pointerId;
+      pad.setPointerCapture?.(e.pointerId);
+      updateStick(e.clientX, e.clientY);
+    });
+    pad.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== stickPtr) return;
+      e.stopPropagation();
+      updateStick(e.clientX, e.clientY);
+    });
+    const endStick = (e) => {
+      if (e.pointerId !== stickPtr) return;
+      e.stopPropagation();
+      if (pad.hasPointerCapture?.(e.pointerId)) pad.releasePointerCapture?.(e.pointerId);
+      resetStick();
+    };
+    pad.addEventListener('pointerup', endStick);
+    pad.addEventListener('pointercancel', endStick);
+  }
+
   _openRoom(roomId) {
     if (!this.roomExplorer || !this.camCtrl) return;
+    this._setSidebarOpen(false);
     const rm = this.roomExplorer.openRoom(roomId, this.camCtrl, 'cutaway');
     this._switchMode('room', true);
     this.el.querySelector('#v3dRoomName').textContent = rm.name;
@@ -584,6 +664,8 @@ export class Viewer3DModal {
   _switchMode(nextMode, instant = false) {
     if (this.mode === 'walkthrough' && nextMode !== 'walkthrough') {
       this.walkCtrl?.exit();
+      const knob = this.el?.querySelector('#v3dWalkKnob');
+      if (knob) knob.style.transform = 'translate(0px, 0px)';
       this.camCtrl?.controls && (this.camCtrl.controls.enabled = true);
     }
     this.mode = nextMode;
@@ -596,6 +678,7 @@ export class Viewer3DModal {
     q('#v3dGallery').hidden = nextMode !== 'gallery';
     q('#v3dRoomBanner').hidden = nextMode !== 'room';
     q('#v3dWalkHud').hidden = nextMode !== 'walkthrough';
+    q('#v3dWalkStickWrap').hidden = nextMode !== 'walkthrough';
     q('#v3dBottomBar').hidden = nextMode === 'gallery' || nextMode === 'walkthrough';
 
     if (nextMode !== 'room') {
@@ -693,6 +776,7 @@ export class Viewer3DModal {
   }
 
   close() {
+    this._setSidebarOpen(false);
     if (document.fullscreenElement) {
       document.exitFullscreen?.().catch(() => {});
     }

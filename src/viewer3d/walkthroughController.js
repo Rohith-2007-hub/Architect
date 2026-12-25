@@ -26,7 +26,9 @@ export class WalkthroughController {
     this.footY = 0;
 
     this._keys = new Set();
+    this._moveVec = { strafe: 0, fwd: 0 };
     this._dragging = false;
+    this._lookPointerId = null;
     this._lastX = 0;
     this._lastY = 0;
     this._euler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -38,29 +40,47 @@ export class WalkthroughController {
     this._onKeyUp = (e) => {
       this._keys.delete(e.code);
     };
-    this._onMouseDown = (e) => {
+    this._onPointerDown = (e) => {
       if (!this.active) return;
+      if (e.pointerType !== 'touch' && e.button !== 0) return;
+      if (this._lookPointerId !== null) return;
       this._dragging = true;
+      this._lookPointerId = e.pointerId;
       this._lastX = e.clientX;
       this._lastY = e.clientY;
+      this.domElement.setPointerCapture?.(e.pointerId);
     };
-    this._onMouseMove = (e) => {
+    this._onPointerMove = (e) => {
       if (!this.active) return;
       if (document.pointerLockElement === this.domElement) {
         this.yaw -= e.movementX * 0.0024;
         this.pitch = THREE.MathUtils.clamp(this.pitch - e.movementY * 0.0024, -1.25, 1.25);
         this._syncCamera();
-      } else if (this._dragging) {
+      } else if (this._dragging && e.pointerId === this._lookPointerId) {
         const dx = e.clientX - this._lastX;
         const dy = e.clientY - this._lastY;
         this._lastX = e.clientX;
         this._lastY = e.clientY;
-        this.yaw -= dx * 0.004;
-        this.pitch = THREE.MathUtils.clamp(this.pitch - dy * 0.004, -1.25, 1.25);
+        const sens = e.pointerType === 'touch' ? 0.0052 : 0.004;
+        this.yaw -= dx * sens;
+        this.pitch = THREE.MathUtils.clamp(this.pitch - dy * sens, -1.25, 1.25);
         this._syncCamera();
       }
     };
-    this._onMouseUp = () => { this._dragging = false; };
+    this._onPointerUp = (e) => {
+      if (e.pointerId === this._lookPointerId) {
+        this._dragging = false;
+        this._lookPointerId = null;
+        if (this.domElement.hasPointerCapture?.(e.pointerId)) {
+          this.domElement.releasePointerCapture?.(e.pointerId);
+        }
+      }
+    };
+  }
+
+  setMoveVector(strafe = 0, fwd = 0) {
+    this._moveVec.strafe = THREE.MathUtils.clamp(Number(strafe) || 0, -1, 1);
+    this._moveVec.fwd = THREE.MathUtils.clamp(Number(fwd) || 0, -1, 1);
   }
 
   enter(startRoom = null) {
@@ -100,15 +120,19 @@ export class WalkthroughController {
     this._syncCamera();
     window.addEventListener('keydown', this._onKeyDown);
     window.addEventListener('keyup', this._onKeyUp);
-    this.domElement.addEventListener('mousedown', this._onMouseDown);
-    window.addEventListener('mousemove', this._onMouseMove);
-    window.addEventListener('mouseup', this._onMouseUp);
+    this.domElement.addEventListener('pointerdown', this._onPointerDown);
+    window.addEventListener('pointermove', this._onPointerMove);
+    window.addEventListener('pointerup', this._onPointerUp);
+    window.addEventListener('pointercancel', this._onPointerUp);
   }
 
   exit() {
     this.active = false;
     this._dragging = false;
+    this._lookPointerId = null;
     this._keys.clear();
+    this._moveVec.strafe = 0;
+    this._moveVec.fwd = 0;
     if (this._prevFov) {
       this.camera.fov = this._prevFov;
       this.camera.updateProjectionMatrix();
@@ -118,9 +142,10 @@ export class WalkthroughController {
     }
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('keyup', this._onKeyUp);
-    this.domElement.removeEventListener('mousedown', this._onMouseDown);
-    window.removeEventListener('mousemove', this._onMouseMove);
-    window.removeEventListener('mouseup', this._onMouseUp);
+    this.domElement.removeEventListener('pointerdown', this._onPointerDown);
+    window.removeEventListener('pointermove', this._onPointerMove);
+    window.removeEventListener('pointerup', this._onPointerUp);
+    window.removeEventListener('pointercancel', this._onPointerUp);
   }
 
   _syncCamera() {
@@ -207,18 +232,20 @@ export class WalkthroughController {
   update(dtSec = 0.016) {
     if (!this.active) return;
 
-    let fwd = 0;
-    let strafe = 0;
+    let fwd = this._moveVec.fwd;
+    let strafe = this._moveVec.strafe;
     if (this._keys.has('KeyW') || this._keys.has('ArrowUp')) fwd += 1;
     if (this._keys.has('KeyS') || this._keys.has('ArrowDown')) fwd -= 1;
     if (this._keys.has('KeyD') || this._keys.has('ArrowRight')) strafe += 1;
     if (this._keys.has('KeyA') || this._keys.has('ArrowLeft')) strafe -= 1;
 
-    if (fwd === 0 && strafe === 0) return;
+    if (Math.abs(fwd) < 0.02 && Math.abs(strafe) < 0.02) return;
 
     const len = Math.hypot(fwd, strafe);
-    fwd /= len;
-    strafe /= len;
+    if (len > 1) {
+      fwd /= len;
+      strafe /= len;
+    }
 
     const step = this.speed * Math.min(0.08, dtSec);
     const sinY = Math.sin(this.yaw);

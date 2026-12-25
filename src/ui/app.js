@@ -233,6 +233,17 @@ function buildCompactPlanContext() {
 
   const meCur = cand.floors[0]?.connectivity?.mainEntrance;
   const entryRoom = meCur?.roomA ? cand.floors[0].rooms.find((r) => r.id === meCur.roomA) : null;
+  const envRect = cand.plotGeom?.outerRect;
+  const plinthSqFt = envRect ? Math.round(envRect.w * envRect.h) : null;
+  const roomAreaSum = cand.floors.reduce(
+    (sum, fl) => sum + fl.rooms.filter((r) => !r.isExtension && r.type !== 'open_terrace').reduce((rs, r) => rs + r.w * r.h, 0),
+    0
+  );
+  const builtUpSqFt = Math.round(
+    plinthSqFt
+      ? Math.max(roomAreaSum * 1.15, plinthSqFt * (cand.floors.length === 1 ? 1.0 : cand.floors.length * 0.72))
+      : roomAreaSum * 1.15
+  );
 
   return {
     feasible: true,
@@ -242,6 +253,8 @@ function buildCompactPlanContext() {
     optionTag: cand.optionTag || '',
     strategyId: cand.strategyId,
     strategyLabel: cand.strategyLabel,
+    plinthSqFt,
+    builtUpSqFt,
     input: { ...raw, unit: els.unit.value },
     scores: cand.scores,
     setbacks: {
@@ -547,9 +560,10 @@ function computeFitZoom() {
   const vb = svgEl.viewBox?.baseVal;
   const natW = vb && vb.width > 0 ? vb.width : Number(svgEl.getAttribute('width')) || 800;
   const natH = vb && vb.height > 0 ? vb.height : Number(svgEl.getAttribute('height')) || 600;
-  const availW = Math.max(240, vp.clientWidth - 40);
-  const availH = Math.max(240, vp.clientHeight - 40);
-  return Math.max(0.35, Math.min(1.25, Math.floor(Math.min(availW / natW, availH / natH) * 100) / 100));
+  const pad = window.innerWidth <= 640 ? 18 : 40;
+  const availW = Math.max(200, vp.clientWidth - pad);
+  const availH = Math.max(200, vp.clientHeight - pad);
+  return Math.max(0.25, Math.min(1.25, Math.floor(Math.min(availW / natW, availH / natH) * 100) / 100));
 }
 
 function fitToViewport() {
@@ -664,6 +678,9 @@ els.buildingType.addEventListener('change', () => {
 els.form.addEventListener('submit', (e) => {
   e.preventDefault();
   runGeneration({ clearAiPrefs: true });
+  if (window.innerWidth <= 800) {
+    document.querySelector('.stage')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
 });
 
 for (const chk of [els.chkFurniture, els.chkDimensions, els.chkVastuGrid]) {
@@ -677,7 +694,7 @@ els.btnZoomIn.addEventListener('click', () => {
   applyZoom();
 });
 els.btnZoomOut.addEventListener('click', () => {
-  state.zoom = Math.max(0.45, Math.round((state.zoom - 0.15) * 100) / 100);
+  state.zoom = Math.max(0.25, Math.round((state.zoom - 0.15) * 100) / 100);
   applyZoom();
 });
 els.btnZoomReset.addEventListener('click', () => {

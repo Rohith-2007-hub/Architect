@@ -25,8 +25,17 @@
   background: #e8eef5;
   display: flex;
   flex-direction: column;
+  height: 100dvh;
   font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
   color: #0f172a;
+}
+
+.v3d-mobile-only {
+  display: none;
+}
+
+.v3d-sidebar-backdrop {
+  display: none;
 }
 
 .viewer3d-overlay[hidden],
@@ -237,12 +246,14 @@
   inset: 0;
   width: 100%;
   height: 100%;
+  touch-action: none;
 }
 
 .v3d-canvas-host canvas {
   display: block;
   width: 100% !important;
   height: 100% !important;
+  touch-action: none;
 }
 
 /* Floating Compass (Live true North indicator!) */
@@ -322,6 +333,95 @@
   gap: 12px;
   z-index: 12;
   box-shadow: 0 6px 20px rgba(15, 23, 42, 0.24);
+  max-width: calc(100% - 24px);
+}
+
+.v3d-walk-hint-touch {
+  display: none;
+}
+
+/* Virtual Thumbstick for Walkthrough (Desktop Mouse & Mobile Touch) */
+.v3d-walk-stick-wrap {
+  display: none;
+  position: absolute;
+  left: 18px;
+  bottom: max(18px, env(safe-area-inset-bottom, 18px));
+  z-index: 14;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.v3d-walk-stick-wrap:not([hidden]) {
+  display: flex;
+}
+
+@media (pointer: coarse), (max-width: 900px) {
+  .v3d-walk-hint-desktop {
+    display: none;
+  }
+  .v3d-walk-hint-touch {
+    display: inline;
+  }
+}
+
+.v3d-walk-stick {
+  position: relative;
+  width: 104px;
+  height: 104px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.48);
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  cursor: grab;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.v3d-walk-stick:hover {
+  border-color: rgba(255, 255, 255, 0.8);
+  background: rgba(15, 23, 42, 0.58);
+}
+
+.v3d-walk-stick:active {
+  cursor: grabbing;
+}
+
+.v3d-walk-knob {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #60a5fa 0%, #1d4ed8 85%);
+  border: 2px solid #ffffff;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.36);
+  pointer-events: none;
+  transition: transform 0.04s linear;
+}
+
+.v3d-stick-dir {
+  position: absolute;
+  font-size: 9px;
+  color: rgba(255, 255, 255, 0.65);
+  pointer-events: none;
+}
+
+.v3d-stick-n { top: 6px; left: 50%; transform: translateX(-50%); }
+.v3d-stick-s { bottom: 6px; left: 50%; transform: translateX(-50%); }
+.v3d-stick-w { left: 7px; top: 50%; transform: translateY(-50%); }
+.v3d-stick-e { right: 7px; top: 50%; transform: translateY(-50%); }
+
+.v3d-stick-caption {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #ffffff;
+  background: rgba(15, 23, 42, 0.72);
+  padding: 2px 8px;
+  border-radius: 999px;
 }
 
 /* Bottom Camera Control Bar */
@@ -481,14 +581,131 @@
 }
 
 @media (max-width: 860px) {
+  .v3d-mobile-only {
+    display: inline-flex;
+  }
+  .v3d-topbar {
+    padding: 7px 10px;
+    gap: 6px;
+  }
+  .v3d-brand {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 6px;
+  }
+  .v3d-title-wrap {
+    min-width: 0;
+  }
+  .v3d-title {
+    font-size: 12.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .v3d-subtitle {
+    display: none;
+  }
+  .v3d-mode-tabs {
+    order: 3;
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .v3d-mode-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .v3d-btn {
+    min-height: 34px;
+    padding: 5px 9px;
+  }
   .v3d-body {
     grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .v3d-sidebar-backdrop:not([hidden]) {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.35);
+    z-index: 19;
   }
   .v3d-sidebar {
-    max-height: 155px;
-    border-right: none;
-    border-bottom: 1px solid #d8e0e8;
-    padding: 8px 12px;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(270px, 82vw);
+    z-index: 20;
+    box-shadow: 8px 0 28px rgba(15, 23, 42, 0.2);
+    transform: translateX(-105%);
+    transition: transform 0.18s ease;
+  }
+  .v3d-sidebar.open {
+    transform: translateX(0);
+  }
+  .v3d-compass {
+    top: 10px;
+    right: 10px;
+    width: 44px;
+    height: 44px;
+  }
+  .v3d-compass svg {
+    width: 34px;
+    height: 34px;
+  }
+  .v3d-room-banner {
+    top: 10px;
+    left: 10px;
+    max-width: calc(100% - 66px);
+    padding: 6px 8px;
+  }
+  .v3d-room-banner .v3d-nav-group {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .v3d-room-banner .v3d-nav-group::-webkit-scrollbar {
+    display: none;
+  }
+  .v3d-walk-hud {
+    top: 8px;
+    left: 8px;
+    right: 60px;
+    transform: none;
+    max-width: none;
+    border-radius: 10px;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    padding: 6px 10px;
+    font-size: 11px;
+  }
+  .v3d-bottom-bar {
+    bottom: max(10px, env(safe-area-inset-bottom, 10px));
+    max-width: calc(100% - 16px);
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 5px 7px;
+  }
+  .v3d-bottom-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .v3d-gallery {
+    padding: 12px 12px 24px;
+  }
+  .v3d-card-grid {
+    grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+    gap: 10px;
+  }
+}
+
+@media (max-width: 540px) {
+  .v3d-hide-xs {
+    display: none;
   }
 }
