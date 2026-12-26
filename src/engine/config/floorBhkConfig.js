@@ -96,21 +96,6 @@ export const PARKING_CONFIG = Object.freeze({
     pedestrianMinWidth: 3.5,
     allowRecessedPorch: true,
   }),
-  two_car: Object.freeze({
-    id: 'two_car',
-    label: 'Two-Car Porch',
-    vehicles: 2,
-    orientation: 'side_by_side',
-    bayMinWidth: 17.5,
-    bayPrefWidth: 19.5,
-    bayMinDepth: 15.0,
-    bayPrefDepth: 16.5,
-    vehicleLength: 13.5,
-    vehicleWidth: 5.8,
-    sideClearance: 1.5,
-    pedestrianMinWidth: 3.25,
-    allowRecessedPorch: true,
-  }),
 });
 
 export const STAIR_CONFIG = Object.freeze({

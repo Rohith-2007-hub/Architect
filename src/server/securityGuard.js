@@ -100,7 +100,7 @@ export function sanitizePlanContext(raw) {
     buildingType: ['individual', 'duplex', 'rental'].includes(raw.input.buildingType) ? raw.input.buildingType : 'individual',
     floors: ['G', 'G+1', 'G+2'].includes(raw.input.floors) ? raw.input.floors : 'G',
     bhk: safeNum(raw.input.bhk),
-    parking: ['bike', 'single_car', 'two_car'].includes(raw.input.parking) ? raw.input.parking : 'bike',
+    parking: ['bike', 'single_car'].includes(raw.input.parking) ? raw.input.parking : 'bike',
     hasPooja: Boolean(raw.input.hasPooja),
     hasDrawing: Boolean(raw.input.hasDrawing),
   } : null;
@@ -111,6 +111,7 @@ export function sanitizePlanContext(raw) {
         name: safeStr(r?.name, 40),
         type: safeStr(r?.type, 28),
         floor: safeNum(r?.floor) ?? 0,
+        ...(Number.isFinite(Number(r?.bedroomNumber)) ? { bedroomNumber: Number(r.bedroomNumber) } : {}),
         zone: safeStr(r?.zone, 12),
         frontageWidthFt: safeNum(r?.frontageWidthFt ?? r?.wFt),
         plotDepthFt: safeNum(r?.plotDepthFt ?? r?.hFt),
@@ -120,6 +121,19 @@ export function sanitizePlanContext(raw) {
         isMergedShape: Boolean(r?.isMergedShape),
         ...(Array.isArray(r?.furniture) ? { furniture: r.furniture.slice(0, 6).map((f) => safeStr(f, 20)) } : {}),
         ...(Array.isArray(r?.windows) ? { windows: r.windows.slice(0, 4).map((w) => safeStr(w, 12)) } : {}),
+        ...(Array.isArray(r?.doors)
+          ? {
+              doors: r.doors.slice(0, 6).map((d) => ({
+                wall: safeStr(d?.wall, 12),
+                to: safeStr(d?.to, 36),
+                widthFt: safeNum(d?.widthFt),
+                swing: d?.swing === 'out' ? 'out' : 'in',
+                ...(d?.isMain ? { isMain: true } : {}),
+                ...(d?.isRear ? { isRear: true } : {}),
+              })).filter((d) => d.wall || d.to),
+            }
+          : {}),
+        ...(Array.isArray(r?.adjacent) ? { adjacent: r.adjacent.slice(0, 8).map((a) => safeStr(a, 36)).filter(Boolean) } : {}),
       })).filter((r) => r.id && r.type)
     : [];
 
@@ -199,6 +213,11 @@ export function sanitizePlanContext(raw) {
     strategyLabel: safeStr(raw.strategyLabel, 72),
     builtUpSqFt: safeNum(raw.builtUpSqFt),
     plinthSqFt: safeNum(raw.plinthSqFt),
+    porticoSlab: raw.porticoSlab && typeof raw.porticoSlab === 'object' ? {
+      frontOffsetFt: safeNum(raw.porticoSlab.frontOffsetFt),
+      columnCount: safeNum(raw.porticoSlab.columnCount),
+      f1TerraceAreaSqFt: safeNum(raw.porticoSlab.f1TerraceAreaSqFt),
+    } : null,
     input,
     scores,
     setbacks,

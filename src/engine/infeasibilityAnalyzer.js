@@ -33,9 +33,7 @@ export function buildInfeasibilityReport(input, rejectedSummary = []) {
       `Front open area (${pSpec.label} / external 11–13'×8–10' staircase) + ${PLOT_LIMITS.minRearSetback} ft rear setback leaves only ${maxInnerDWithParking} ft clear building depth on a ${input.plotLength} ft deep plot.`
     );
     suggestions.push(
-      input.parking === 'two_car'
-        ? `Switch parking to Single-Car or Bike, or increase plot length to at least ${Math.ceil(pSpec.bayMinDepth + 32 + 2)} ft.`
-        : `Increase plot length to at least ${Math.ceil(Math.max(pSpec.bayMinDepth, 8.5) + 32 + 2)} ft.`
+      `Increase plot length to at least ${Math.ceil(Math.max(pSpec.bayMinDepth, 8.5) + 32 + 2)} ft.`
     );
   }
 
