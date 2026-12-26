@@ -15,9 +15,55 @@
 import { generateFloorPlans, getAllowedBhks, toFeet, PLOT_LIMITS } from './floorPlanEngine.js';
 import { getWidthProfileForPlot } from './config/widthProfiles.js';
 import { FLOOR_OPTIONS, PARKING_CONFIG } from './config/floorBhkConfig.js';
-import { CARDINAL_DIRECTIONS, VASTU_ROOM_RULES } from './config/vastuConfig.js';
+import { CARDINAL_DIRECTIONS } from './config/vastuConfig.js';
 import { getVastuZoneForPoint } from './directionMapper.js';
 import { clamp } from './config/units.js';
+
+/**
+ * Engine-aligned hard clear-dimension limits for AI `resize_room` validation.
+ * The solver legitimately stretches baths (up to ~8.5 ft within <= 52 sq ft),
+ * lounges (open L-wings), and bedrooms (up to 15.0 ft) beyond preferred width
+ * profile hints — so validation checks true architectural caps rather than
+ * rejecting rooms the engine itself already generated.
+ */
+function getHardRoomWidthBounds(roomType, profileRange, currentFrontageFt = null) {
+  let minFt = profileRange?.min ?? 3.0;
+  let maxFt = profileRange?.max ?? 24.0;
+
+  if (roomType === 'attached_bath' || roomType === 'common_bath') {
+    minFt = 4.0;
+    maxFt = 8.5;
+  } else if (roomType === 'master_bedroom' || roomType === 'other_bedroom') {
+    minFt = Math.min(minFt, 8.5);
+    maxFt = 15.0;
+  } else if (roomType === 'drawing') {
+    minFt = Math.min(minFt, 7.5);
+    maxFt = 9.0;
+  } else if (roomType === 'kitchen') {
+    minFt = Math.min(minFt, 6.5);
+    maxFt = Math.max(maxFt, 14.0);
+  } else if (roomType === 'dining') {
+    minFt = Math.min(minFt, 6.5);
+    maxFt = Math.max(maxFt, 16.0);
+  } else if (roomType === 'pooja') {
+    minFt = 4.0;
+    maxFt = Math.max(maxFt, 8.0);
+  } else if (roomType === 'living' || roomType === 'family_lounge') {
+    minFt = Math.min(minFt, 8.5);
+    maxFt = Math.max(maxFt, 24.0);
+  } else if (roomType === 'utility') {
+    minFt = Math.min(minFt, 4.0);
+    maxFt = Math.max(maxFt, 9.0);
+  }
+
+  // Never reject a room's own already-generated valid frontage width
+  if (Number.isFinite(currentFrontageFt) && currentFrontageFt > 0) {
+    minFt = Math.min(minFt, Math.floor(currentFrontageFt * 100) / 100);
+    maxFt = Math.max(maxFt, Math.ceil(currentFrontageFt * 100) / 100);
+  }
+
+  return { min: minFt, max: maxFt };
+}
 
 export const MODIFICATION_ACTIONS = Object.freeze([
   'resize_room',
@@ -131,6 +177,21 @@ export function resolveTargetRoom(mod, candidate) {
   const mappedId = aliasMap[rawId] || rawId;
   let room = allRooms.find((r) => r.id.toLowerCase() === mappedId);
   if (!room && mappedId) {
+    const bathNumMatch = mappedId.match(/(?:attached_bath|att_bath|bath_att|bathroom|bath)[_-]?(\d+)/);
+    if (bathNumMatch) {
+      const targetNum = Number(bathNumMatch[1]);
+      room = allRooms.find((r) => {
+        if (!['attached_bath', 'common_bath'].includes(r.type)) return false;
+        const rid = r.id.toLowerCase();
+        return (
+          rid === `f0_bath_bed${targetNum}` ||
+          rid.endsWith(`_bath_att_${targetNum}`) ||
+          rid.endsWith(`_bath_${targetNum}`)
+        );
+      });
+    }
+  }
+  if (!room && mappedId) {
     const bedNumMatch = mappedId.match(/(?:bed|bedroom)[_-]?(\d+)/);
     if (bedNumMatch) {
       const targetNum = Number(bedNumMatch[1]);
@@ -202,7 +263,7 @@ export function validateModificationSchema(modifications, currentCandidate) {
       if (!op) return { ok: false, error: `Invalid resize operation "${raw.operation}".`, validated: [] };
       const amount = raw.amount_ft != null ? Number(raw.amount_ft) : null;
       const targetFt = raw.target_ft != null ? Number(raw.target_ft) : null;
-      if (amount !== null && (!Number.isFinite(amount) || amount <= 0 || amount > 12)) {
+      if (amount !== null && (!Number.isFinite(amount) || amount < 0.5 || amount > 12)) {
         return { ok: false, error: 'Modification delta must be between 0.5 ft and 12 ft.', validated: [] };
       }
       if (targetFt !== null && (!Number.isFinite(targetFt) || targetFt <= 0 || targetFt > 30)) {
@@ -348,7 +409,12 @@ export function evaluateModificationProposal({ currentInput, currentCandidate, m
   const input = currentInput || {};
   const plotW = toFeet(Number(input.plotWidth) || 35, input.unit || 'ft');
   const { ranges } = getWidthProfileForPlot(plotW);
+  const facing = currentCandidate?.plotGeom?.facing || input.facing || 'east';
+  const isEW = facing === 'east' || facing === 'west';
   const blockedReasons = [];
+  const addBlockedReason = (msg) => {
+    if (msg && !blockedReasons.includes(msg)) blockedReasons.push(msg);
+  };
   const affectedRooms = new Set();
   const requestedChanges = [];
   const tradeoffs = new Set();
@@ -358,30 +424,58 @@ export function evaluateModificationProposal({ currentInput, currentCandidate, m
       affectedRooms.add(mod.room_name);
       const isKitchen = mod.room_type === 'kitchen';
       if (isKitchen && (mod.property === 'depth' && (mod.operation === 'increase' || (mod.target_ft !== null && mod.target_ft > 7.5)))) {
-        blockedReasons.push(
+        addBlockedReason(
           `Our project's kitchen plot-depth rule caps Kitchen depth at 7.5 ft (currently 6.5–7.5 ft). I can widen the kitchen frontage width instead while keeping depth within 7.5 ft.`
         );
         continue;
       }
       if (isKitchen && mod.property === 'depth' && mod.target_ft !== null && mod.target_ft < 6.5) {
-        blockedReasons.push(`Kitchen minimum functional depth is 6.5 ft.`);
+        addBlockedReason(`Kitchen minimum functional depth is 6.5 ft.`);
         continue;
       }
+      const targetRm = currentCandidate?.floors
+        ?.flatMap((fl) => fl.rooms || [])
+        .find((r) => !r.isExtension && r.id === mod.room_id) || null;
+      const currentFrontW = targetRm
+        ? (Number.isFinite(targetRm.frontageWidthFt) ? targetRm.frontageWidthFt : (isEW ? (targetRm.hFt ?? targetRm.h) : (targetRm.wFt ?? targetRm.w)))
+        : null;
+      const currentDepth = targetRm
+        ? (Number.isFinite(targetRm.plotDepthFt) ? targetRm.plotDepthFt : (isEW ? (targetRm.wFt ?? targetRm.w) : (targetRm.hFt ?? targetRm.h)))
+        : null;
+      const isBath = mod.room_type === 'attached_bath' || mod.room_type === 'common_bath';
       const rng = ranges[mod.room_type];
       if (mod.target_ft !== null && rng) {
         if (mod.room_type === 'drawing' && mod.target_ft > 9.0) {
-          blockedReasons.push(`Drawing Room is capped at 9' × 9' maximum in this application so bedrooms stay spacious.`);
+          addBlockedReason(`Drawing Room is capped at 9' × 9' maximum in this application so bedrooms stay spacious.`);
           continue;
         }
         if (['master_bedroom', 'other_bedroom'].includes(mod.room_type) && mod.target_ft > 15.0) {
-          blockedReasons.push(`${mod.room_name} dimensions cannot exceed 15 ft per bedroom proportion rules.`);
+          addBlockedReason(`${mod.room_name} dimensions cannot exceed 15 ft per bedroom proportion rules.`);
           continue;
         }
-        if (mod.property === 'width' && (mod.target_ft < rng.min || mod.target_ft > rng.max)) {
-          blockedReasons.push(
-            `${mod.room_name} clear width must stay between ${rng.min} ft and ${rng.max} ft for this plot-width profile (requested ${mod.target_ft} ft).`
-          );
+        if (isBath && mod.target_ft > 8.5) {
+          addBlockedReason(`${mod.room_name} dimensions cannot exceed 8.5 ft (and single bathrooms stay <= 52 sq ft).`);
           continue;
+        }
+        if (isBath && mod.target_ft < 4.0) {
+          addBlockedReason(`${mod.room_name} dimensions must be at least 4 ft for usable fixtures.`);
+          continue;
+        }
+        if (isBath && Number.isFinite(currentFrontW) && Number.isFinite(currentDepth)) {
+          const estOther = mod.property === 'width' ? currentDepth : currentFrontW;
+          if (mod.target_ft * estOther > 52.05) {
+            addBlockedReason(`${mod.room_name} area cannot exceed 52 sq ft (setting ${mod.property} to ${mod.target_ft} ft × ${estOther.toFixed(2)} ft would be ${(mod.target_ft * estOther).toFixed(1)} sq ft).`);
+            continue;
+          }
+        }
+        if (mod.property === 'width') {
+          const hard = getHardRoomWidthBounds(mod.room_type, rng, currentFrontW);
+          if (mod.target_ft < hard.min - 1e-4 || mod.target_ft > hard.max + 1e-4) {
+            addBlockedReason(
+              `${mod.room_name} clear width must stay between ${hard.min} ft and ${hard.max} ft (requested ${mod.target_ft} ft).`
+            );
+            continue;
+          }
         }
       }
       const opWord = mod.operation === 'increase' ? 'Increase' : mod.operation === 'decrease' ? 'Reduce' : `Set to ${mod.target_ft} ft`;
@@ -430,7 +524,7 @@ export function evaluateModificationProposal({ currentInput, currentCandidate, m
         continue;
       }
       requestedChanges.push(`Prefer placing ${mod.room_name} toward ${tz} zone`);
-      tradeoffs.add('Layout strategy and option ranking will shift if a valid candidate places that room in the requested zone.');
+      tradeoffs.add('This re-ranks or switches between layout options (Option 1–4) rather than moving a single wall or door inside the current layout.');
     } else if (mod.action === 'set_optional_room') {
       affectedRooms.add(mod.room_name);
       requestedChanges.push(`${mod.enabled ? 'Add' : 'Remove'} separate ${mod.room_name}`);
@@ -489,7 +583,7 @@ export function evaluateModificationProposal({ currentInput, currentCandidate, m
       if (mod.field === 'parking') {
         const pVal = String(mod.value || '').toLowerCase();
         if (!PARKING_CONFIG[pVal]) {
-          blockedReasons.push(`Unsupported parking type "${mod.value}". Use bike, single_car, or two_car.`);
+          blockedReasons.push(`Unsupported parking type "${mod.value}". Use bike or single_car.`);
           continue;
         }
         affectedRooms.add('Parking & Front Setback');
@@ -588,10 +682,11 @@ export function applyModificationProposal({ currentInput, currentCandidate, modi
 
   if (currentCandidate?.floors?.length) {
     const env = currentCandidate.plotGeom?.innerRect;
-    prefs.baselineRooms = currentCandidate.floors.flatMap((fl) =>
-      fl.rooms.filter((r) => !r.isExtension && r.type !== 'open_terrace').map((r) => ({
+    prefs.baselineRooms = currentCandidate.floors.flatMap((fl, flIdx) =>
+      (fl.rooms || []).filter((r) => !r.isExtension && r.type !== 'open_terrace').map((r) => ({
         id: r.id,
         type: r.type,
+        floor: r.floor ?? fl.floorIndex ?? flIdx,
         w: r.wFt ?? r.w,
         h: r.hFt ?? r.h,
         areaSqFt: r.areaSqFt || (r.wFt ?? r.w) * (r.hFt ?? r.h),
@@ -604,29 +699,47 @@ export function applyModificationProposal({ currentInput, currentCandidate, modi
     if (mod.action === 'resize_room') {
       const rt = mod.room_type;
       const biasKey = mod.room_id || rt;
-      const cur = prefs.roomSizeBias[biasKey] || {};
+      const cur = { ...(prefs.roomSizeBias[biasKey] || {}) };
       const delta = mod.amount_ft ?? 2.0;
       const effectiveProp = (rt === 'kitchen' && mod.property === 'size') ? 'width' : mod.property;
       if (mod.operation === 'increase') {
-        if (effectiveProp === 'width') cur.widthDelta = clamp((cur.widthDelta || 0) + delta, -4, 4);
-        else if (effectiveProp === 'depth') cur.depthDelta = clamp((cur.depthDelta || 0) + delta, -4, 4);
-        else {
+        if (effectiveProp === 'width') {
+          delete cur.targetWidthFt;
+          cur.widthDelta = clamp((cur.widthDelta || 0) + delta, -4, 4);
+        } else if (effectiveProp === 'depth') {
+          delete cur.targetDepthFt;
+          cur.depthDelta = clamp((cur.depthDelta || 0) + delta, -4, 4);
+        } else {
+          delete cur.targetWidthFt;
+          delete cur.targetDepthFt;
           cur.widthDelta = clamp((cur.widthDelta || 0) + delta, -4, 4);
           cur.depthDelta = clamp((cur.depthDelta || 0) + delta, -4, 4);
         }
         cur.flex = 2.5;
       } else if (mod.operation === 'decrease') {
-        if (effectiveProp === 'width') cur.widthDelta = clamp((cur.widthDelta || 0) - delta, -4, 4);
-        else if (effectiveProp === 'depth') cur.depthDelta = clamp((cur.depthDelta || 0) - delta, -4, 4);
-        else {
+        if (effectiveProp === 'width') {
+          delete cur.targetWidthFt;
+          cur.widthDelta = clamp((cur.widthDelta || 0) - delta, -4, 4);
+        } else if (effectiveProp === 'depth') {
+          delete cur.targetDepthFt;
+          cur.depthDelta = clamp((cur.depthDelta || 0) - delta, -4, 4);
+        } else {
+          delete cur.targetWidthFt;
+          delete cur.targetDepthFt;
           cur.widthDelta = clamp((cur.widthDelta || 0) - delta, -4, 4);
           cur.depthDelta = clamp((cur.depthDelta || 0) - delta, -4, 4);
         }
         cur.flex = 0.4;
       } else if (mod.operation === 'set' && mod.target_ft !== null) {
-        if (effectiveProp === 'width') cur.targetWidthFt = mod.target_ft;
-        else if (effectiveProp === 'depth') cur.targetDepthFt = mod.target_ft;
-        else {
+        if (effectiveProp === 'width') {
+          delete cur.widthDelta;
+          cur.targetWidthFt = mod.target_ft;
+        } else if (effectiveProp === 'depth') {
+          delete cur.depthDelta;
+          cur.targetDepthFt = mod.target_ft;
+        } else {
+          delete cur.widthDelta;
+          delete cur.depthDelta;
           cur.targetWidthFt = mod.target_ft;
           cur.targetDepthFt = mod.target_ft;
         }
@@ -732,8 +845,42 @@ export function applyModificationProposal({ currentInput, currentCandidate, modi
     }
   }
 
+  // Check whether requested prefer_room_zone actually placed targeted rooms in the requested zone
+  const zoneMods = preCheck.preview.validatedModifications.filter((m) => m.action === 'prefer_room_zone');
+  const zoneMismatches = [];
+  if (zoneMods.length > 0 && chosen.plotGeom?.innerRect) {
+    const envRect = chosen.plotGeom.innerRect;
+    const allChosenRooms = chosen.floors.flatMap((fl) => fl.rooms || []);
+    for (const mod of zoneMods) {
+      const target = allChosenRooms.find((r) => !r.isExtension && (r.id === mod.room_id || r.type === mod.room_type));
+      if (!target) continue;
+      const actualZone = getVastuZoneForPoint(target.x + target.w / 2, target.y + target.h / 2, envRect);
+      const wantZone = mod.target_zone;
+      const matched = actualZone === wantZone || (wantZone.length === 1 && actualZone.includes(wantZone));
+      if (!matched) {
+        zoneMismatches.push(`${target.name} stayed in ${actualZone} (requested ${wantZone})`);
+      }
+    }
+    if (zoneMismatches.length > 0) {
+      return {
+        ok: false,
+        applied: false,
+        reason: `No valid layout candidate could place the requested room there: ${zoneMismatches.join('; ')}. Your previous valid plan has been preserved.`,
+      };
+    }
+  }
+
   // Build transparent summary comparing before vs after for the exact targeted rooms
   const summaryLines = [...preCheck.preview.requestedChanges];
+  if (
+    currentCandidate?.strategyId &&
+    chosen.strategyId &&
+    currentCandidate.strategyId !== chosen.strategyId
+  ) {
+    const prevLbl = currentCandidate.optionTag || currentCandidate.strategyId;
+    const nextLbl = chosen.optionTag || chosen.strategyId;
+    summaryLines.push(`Layout switched: ${prevLbl} -> ${nextLbl}`);
+  }
   const isEW = chosen.input.facing === 'east' || chosen.input.facing === 'west';
   const setbackMods = preCheck.preview.validatedModifications.filter((m) => m.action === 'adjust_setbacks');
   if (setbackMods.length > 0 && chosen.plotGeom?.setbacks) {
