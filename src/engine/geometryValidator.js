@@ -13,6 +13,7 @@
 
 import { rectsOverlapArea, rectContains, roundFt, EPS } from './config/units.js';
 import { PLOT_LIMITS, WALL_CONFIG } from './config/widthProfiles.js';
+import { worldToUvRect } from './directionMapper.js';
 import { validateParkingLayout } from './parkingManager.js';
 import { validateExternalStaircase } from './staircaseManager.js';
 
@@ -109,6 +110,91 @@ export function validatePlanGeometry(candidate) {
     }
   }
 
+  // 2c. Extended Ground Floor Ceiling Slab & porch column validation (reaches 1.0 ft back of front compound)
+  const frontSlab = plotGeom.frontCeilingSlab || null;
+  const clearTerraceRects = frontSlab?.clearTerraceRects || [];
+  if (frontSlab) {
+    const slabMinFrontOffset = frontSlab.slabFrontOffsetFt ?? 1.0;
+    for (const or of frontSlab.outerRects || []) {
+      if (!rectContains(plotGeom.plotRect, or, 0.02)) {
+        hardFailures.push({ code: 'FRONT_SLAB_OUT_OF_BOUNDS', message: 'Ground ceiling slab overhang extends outside plot boundary.' });
+      }
+      const orUv = worldToUvRect(or, plotGeom.plotWidth, plotGeom.plotLength, plotGeom.facing);
+      if (orUv.v < slabMinFrontOffset - 0.05) {
+        hardFailures.push({ code: 'FRONT_SLAB_OUT_OF_BOUNDS', message: `Ground ceiling slab front edge (${roundFt(orUv.v, 2)} ft) encroaches within 1.0 ft of road compound.` });
+      }
+      if (rectsOverlapArea(or, plotGeom.outerRect) > 0.05 || (frontWing && rectsOverlapArea(or, frontWing) > 0.05)) {
+        hardFailures.push({ code: 'FRONT_SLAB_OVERLAPS_BUILDING', message: 'Ground ceiling slab overhang overlaps enclosed building footprint.' });
+      }
+      if (candidate.externalStair?.rect && rectsOverlapArea(or, candidate.externalStair.rect) > 0.05) {
+        hardFailures.push({ code: 'FRONT_SLAB_OVERLAPS_STAIR', message: 'Ground ceiling slab overhang overlaps external staircase.' });
+      }
+    }
+    for (let i = 0; i < clearTerraceRects.length; i++) {
+      const cr = clearTerraceRects[i];
+      if (!rectContains(plotGeom.plotRect, cr, 0.02)) {
+        hardFailures.push({ code: 'FRONT_SLAB_OUT_OF_BOUNDS', message: 'Front Open Terrace bay extends outside plot boundary.' });
+      }
+      const crUv = worldToUvRect(cr, plotGeom.plotWidth, plotGeom.plotLength, plotGeom.facing);
+      if (crUv.v < slabMinFrontOffset - 0.02) {
+        hardFailures.push({ code: 'FRONT_SLAB_OUT_OF_BOUNDS', message: `Front Open Terrace bay (${roundFt(crUv.v, 2)} ft) is closer than 1.0 ft to front road compound.` });
+      }
+      if (rectsOverlapArea(cr, plotGeom.outerRect) > 0.02 || (frontWing && rectsOverlapArea(cr, frontWing) > 0.02)) {
+        hardFailures.push({ code: 'FRONT_SLAB_OVERLAPS_BUILDING', message: 'Front Open Terrace bay overlaps enclosed building footprint.' });
+      }
+      if (candidate.externalStair?.rect && rectsOverlapArea(cr, candidate.externalStair.rect) > 0.02) {
+        hardFailures.push({ code: 'FRONT_SLAB_OVERLAPS_STAIR', message: 'Front Open Terrace bay overlaps external staircase.' });
+      }
+      for (let j = i + 1; j < clearTerraceRects.length; j++) {
+        if (rectsOverlapArea(cr, clearTerraceRects[j]) > 0.02) {
+          hardFailures.push({ code: 'FRONT_SLAB_TERRACE_OVERLAP', message: 'Front Open Terrace bays overlap each other.' });
+        }
+      }
+    }
+    for (const col of frontSlab.columns || []) {
+      if (!rectContains(plotGeom.plotRect, col, 0.02)) {
+        hardFailures.push({ code: 'FRONT_SLAB_COLUMN_COLLISION', message: `Porch column ${col.id || ''} extends outside plot boundary.` });
+      }
+      if (candidate.externalStair?.rect && rectsOverlapArea(col, candidate.externalStair.rect) > 0.02) {
+        hardFailures.push({ code: 'FRONT_SLAB_COLUMN_COLLISION', message: `Porch column ${col.id || ''} collides with external staircase.` });
+      }
+      if (parking?.pedestrianPath && rectsOverlapArea(col, parking.pedestrianPath) > 0.05) {
+        hardFailures.push({ code: 'FRONT_SLAB_COLUMN_COLLISION', message: `Porch column ${col.id || ''} collides with pedestrian walkway.` });
+      }
+      if (parking?.pedGateRect) {
+        const pgUv = worldToUvRect(parking.pedGateRect, plotGeom.plotWidth, plotGeom.plotLength, plotGeom.facing);
+        const cUv = col.uv || worldToUvRect(col, plotGeom.plotWidth, plotGeom.plotLength, plotGeom.facing);
+        const ovU = Math.min(cUv.u + cUv.du, pgUv.u + pgUv.du) - Math.max(cUv.u, pgUv.u);
+        if (ovU > 0.02 && cUv.v < plotGeom.setbacks.front) {
+          hardFailures.push({ code: 'FRONT_SLAB_COLUMN_COLLISION', message: `Porch column ${col.id || ''} obstructs pedestrian gate entry.` });
+        }
+      }
+      for (const v of parking?.vehicles || []) {
+        if (rectsOverlapArea(col, v) > 0.02) {
+          hardFailures.push({ code: 'FRONT_SLAB_COLUMN_COLLISION', message: `Porch column ${col.id || ''} collides with parked vehicle.` });
+          break;
+        }
+        const vUv = worldToUvRect(v, plotGeom.plotWidth, plotGeom.plotLength, plotGeom.facing);
+        const cUv = col.uv || worldToUvRect(col, plotGeom.plotWidth, plotGeom.plotLength, plotGeom.facing);
+        const isPerp = parking.type !== 'bike' || vUv.dv > vUv.du + 0.5;
+        if (isPerp) {
+          const ovU = Math.min(cUv.u + cUv.du, vUv.u + vUv.du) - Math.max(cUv.u, vUv.u);
+          if (ovU > 0.02 && cUv.v < vUv.v + vUv.dv) {
+            hardFailures.push({ code: 'FRONT_SLAB_COLUMN_COLLISION', message: `Porch column ${col.id || ''} blocks vehicle driveway.` });
+            break;
+          }
+        }
+      }
+      if (mainDoor) {
+        const app = mainDoor.exteriorApproachRect;
+        const sw = mainDoor.swingRect;
+        if ((app && rectsOverlapArea(col, app) > 0.02) || (sw && rectsOverlapArea(col, sw) > 0.02)) {
+          hardFailures.push({ code: 'FRONT_SLAB_COLUMN_COLLISION', message: `Porch column ${col.id || ''} obstructs main entrance swing/approach.` });
+        }
+      }
+    }
+  }
+
   const env = plotGeom.innerRect;
   const wingInnerArea = frontWingInner
     ? Math.max(0, frontWingInner.w * frontWingInner.h - rectsOverlapArea(env, frontWingInner))
@@ -119,13 +205,40 @@ export function validatePlanGeometry(candidate) {
   // 3. Per-floor geometry checks
   for (const fp of floors) {
     const rooms = fp.rooms;
+    const upperMeta = fp.floorIndex >= 1 ? (plotGeom.upperFloorMeta || null) : null;
+    const floorEnv = upperMeta?.upperInnerRect || env;
+    const floorWingInner = upperMeta ? (upperMeta.upperWingInnerRect || null) : frontWingInner;
+    const floorWingInnerArea = floorWingInner
+      ? Math.max(0, floorWingInner.w * floorWingInner.h - rectsOverlapArea(floorEnv, floorWingInner))
+      : 0;
+    const stairOverlapEnv = upperMeta?.stairNotchInUpperInner
+      ? upperMeta.stairNotchInUpperInner.w * upperMeta.stairNotchInUpperInner.h
+      : 0;
+    const floorEnvBaseArea = floorEnv.w * floorEnv.h + floorWingInnerArea - stairOverlapEnv;
+    const floorClearTerraces = (fp.floorIndex === 1 && upperMeta?.upperFrontSlabClearRects?.length)
+      ? upperMeta.upperFrontSlabClearRects
+      : clearTerraceRects;
+    const zShift = (fp.floorIndex >= 1 && fp.zeroLotShiftFt) ? fp.zeroLotShiftFt : 0;
     let roomAreaSum = 0;
 
     for (const r of rooms) {
       if (r.w <= 0.1 || r.h <= 0.1) {
         hardFailures.push({ code: 'DEGENERATE_ROOM', roomId: r.id, floor: fp.floorIndex, message: `${r.name} has invalid dimensions (${r.w}'×${r.h}').` });
       }
-      if (!rectInsideBuildingInner(r, env, frontWingInner, plotGeom.facing, 0.05)) {
+      if (r.isFrontSlabTerrace) {
+        const onValidFloor = fp.floorIndex === 1 && r.type === 'open_terrace' && floorClearTerraces.length > 0;
+        const insideFrontSlab = onValidFloor && floorClearTerraces.some((cr) => rectContains(cr, r, 0.05));
+        const rUv = worldToUvRect(r, plotGeom.plotWidth, plotGeom.plotLength, plotGeom.facing);
+        const stairOv = candidate.externalStair?.rect ? rectsOverlapArea(r, candidate.externalStair.rect) : 0;
+        if (!insideFrontSlab || !rectContains(plotGeom.plotRect, r, 0.02) || rUv.v < (frontSlab?.slabFrontOffsetFt ?? 1.0) - 0.02 || stairOv > 0.02) {
+          hardFailures.push({
+            code: 'ROOM_OUTSIDE_ENVELOPE',
+            roomId: r.id,
+            floor: fp.floorIndex,
+            message: `${r.name} (${r.x},${r.y},${r.w}×${r.h}) extends outside valid First Floor front ceiling terrace slab.`,
+          });
+        }
+      } else if (!rectInsideBuildingInner(r, floorEnv, floorWingInner, plotGeom.facing, 0.05)) {
         hardFailures.push({
           code: 'ROOM_OUTSIDE_ENVELOPE',
           roomId: r.id,
@@ -152,12 +265,13 @@ export function validatePlanGeometry(candidate) {
           message: `Drawing room (${roundFt(r.w, 2)}'×${roundFt(r.h, 2)}') exceeds maximum 9'×9'.`,
         });
       }
-      if (r.isBedroom && (r.w > 15.05 || r.h > 15.05)) {
+      const maxBedSide = r.extendedZeroLot ? (15.05 + zShift) : 15.05;
+      if (r.isBedroom && (r.w > maxBedSide || r.h > maxBedSide)) {
         hardFailures.push({
           code: 'BEDROOM_TOO_LARGE',
           roomId: r.id,
           floor: fp.floorIndex,
-          message: `${r.name} (${roundFt(r.w, 2)}'×${roundFt(r.h, 2)}') exceeds maximum 15' bedroom side limit.`,
+          message: `${r.name} (${roundFt(r.w, 2)}'×${roundFt(r.h, 2)}') exceeds maximum ${roundFt(maxBedSide - 0.05, 1)}' bedroom side limit.`,
         });
       }
       roomAreaSum += r.w * r.h;
@@ -168,12 +282,24 @@ export function validatePlanGeometry(candidate) {
       const shortSide = Math.min(r.w, r.h);
       const ratio = shortSide > 0 ? longSide / shortSide : 99;
       if (['attached_bath', 'common_bath'].includes(r.type)) {
-        if (longSide > 9.5 || ratio > 2.2) {
+        const bathArea = r.w * r.h;
+        const maxBathArea = r.extendedZeroLot ? (52.0 + 6.5 * zShift) : 52.0;
+        const maxBathShort = r.extendedZeroLot ? (6.25 + zShift) : 6.25;
+        const maxBathLong = r.extendedZeroLot ? (9.5 + zShift) : 9.5;
+        const maxBathRatio = r.extendedZeroLot ? 2.45 : 2.2;
+        if (bathArea > maxBathArea) {
+          hardFailures.push({
+            code: 'BATH_TOO_LARGE',
+            roomId: r.id,
+            floor: fp.floorIndex,
+            message: `${r.name} (${roundFt(r.w, 1)}'×${roundFt(r.h, 1)}' = ${roundFt(bathArea, 1)} sq ft) exceeds maximum ${roundFt(maxBathArea, 0)} sq ft single-bath limit.`,
+          });
+        } else if (shortSide > maxBathShort || longSide > maxBathLong || ratio > maxBathRatio) {
           hardFailures.push({
             code: 'BATH_PROPORTION_BAD',
             roomId: r.id,
             floor: fp.floorIndex,
-            message: `${r.name} (${roundFt(r.w, 1)}'×${roundFt(r.h, 1)}') is too elongated (${roundFt(ratio, 2)}:1).`,
+            message: `${r.name} (${roundFt(r.w, 1)}'×${roundFt(r.h, 1)}') has invalid bathroom proportions (${roundFt(ratio, 2)}:1).`,
           });
         }
       } else if (['living', 'drawing', 'dining', 'kitchen', 'master_bedroom', 'other_bedroom', 'family_lounge'].includes(r.type)) {
@@ -212,11 +338,21 @@ export function validatePlanGeometry(candidate) {
     }
 
     // Gap / coverage check: compute internal wall area + approximate junction area
+    // Include F1 frontCeilingSlab clearTerraceRects area when Front Open Terrace bays sit on F1.
+    const hasFrontSlabTerrace = fp.floorIndex === 1 && rooms.some((r) => r.isFrontSlabTerrace);
+    const frontSlabArea = hasFrontSlabTerrace
+      ? floorClearTerraces.reduce((s, cr) => s + cr.w * cr.h, 0)
+      : 0;
+    const floorEnvArea = floorEnvBaseArea + frontSlabArea;
+
     const intWalls = fp.connectivity?.internalWalls || [];
-    const wallAreaSum = intWalls.reduce((sum, w) => sum + w.length * WALL_CONFIG.internal, 0);
+    const wallAreaSum = intWalls.reduce((sum, w) => {
+      if (w.isTerraceBridge || w.isZeroGap) return sum;
+      return sum + w.length * (w.thickness ?? WALL_CONFIG.internal);
+    }, 0);
     // Conservative allowance for wall T/L-junction squares (`INT_WALL^2 = 0.14 sq ft` each) + slight rounding
     const coveredArea = roomAreaSum + wallAreaSum;
-    const gapRatio = (envArea - coveredArea) / envArea;
+    const gapRatio = (floorEnvArea - coveredArea) / floorEnvArea;
     // Note: wall junctions where 2–4 rooms meet add small unaccounted corners (~0.14 sq ft per corner, typically < 1–3%).
     // Unified multi-bay open terraces omit internal partition walls between adjacent terrace bays, so allow a small deck seam margin.
     const terraceCount = rooms.filter((r) => r.type === 'open_terrace').length;
@@ -225,13 +361,13 @@ export function validatePlanGeometry(candidate) {
       hardFailures.push({
         code: 'UNEXPLAINED_GAP',
         floor: fp.floorIndex,
-        message: `Floor ${fp.floorIndex} leaves ${roundFt((envArea - coveredArea), 1)} sq ft (${(gapRatio * 100).toFixed(1)}%) unexplained gap inside envelope.`,
+        message: `Floor ${fp.floorIndex} leaves ${roundFt((floorEnvArea - coveredArea), 1)} sq ft (${(gapRatio * 100).toFixed(1)}%) unexplained gap inside envelope.`,
       });
     } else if (gapRatio < -0.04) {
       hardFailures.push({
         code: 'NEGATIVE_GAP_OVERPACK',
         floor: fp.floorIndex,
-        message: `Floor ${fp.floorIndex} area sum exceeds envelope by ${roundFt(coveredArea - envArea, 1)} sq ft.`,
+        message: `Floor ${fp.floorIndex} area sum exceeds envelope by ${roundFt(coveredArea - floorEnvArea, 1)} sq ft.`,
       });
     }
 
@@ -244,6 +380,7 @@ export function validatePlanGeometry(candidate) {
     // Validate door positions lie inside envelope & rooms have required doors
     const doors = fp.connectivity?.doors || [];
     for (const d of doors) {
+      if (d.isTerraceSeam) continue;
       const minOpeningWidth = d.kind === 'open_arch' ? 1.85 : 2.0;
       if (d.width < minOpeningWidth) {
         hardFailures.push({ code: 'DOOR_TOO_NARROW', floor: fp.floorIndex, message: `Opening ${d.id} is too narrow (${d.width} ft).` });

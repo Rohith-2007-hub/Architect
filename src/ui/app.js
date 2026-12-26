@@ -183,10 +183,57 @@ function buildCompactPlanContext() {
 
   const rooms = [];
   for (const fl of cand.floors) {
+    const roomById = new Map();
+    for (const rm of fl.rooms) roomById.set(rm.id, rm);
     const winMap = new Map();
     for (const w of fl.windows || []) {
       if (!winMap.has(w.roomId)) winMap.set(w.roomId, []);
       if (!winMap.get(w.roomId).includes(w.side)) winMap.get(w.roomId).push(w.side);
+    }
+    const doorMap = new Map();
+    const adjMap = new Map();
+    const pushAdj = (id, otherName) => {
+      if (!id || !otherName || otherName === 'Exterior') return;
+      if (!adjMap.has(id)) adjMap.set(id, []);
+      if (!adjMap.get(id).includes(otherName)) adjMap.get(id).push(otherName);
+    };
+    const computeDoorWall = (rm, d) => {
+      const cx = ((d.x ?? 0) + (d.xEnd ?? d.x ?? 0)) / 2;
+      const cy = ((d.y ?? 0) + (d.yEnd ?? d.y ?? 0)) / 2;
+      if (d.orientation === 'v') {
+        return Math.abs(cx - rm.x) <= Math.abs(cx - (rm.x + rm.w)) ? 'west' : 'east';
+      }
+      return Math.abs(cy - rm.y) <= Math.abs(cy - (rm.y + rm.h)) ? 'north' : 'south';
+    };
+    for (const d of fl.connectivity?.doors || []) {
+      const rA = d.roomA ? roomById.get(d.roomA) : null;
+      const rB = d.roomB ? roomById.get(d.roomB) : null;
+      if (rA && rB && rA.mergeGroup && rA.mergeGroup === rB.mergeGroup) continue;
+      if (d.kind === 'open_arch') {
+        if (rA && rB && rA.type !== 'open_terrace' && rB.type !== 'open_terrace') {
+          pushAdj(rA.id, rB.name);
+          pushAdj(rB.id, rA.name);
+        }
+        continue;
+      }
+      const addFor = (rm, otherRm) => {
+        if (!rm || rm.isExtension || rm.type === 'open_terrace') return;
+        const targetLabel = otherRm
+          ? (otherRm.type === 'open_terrace' ? 'Terrace' : otherRm.name)
+          : (d.isTerraceDoor ? 'Terrace' : 'Exterior');
+        if (!doorMap.has(rm.id)) doorMap.set(rm.id, []);
+        doorMap.get(rm.id).push({
+          wall: d.side && !otherRm ? d.side : computeDoorWall(rm, d),
+          to: targetLabel,
+          widthFt: Math.round((Number(d.width) || 0) * 100) / 100,
+          swing: d.swingInto === rm.id ? 'in' : 'out',
+          ...(d.isMainEntrance ? { isMain: true } : {}),
+          ...(d.isRearDoor ? { isRear: true } : {}),
+        });
+        if (otherRm && otherRm.type !== 'open_terrace') pushAdj(rm.id, otherRm.name);
+      };
+      addFor(rA, rB);
+      addFor(rB, rA);
     }
     for (const r of fl.rooms) {
       if (r.isExtension || r.type === 'open_terrace') continue;
@@ -198,6 +245,7 @@ function buildCompactPlanContext() {
         name: r.name,
         type: r.type,
         floor: fl.floorIndex,
+        ...(Number.isFinite(r.bedroomNumber) ? { bedroomNumber: r.bedroomNumber } : {}),
         zone: env ? getVastuZoneForPoint(r.x + r.w / 2, r.y + r.h / 2, env) : '',
         frontageWidthFt: isEW ? r.h : r.w,
         plotDepthFt: isEW ? r.w : r.h,
@@ -207,6 +255,8 @@ function buildCompactPlanContext() {
         isMergedShape: isMerged,
         furniture: (r.furniture || []).map((f) => f.kind).filter(Boolean).slice(0, 6),
         windows: winMap.get(r.id) || [],
+        doors: (doorMap.get(r.id) || []).slice(0, 6),
+        adjacent: (adjMap.get(r.id) || []).slice(0, 8),
       });
     }
   }
@@ -267,6 +317,28 @@ function buildCompactPlanContext() {
       side: meCur.side,
       opensInto: entryRoom?.name || 'Living Hall',
       isSideEntry: Boolean(meCur.isSideEntry),
+    } : null,
+    f1Entry: (() => {
+      const f1e = cand.floors[1]?.connectivity?.upperHouseEntryDoor;
+      if (!f1e) return null;
+      const f1Room = f1e.roomA ? cand.floors[1].rooms.find((r) => r.id === f1e.roomA) : null;
+      return {
+        side: f1e.side || null,
+        opensInto: f1Room?.name || 'Family Lounge',
+        fromTerrace: Boolean(f1e.isTerraceDoor),
+      };
+    })(),
+    porticoSlab: cand.plotGeom?.frontCeilingSlab ? {
+      frontOffsetFt: cand.plotGeom.frontCeilingSlab.slabFrontOffsetFt ?? 1.0,
+      columnCount: cand.plotGeom.frontCeilingSlab.columns?.length || 0,
+      f1TerraceAreaSqFt: Math.round(
+        (cand.floors[1]?.rooms || [])
+          .filter((r) => r.isFrontSlabTerrace)
+          .reduce((s, r) => s + (r.areaSqFt || r.w * r.h), 0) * 100
+      ) / 100 || Math.round(
+        (cand.plotGeom.frontCeilingSlab.clearTerraceRects || [])
+          .reduce((s, r) => s + r.w * r.h, 0) * 100
+      ) / 100,
     } : null,
     parkingInfo: cand.parking ? {
       label: cand.parking.label,
@@ -541,6 +613,7 @@ function renderAll() {
         return `<div class="kv-card"><small>Left (${l[0].toUpperCase()}) / Right (${r[0].toUpperCase()})</small><strong>${formatLength(c[l], unit)} / ${formatLength(c[r], unit)}</strong></div>`;
       })()}
       ${Number.isFinite(stairGapFt) ? `<div class="kv-card"><small>Stair–Wall Gap</small><strong>${formatLength(stairGapFt, unit)}${cand.externalStair.positionLabel === 'rear' ? ' (Rear)' : ''}</strong></div>` : ''}
+      ${geom.frontCeilingSlab ? `<div class="kv-card"><small>Portico Ceiling Slab</small><strong>${formatLength(geom.frontCeilingSlab.slabFrontOffsetFt ?? 1.0, unit)} from compound</strong></div>` : ''}
       <div class="kv-card"><small>Plinth Shape</small><strong>${geom.frontWingRect ? `L-Shape (+${formatLength(geom.frontStepFt || (geom.frontWingUv?.dv ?? 0), unit)})` : 'Rectangular'}</strong></div>
     </div>
     <div class="section-title">${escHtml(floor.floorName)} Schedule</div>
