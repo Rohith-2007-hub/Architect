@@ -71,29 +71,90 @@ function wallSegmentToRectFt(w) {
   return { x: w.x0, y: w.y0, w: Math.max(t, w.x1 - w.x0), h: Math.max(0, w.y1 - w.y0) };
 }
 
+function wallRectsTouchFt(a, b, tol = 0.08) {
+  const gapX = Math.max(a.x - (b.x + b.w), b.x - (a.x + a.w), 0);
+  const gapY = Math.max(a.y - (b.y + b.h), b.y - (a.y + a.h), 0);
+  const ovX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const ovY = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  return (gapX <= tol && ovY > 0.05) || (gapY <= tol && ovX > 0.05);
+}
+
 /**
- * Build corner filler pillars (extT × extT) for an envelope rectangle (and optional L-wing)
- * so perpendicular external walls join with zero visible gaps.
+ * Filter corner filler pillars (extT × extT) so:
+ *   - Pillars NEVER intrude into any room interior (e.g. L-wing concave junctions).
+ *   - Corners touching at least one full-height external/terrace_boundary wall get full height (`isParapet: false`).
+ *   - Corners touching ONLY terrace parapets get parapet height (`isParapet: true`) — zero 10 ft posts sticking above F1 Open Terrace!
  */
-function buildCornerPillarsFt(envRect, wingRect, extT) {
+function buildCornerPillarsFt(envRect, wingRect, extT, fpRooms, wallsFt) {
   const rects = [envRect];
   if (wingRect) rects.push(wingRect);
-  const corners = [];
+  const rawCorners = [];
   const seen = new Set();
 
   const addCorner = (x, y) => {
     const k = `${round(x, 2)}_${round(y, 2)}`;
     if (seen.has(k)) return;
     seen.add(k);
-    corners.push({ x: round(x, 3), y: round(y, 3), w: extT, h: extT });
+    rawCorners.push({ x: round(x, 3), y: round(y, 3), w: extT, h: extT });
   };
 
   for (const r of rects) {
-    // 4 outer corners of each inner rectangle's wall ring
     addCorner(r.x - extT, r.y - extT);
     addCorner(r.x + r.w, r.y - extT);
     addCorner(r.x - extT, r.y + r.h);
     addCorner(r.x + r.w, r.y + r.h);
+  }
+
+  const overlapsAnyRoom = (c) => (fpRooms || []).some((r) => {
+    const ox = Math.min(c.x + c.w, r.x + r.w) - Math.max(c.x, r.x);
+    const oy = Math.min(c.y + c.h, r.y + r.h) - Math.max(c.y, r.y);
+    return ox > 0.03 && oy > 0.03;
+  });
+
+  const corners = [];
+  const openTerraceRooms = (fpRooms || []).filter((r) => r.type === 'open_terrace');
+  const insideMergedTerraceDeck = (c) => {
+    const cx = c.x + c.w / 2;
+    const cy = c.y + c.h / 2;
+    // Check if the corner pillar sits strictly between open_terrace bays (i.e. >= 2 opposite sides face open_terrace)
+    const probes = [
+      [cx - c.w * 0.9, cy],
+      [cx + c.w * 0.9, cy],
+      [cx, cy - c.h * 0.9],
+      [cx, cy + c.h * 0.9],
+    ];
+    const hit = probes.map(([px, py]) =>
+      openTerraceRooms.some((r) => px >= r.x - 0.12 && px <= r.x + r.w + 0.12 && py >= r.y - 0.12 && py <= r.y + r.h + 0.12)
+    );
+    if ((hit[0] && hit[1]) || (hit[2] && hit[3])) return true;
+    // Also suppress if this corner touches two open_terrace walls that BOTH face outward into another open_terrace bay,
+    // or sits at an L-junction where >= 2 flanking parapet wall segments were NOT emitted as exterior perimeter!
+    const touchingWalls = (wallsFt || []).filter((wf) =>
+      (wf.kind === 'external' || wf.kind === 'terrace_boundary') && wallRectsTouchFt(c, wf.rectFt, 0.08)
+    );
+    const touchingParapets = touchingWalls.filter((wf) => wf.isParapet);
+    if (touchingParapets.length === 0) return true;
+    const diagHit = [
+      [cx - 0.9, cy - 0.9], [cx + 0.9, cy - 0.9],
+      [cx - 0.9, cy + 0.9], [cx + 0.9, cy + 0.9],
+    ].filter(([px, py]) =>
+      openTerraceRooms.some((r) => px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h)
+    ).length;
+    return diagHit >= 2 && touchingParapets.every((wf) => !wf.isFrontSlabParapet) && touchingParapets.length < 2;
+  };
+  for (const c of rawCorners) {
+    if (overlapsAnyRoom(c)) continue;
+    let touchesFull = false;
+    let touchesParapet = false;
+    for (const wf of wallsFt || []) {
+      if (wf.kind !== 'external' && wf.kind !== 'terrace_boundary') continue;
+      if (!wallRectsTouchFt(c, wf.rectFt, 0.08)) continue;
+      if (wf.isParapet) touchesParapet = true;
+      else touchesFull = true;
+    }
+    if (!touchesFull && !touchesParapet) continue;
+    if (!touchesFull && insideMergedTerraceDeck(c)) continue;
+    corners.push({ ...c, isParapet: !touchesFull });
   }
   return corners;
 }
@@ -128,6 +189,7 @@ function getWallSpan(wall) {
  * Normalize a 2D opening (door / arch / window / ventilator) into 3D opening metadata.
  */
 function normalizeOpening(op, roomType, wallRectFt, wallOrient, originX, originZ) {
+  const isStairGate = Boolean(op.isTerraceGate || op.isStairAccess);
   const isWindow = op.kind === 'window' || op.kind === 'ventilator';
   const isVent = op.kind === 'ventilator';
   const isArch = op.kind === 'open_arch';
@@ -135,7 +197,10 @@ function normalizeOpening(op, roomType, wallRectFt, wallOrient, originX, originZ
 
   let sillFt = 0;
   let heightFt = ARCH_CONSTANTS_FT.doorHeight;
-  if (isMain) {
+  if (isStairGate && roomType === 'open_terrace') {
+    // Open threshold gap through 3.25 ft terrace parapet (never a 7.5 ft floating arch/door!)
+    heightFt = ARCH_CONSTANTS_FT.parapetHeight;
+  } else if (isMain) {
     heightFt = ARCH_CONSTANTS_FT.mainDoorHeight;
   } else if (isArch) {
     heightFt = ARCH_CONSTANTS_FT.archHeight;
@@ -212,9 +277,183 @@ function rectFtTo3D(rect, originX, originZ) {
 }
 
 /**
+ * Build 0.5 ft perimeter parapet walls for Ground Ceiling Slab's F1 Front Open Terrace,
+ * strictly along exposed exterior boundaries (never on house wall, terrace bridge, or stair threshold!).
+ */
+function buildFrontSlabParapetWalls(floorPlan, geom, extStair, originX, originZ, parapetHeightFt) {
+  const slab = geom?.frontCeilingSlab;
+  const upperMeta = floorPlan.floorIndex === 1 ? (geom?.upperFloorMeta || null) : null;
+  const slabRects = (upperMeta?.upperFrontSlabOuterRects?.length)
+    ? upperMeta.upperFrontSlabOuterRects
+    : (slab?.outerRects || []);
+  if (floorPlan.floorIndex !== 1 || !slabRects.length) return [];
+  const frontRooms = floorPlan.rooms.filter((r) => r.isFrontSlabTerrace);
+  if (frontRooms.length === 0) return [];
+
+  const pT = WALL_CONFIG.parapet || 0.5;
+  const houseRects = [
+    upperMeta?.upperOuterRect || geom.outerRect,
+    upperMeta ? upperMeta.upperWingOuterRect : geom.frontWingRect,
+  ].filter(Boolean);
+  const stairRect = extStair?.rect || null;
+  const gateDoor = floorPlan.connectivity?.upperStairDoor?.isTerraceGate
+    ? floorPlan.connectivity.upperStairDoor
+    : null;
+
+  const subtractSpan = (lo, hi, cov) => {
+    const clean = cov
+      .map(([a, b]) => [Math.max(lo, a), Math.min(hi, b)])
+      .filter(([a, b]) => b - a > 0.04)
+      .sort((a, b) => a[0] - b[0]);
+    const res = [];
+    let cur = lo;
+    for (const [a, b] of clean) {
+      if (a > cur + 0.04) res.push([cur, a]);
+      cur = Math.max(cur, b);
+    }
+    if (hi > cur + 0.04) res.push([cur, hi]);
+    return res.filter(([a, b]) => b - a >= 0.25);
+  };
+
+  const ownerForRect = (sr) => {
+    let bestId = frontRooms[0].id;
+    let bestArea = -1;
+    for (const fr of frontRooms) {
+      const ox = Math.max(0, Math.min(sr.x + sr.w, fr.x + fr.w) - Math.max(sr.x, fr.x));
+      const oy = Math.max(0, Math.min(sr.y + sr.h, fr.y + fr.h) - Math.max(sr.y, fr.y));
+      if (ox * oy > bestArea) {
+        bestArea = ox * oy;
+        bestId = fr.id;
+      }
+    }
+    return bestId;
+  };
+
+  const covForEdge = (sr, side, edgePos) => {
+    const cov = [];
+    const check = (list, tol) => {
+      for (const o of list) {
+        if (!o || o === sr) continue;
+        if (side === 'north' && Math.abs((o.y + o.h) - edgePos) <= tol) cov.push([o.x, o.x + o.w]);
+        else if (side === 'south' && Math.abs(o.y - edgePos) <= tol) cov.push([o.x, o.x + o.w]);
+        else if (side === 'west' && Math.abs((o.x + o.w) - edgePos) <= tol) cov.push([o.y, o.y + o.h]);
+        else if (side === 'east' && Math.abs(o.x - edgePos) <= tol) cov.push([o.y, o.y + o.h]);
+      }
+    };
+    check(slabRects, 0.08);
+    check(houseRects, 0.14);
+    if (stairRect) check([stairRect], 0.14);
+    if (gateDoor) {
+      const gIsH = gateDoor.orientation === 'h';
+      if (gIsH && side === 'north' && (Math.abs(gateDoor.yEnd - edgePos) <= 0.25 || Math.abs(gateDoor.y - edgePos) <= 0.25)) {
+        cov.push([gateDoor.x - 0.1, gateDoor.xEnd + 0.1]);
+      } else if (gIsH && side === 'south' && (Math.abs(gateDoor.y - edgePos) <= 0.25 || Math.abs(gateDoor.yEnd - edgePos) <= 0.25)) {
+        cov.push([gateDoor.x - 0.1, gateDoor.xEnd + 0.1]);
+      } else if (!gIsH && side === 'west' && (Math.abs(gateDoor.xEnd - edgePos) <= 0.25 || Math.abs(gateDoor.x - edgePos) <= 0.25)) {
+        cov.push([gateDoor.y - 0.1, gateDoor.yEnd + 0.1]);
+      } else if (!gIsH && side === 'east' && (Math.abs(gateDoor.x - edgePos) <= 0.25 || Math.abs(gateDoor.xEnd - edgePos) <= 0.25)) {
+        cov.push([gateDoor.y - 0.1, gateDoor.yEnd + 0.1]);
+      }
+    }
+    return cov;
+  };
+
+  // Merge collinear touching parapet segments on the same side/line and drop orphan sub-0.75 ft stubs
+  const mergeCollinearSegs = (list) => {
+    const out = [];
+    const byLine = new Map();
+    for (const seg of list) {
+      const isH = seg.orientation === 'h';
+      const lineKey = `${seg.side}|${seg.orientation}|${round(isH ? seg.rect.y : seg.rect.x, 2)}`;
+      if (!byLine.has(lineKey)) byLine.set(lineKey, []);
+      byLine.get(lineKey).push(seg);
+    }
+    for (const grp of byLine.values()) {
+      const isH = grp[0].orientation === 'h';
+      grp.sort((a, b) => (isH ? a.rect.x - b.rect.x : a.rect.y - b.rect.y));
+      const cur = [grp[0]];
+      for (let i = 1; i < grp.length; i++) {
+        const prev = cur[cur.length - 1];
+        const next = grp[i];
+        const pEnd = isH ? prev.rect.x + prev.rect.w : prev.rect.y + prev.rect.h;
+        const nStart = isH ? next.rect.x : next.rect.y;
+        const nEnd = isH ? next.rect.x + next.rect.w : next.rect.y + next.rect.h;
+        if (nStart <= pEnd + 0.06) {
+          if (isH) prev.rect.w = round(Math.max(pEnd, nEnd) - prev.rect.x, 3);
+          else prev.rect.h = round(Math.max(pEnd, nEnd) - prev.rect.y, 3);
+        } else {
+          cur.push(next);
+        }
+      }
+      for (const s of cur) {
+        const longSpan = Math.max(s.rect.w, s.rect.h);
+        if (longSpan >= 0.75) out.push(s);
+      }
+    }
+    return out;
+  };
+
+  const horizRects = [];
+  const rawSegments = [];
+  for (const sr of slabRects) {
+    const ownerId = ownerForRect(sr);
+    for (const [side, edgePos, rY] of [
+      ['north', sr.y, sr.y],
+      ['south', sr.y + sr.h, sr.y + sr.h - pT],
+    ]) {
+      const spans = subtractSpan(sr.x, sr.x + sr.w, covForEdge(sr, side, edgePos));
+      for (const [a, b] of spans) {
+        const rect = { x: round(a, 3), y: round(rY, 3), w: round(b - a, 3), h: pT };
+        horizRects.push(rect);
+        rawSegments.push({ orientation: 'h', side, ownerId, rect });
+      }
+    }
+  }
+
+  for (const sr of slabRects) {
+    const ownerId = ownerForRect(sr);
+    for (const [side, edgePos, rX] of [
+      ['west', sr.x, sr.x],
+      ['east', sr.x + sr.w, sr.x + sr.w - pT],
+    ]) {
+      const cov = covForEdge(sr, side, edgePos);
+      // Trim vertical ends where a horizontal parapet already fills the corner
+      for (const hr of horizRects) {
+        const xOv = Math.min(rX + pT, hr.x + hr.w) - Math.max(rX, hr.x);
+        if (xOv > 0.05) cov.push([hr.y, hr.y + hr.h]);
+      }
+      const spans = subtractSpan(sr.y, sr.y + sr.h, cov);
+      for (const [a, b] of spans) {
+        const rect = { x: round(rX, 3), y: round(a, 3), w: pT, h: round(b - a, 3) };
+        rawSegments.push({ orientation: 'v', side, ownerId, rect });
+      }
+    }
+  }
+
+  const mergedSegments = mergeCollinearSegs(rawSegments);
+  return mergedSegments.map((seg, idx) => ({
+    id: `parapet_front_${idx + 1}`,
+    kind: 'external',
+    isParapet: true,
+    isFrontSlabParapet: true,
+    orientation: seg.orientation,
+    side: seg.side,
+    roomA: seg.ownerId,
+    roomB: null,
+    roomIds: [seg.ownerId],
+    thicknessFt: pT,
+    heightFt: parapetHeightFt,
+    heightM: round(ftToM(parapetHeightFt), 4),
+    bounds: rectFtTo3D(seg.rect, originX, originZ),
+    openings: [],
+    isHiddenSeam: false,
+  }));
+}
+
+/**
  * Extract normalized walls and openings for a single floor.
  */
-function extractNormalizedWalls(floorPlan, roomsById, originX, originZ, clearHeightFt, parapetHeightFt) {
+function extractNormalizedWalls(floorPlan, roomsById, originX, originZ, clearHeightFt, parapetHeightFt, geom = null, extStair = null) {
   const conn = floorPlan.connectivity || { externalWalls: [], internalWalls: [], doors: [] };
   const windows = floorPlan.windows || [];
   const allOpeningsRaw = [...(conn.doors || []), ...windows];
@@ -255,6 +494,46 @@ function extractNormalizedWalls(floorPlan, roomsById, originX, originZ, clearHei
   }
 
   // 1. External walls
+  const openTerraceRects = (floorPlan.rooms || [])
+    .filter((r) => r.type === 'open_terrace')
+    .map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h }));
+  const isInteriorTerraceStub = (rectFt, side) => {
+    // Check if an open_terrace sits immediately beyond the outward face OR flanks across >=2 sides of a stub!
+    const pad = 0.85;
+    const hitCount = openTerraceRects.filter((tr) => {
+      const ox = Math.min(rectFt.x + rectFt.w + pad, tr.x + tr.w) - Math.max(rectFt.x - pad, tr.x);
+      const oy = Math.min(rectFt.y + rectFt.h + pad, tr.y + tr.h) - Math.max(rectFt.y - pad, tr.y);
+      return ox > 0.1 && oy > 0.1;
+    }).length;
+    if (hitCount >= 3) return true;
+    if (hitCount >= 2 && Math.max(rectFt.w, rectFt.h) <= 1.25) {
+      const cx = rectFt.x + rectFt.w / 2;
+      const cy = rectFt.y + rectFt.h / 2;
+      // Check outward face probe OR whether this stub bridges directly into Front Open Terrace / adjacent deck
+      const outwardProbe = side === 'north'
+        ? { x: rectFt.x, y: rectFt.y - 0.8, w: rectFt.w, h: 0.7 }
+        : side === 'south'
+          ? { x: rectFt.x, y: rectFt.y + rectFt.h + 0.1, w: rectFt.w, h: 0.7 }
+          : side === 'west'
+            ? { x: rectFt.x - 0.8, y: rectFt.y, w: 0.7, h: rectFt.h }
+            : { x: rectFt.x + rectFt.w + 0.1, y: rectFt.y, w: 0.7, h: rectFt.h };
+      const hitsOutward = openTerraceRects.some((tr) =>
+        Math.min(outwardProbe.x + outwardProbe.w, tr.x + tr.w) - Math.max(outwardProbe.x, tr.x) > 0.05 &&
+        Math.min(outwardProbe.y + outwardProbe.h, tr.y + tr.h) - Math.max(outwardProbe.y, tr.y) > 0.05
+      );
+      if (hitsOutward) return true;
+      // Also catch diagonal L-junctions where open_terrace occupies >= 2 of 4 surrounding quadrants
+      const diagHit = [
+        [cx - 0.8, cy - 0.8], [cx + 0.8, cy - 0.8],
+        [cx - 0.8, cy + 0.8], [cx + 0.8, cy + 0.8],
+      ].filter(([px, py]) =>
+        openTerraceRects.some((tr) => px >= tr.x && px <= tr.x + tr.w && py >= tr.y && py <= tr.y + tr.h)
+      ).length;
+      return diagHit >= 3;
+    }
+    return false;
+  };
+
   for (const w of conn.externalWalls || []) {
     const rm = roomsById.get(w.roomId);
     const isParapet = rm?.type === 'open_terrace';
@@ -263,7 +542,15 @@ function extractNormalizedWalls(floorPlan, roomsById, originX, originZ, clearHei
     const matched = matchingOpeningsForWall(w);
     let normOps = matched
       .filter((op) => !(isParapet && (op.kind === 'window' || op.kind === 'ventilator')))
-      .map((op) => normalizeOpening(op, rm?.type || 'living', wallRectFt, w.orientation, originX, originZ));
+      .map((op) => normalizeOpening(op, rm?.type || 'living', wallRectFt, w.orientation, originX, originZ))
+      .map((op) => (isParapet && (op.isStairAccess || op.kind === 'open_arch'))
+        ? { ...op, heightFt: parapetHeightFt, heightM: round(ftToM(parapetHeightFt), 4) }
+        : op);
+
+    // Skip short parapet wall stubs surrounded inside contiguous Open Terrace bays (e.g. L-junctions into Front Open Terrace)
+    if (isParapet && normOps.length === 0 && isInteriorTerraceStub(wallRectFt, w.side)) {
+      continue;
+    }
 
     // Never allow a window or ventilator to overlap a door (e.g. main_door!) on the same wall
     const doorSpans = normOps
@@ -283,8 +570,8 @@ function extractNormalizedWalls(floorPlan, roomsById, originX, originZ, clearHei
       orientation: w.orientation,
       side: w.side,
       roomA: w.roomId,
-      roomB: null,
-      roomIds: [w.roomId],
+      roomB: w.terraceRoomId || null,
+      roomIds: [w.roomId, w.terraceRoomId].filter(Boolean),
       thicknessFt: w.thickness || ARCH_CONSTANTS_FT.extWallThickness,
       heightFt,
       heightM: round(ftToM(heightFt), 4),
@@ -292,6 +579,11 @@ function extractNormalizedWalls(floorPlan, roomsById, originX, originZ, clearHei
       openings: normOps,
       isHiddenSeam: false,
     });
+  }
+
+  // 1b. Exposed exterior parapet walls around F1 Front Open Terrace slab
+  if (geom) {
+    walls.push(...buildFrontSlabParapetWalls(floorPlan, geom, extStair, originX, originZ, parapetHeightFt));
   }
 
   // 2. Internal walls:
@@ -347,6 +639,148 @@ function extractNormalizedWalls(floorPlan, roomsById, originX, originZ, clearHei
       openings: normOps,
       isHiddenSeam: false,
     });
+  }
+
+  // 3. Seal collinear 4.5" (0.375 ft) junction slots along external & terrace_boundary walls
+  //    where internal partitions / merged wings meet the outer building wall!
+  const sealCollinearGaps = (groupWalls, kindLabel) => {
+    const fillers = [];
+    for (let i = 0; i < groupWalls.length; i++) {
+      for (let j = i + 1; j < groupWalls.length; j++) {
+        const a = groupWalls[i];
+        const b = groupWalls[j];
+        if (a.orientation !== b.orientation) continue;
+        if (kindLabel === 'external' && a.side !== b.side) continue;
+        const isH = a.orientation === 'h';
+        const aPos = isH ? a.bounds.zFt : a.bounds.xFt;
+        const bPos = isH ? b.bounds.zFt : b.bounds.xFt;
+        const aThick = isH ? a.bounds.dFt : a.bounds.wFt;
+        const bThick = isH ? b.bounds.dFt : b.bounds.wFt;
+        if (Math.abs(aPos - bPos) > 0.08 || Math.abs(aThick - bThick) > 0.08) continue;
+
+        const a0 = isH ? a.bounds.xFt : a.bounds.zFt;
+        const a1 = a0 + (isH ? a.bounds.wFt : a.bounds.dFt);
+        const b0 = isH ? b.bounds.xFt : b.bounds.zFt;
+        const b1 = b0 + (isH ? b.bounds.wFt : b.bounds.dFt);
+        const gapStart = Math.min(a1, b1);
+        const gapEnd = Math.max(a0, b0);
+        const gap = round(gapEnd - gapStart, 3);
+        if (gap <= 0.03 || gap > 0.55) continue;
+
+        const gapRectFt = isH
+          ? { x: round(gapStart, 3), y: round(aPos, 3), w: gap, h: aThick }
+          : { x: round(aPos, 3), y: round(gapStart, 3), w: aThick, h: gap };
+        // Skip if already covered by an existing wall in `walls` or `fillers`
+        const alreadyCovered = [...walls, ...fillers].some((ew) => {
+          const eb = ew.bounds;
+          const ox = Math.min(gapRectFt.x + gapRectFt.w, eb.xFt + eb.wFt) - Math.max(gapRectFt.x, eb.xFt);
+          const oy = Math.min(gapRectFt.y + gapRectFt.h, eb.zFt + eb.dFt) - Math.max(gapRectFt.y, eb.zFt);
+          return ox > gap * 0.6 && oy > aThick * 0.6;
+        });
+        if (alreadyCovered) continue;
+
+        const useParapet = Boolean(a.isParapet && b.isParapet);
+        const touchTB = (a.isParapet !== b.isParapet) && walls.some((tw) => {
+          if (tw.kind !== 'terrace_boundary') return false;
+          return wallRectsTouchFt(gapRectFt, { x: tw.bounds.xFt, y: tw.bounds.zFt, w: tw.bounds.wFt, h: tw.bounds.dFt }, 0.08);
+        });
+        const finalParapet = (a.isParapet !== b.isParapet) ? !touchTB : useParapet;
+        const finalHFt = finalParapet ? parapetHeightFt : clearHeightFt;
+
+        fillers.push({
+          id: `${kindLabel}_seal_${fillers.length + 1}`,
+          kind: kindLabel,
+          isParapet: finalParapet,
+          orientation: a.orientation,
+          side: a.side || null,
+          roomA: a.roomA,
+          roomB: b.roomA,
+          roomIds: Array.from(new Set([...(a.roomIds || []), ...(b.roomIds || [])])),
+          thicknessFt: aThick,
+          heightFt: finalHFt,
+          heightM: round(ftToM(finalHFt), 4),
+          bounds: rectFtTo3D(gapRectFt, originX, originZ),
+          openings: [],
+          isHiddenSeam: false,
+        });
+      }
+    }
+    return fillers;
+  };
+
+  const extToSeal = walls.filter((w) => w.kind === 'external' && !w.isFrontSlabParapet);
+  walls.push(...sealCollinearGaps(extToSeal, 'external'));
+  const tbToSeal = walls.filter((w) => w.kind === 'terrace_boundary');
+  walls.push(...sealCollinearGaps(tbToSeal, 'terrace_boundary'));
+
+  // 4. Seal perpendicular L-corners on terrace_boundary walls and end-caps where terrace_boundary meets full external walls
+  const roomRectsFt = (floorPlan.rooms || []).map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h }));
+  const boxClearAndFree = (box) => {
+    if (box.w <= 0.03 || box.h <= 0.03) return false;
+    const hitsRoom = roomRectsFt.some((r) => {
+      const ox = Math.min(box.x + box.w, r.x + r.w) - Math.max(box.x, r.x);
+      const oy = Math.min(box.y + box.h, r.y + r.h) - Math.max(box.y, r.y);
+      return ox > 0.03 && oy > 0.03;
+    });
+    if (hitsRoom) return false;
+    return !walls.some((ew) => {
+      const eb = ew.bounds;
+      const ox = Math.min(box.x + box.w, eb.xFt + eb.wFt) - Math.max(box.x, eb.xFt);
+      const oy = Math.min(box.y + box.h, eb.zFt + eb.dFt) - Math.max(box.y, eb.zFt);
+      return ox > box.w * 0.6 && oy > box.h * 0.6;
+    });
+  };
+  const pushJunctionSeal = (box, kind, side, roomIds) => {
+    walls.push({
+      id: `${kind}_jct_${walls.length + 1}`,
+      kind,
+      isParapet: false,
+      orientation: box.w >= box.h ? 'h' : 'v',
+      side: side || null,
+      roomA: roomIds[0] || null,
+      roomB: roomIds[1] || null,
+      roomIds,
+      thicknessFt: Math.min(box.w, box.h),
+      heightFt: clearHeightFt,
+      heightM: round(ftToM(clearHeightFt), 4),
+      bounds: rectFtTo3D(box, originX, originZ),
+      openings: [],
+      isHiddenSeam: false,
+    });
+  };
+
+  const fullIntWalls = walls.filter((w) => (w.kind === 'terrace_boundary' || w.kind === 'internal') && !w.isParapet);
+  for (let i = 0; i < fullIntWalls.length; i++) {
+    for (let j = i + 1; j < fullIntWalls.length; j++) {
+      const a = fullIntWalls[i];
+      const b = fullIntWalls[j];
+      if (a.orientation === b.orientation) continue;
+      if (a.kind !== 'terrace_boundary' && b.kind !== 'terrace_boundary') continue;
+      const hW = a.orientation === 'h' ? a : b;
+      const vW = a.orientation === 'v' ? a : b;
+      const hR = { x: hW.bounds.xFt, y: hW.bounds.zFt, w: hW.bounds.wFt, h: hW.bounds.dFt };
+      const vR = { x: vW.bounds.xFt, y: vW.bounds.zFt, w: vW.bounds.wFt, h: vW.bounds.dFt };
+      const box = { x: vR.x, y: hR.y, w: vR.w, h: hR.h };
+      if (wallRectsTouchFt(box, hR, 0.08) && wallRectsTouchFt(box, vR, 0.08) && boxClearAndFree(box)) {
+        pushJunctionSeal(box, 'terrace_boundary', null, Array.from(new Set([...(hW.roomIds || []), ...(vW.roomIds || [])])));
+      }
+    }
+  }
+
+  const fullExtWalls = walls.filter((w) => w.kind === 'external' && !w.isParapet);
+  const fullTbs = walls.filter((w) => w.kind === 'terrace_boundary' && !w.isParapet);
+  for (const ew of fullExtWalls) {
+    for (const tb of fullTbs) {
+      if (ew.orientation === tb.orientation) continue;
+      const eR = { x: ew.bounds.xFt, y: ew.bounds.zFt, w: ew.bounds.wFt, h: ew.bounds.dFt };
+      const tR = { x: tb.bounds.xFt, y: tb.bounds.zFt, w: tb.bounds.wFt, h: tb.bounds.dFt };
+      const box = ew.orientation === 'h'
+        ? { x: tR.x, y: eR.y, w: tR.w, h: eR.h }
+        : { x: eR.x, y: tR.y, w: eR.w, h: tR.h };
+      if (wallRectsTouchFt(box, eR, 0.08) && wallRectsTouchFt(box, tR, 0.08) && boxClearAndFree(box)) {
+        pushJunctionSeal(box, 'external', ew.side, Array.from(new Set([...(ew.roomIds || []), ...(tb.roomIds || [])])));
+      }
+    }
   }
 
   return walls;
@@ -527,9 +961,58 @@ function relocateFloatingTvUnits(logicalRooms) {
           maxZM: round(best.maxZM, 4),
         };
       } else {
-        // Fallback: floor-anchored sleek wooden TV console divider so it never floats!
-        item.mountedOnSolidWall = false;
-        item.needsStandPanel = true;
+        // Secondary pass across shorter solid piers (>= 0.68 m) or slightly adjusted sofa-adjacent solid wall
+        const minLen = 0.68;
+        const shortCands = [];
+        for (const w of room.walls) {
+          if (w.isParapet) continue;
+          const part = room.parts.find((p) => w.roomIds.includes(p.id));
+          if (!part) continue;
+          const pb = part.bounds;
+          const isH = w.orientation === 'h';
+          const side = getWallSideForRoom(w, pb);
+          for (const [r0, r1] of findSolidRuns(w, pb)) {
+            if (r1 - r0 < minLen) continue;
+            const useLen = Math.min(consoleLen, r1 - r0 - 0.08);
+            const mid = (r0 + r1) / 2;
+            const wM = isH ? useLen : consoleDepth;
+            const dM = isH ? consoleDepth : useLen;
+            const cxM = isH ? mid : (side === 'west' ? w.bounds.maxXM + wM / 2 + 0.03 : w.bounds.minXM - wM / 2 - 0.03);
+            const czM = isH ? (side === 'north' ? w.bounds.maxZM + dM / 2 + 0.03 : w.bounds.minZM - dM / 2 - 0.03) : mid;
+            const minXM = cxM - wM / 2;
+            const maxXM = cxM + wM / 2;
+            const minZM = czM - dM / 2;
+            const maxZM = czM + dM / 2;
+            if (minXM < pb.minXM + 0.01 || maxXM > pb.maxXM - 0.01 || minZM < pb.minZM + 0.01 || maxZM > pb.maxZM - 0.01) continue;
+            const clashes = others.some((o) =>
+              rangesOverlap(minXM, maxXM, o.bounds.minXM, o.bounds.maxXM, 0.04)
+              && rangesOverlap(minZM, maxZM, o.bounds.minZM, o.bounds.maxZM, 0.04)
+            );
+            if (!clashes) shortCands.push({ score: (r1 - r0) * 10, side, wM, dM, cxM, czM, minXM, maxXM, minZM, maxZM });
+          }
+        }
+        if (shortCands.length > 0) {
+          shortCands.sort((a, b) => b.score - a.score);
+          const best = shortCands[0];
+          item.side = best.side;
+          item.mountedOnSolidWall = true;
+          item.needsStandPanel = false;
+          item.bounds = {
+            ...item.bounds,
+            wM: round(best.wM, 4),
+            dM: round(best.dM, 4),
+            cxM: round(best.cxM, 4),
+            czM: round(best.czM, 4),
+            minXM: round(best.minXM, 4),
+            maxXM: round(best.maxXM, 4),
+            minZM: round(best.minZM, 4),
+            maxZM: round(best.maxZM, 4),
+          };
+        } else {
+          // Fallback: floor-anchored sleek wooden TV console divider so it never floats!
+          item.mountedOnSolidWall = false;
+          item.needsStandPanel = true;
+        }
       }
     }
   }
@@ -596,12 +1079,21 @@ function extractExternalStair(extStair, floorCount, originX, originZ, baseElevFt
     baseElevFt,
     baseElevM: round(ftToM(baseElevFt), 4),
     floorCount,
+    tiers: Number(extStair.tiers || si.tiers) || (floorCount > 1 ? floorCount - 1 : 1),
     principalAscentDir: si.principalAscentDir || 'south',
     flights: (si.flights || []).map(mapFlight),
     landings: (si.landings || []).map((l) => rectFtTo3D(l, originX, originZ)),
     upperFlights: (si.upperFlights || si.flights || []).map(mapFlight),
     upperLandings: (si.upperLandings || si.landings || []).map((l) => rectFtTo3D(l, originX, originZ)),
     upperLandingBounds: si.upperLandingRect ? rectFtTo3D(si.upperLandingRect, originX, originZ) : null,
+    upperTerraceEdge: si.upperTerraceEdge ? {
+      ...si.upperTerraceEdge,
+      wallPosM: round(ftToM(si.upperTerraceEdge.wallPos - (si.upperTerraceEdge.orientation === 'v' ? originX : originZ)), 4),
+      startM: round(ftToM(si.upperTerraceEdge.start - (si.upperTerraceEdge.orientation === 'v' ? originZ : originX)), 4),
+      endM: round(ftToM(si.upperTerraceEdge.end - (si.upperTerraceEdge.orientation === 'v' ? originZ : originX)), 4),
+    } : null,
+    stairTerraceGate: null,
+    tierTerraceGates: [],
   };
 }
 
@@ -637,11 +1129,52 @@ export function adaptFloorPlanTo3D(candidate) {
     const floorRoomsById = new Map(fp.rooms.map((r) => [r.id, r]));
 
     // Extract walls & openings
-    const walls = extractNormalizedWalls(fp, floorRoomsById, originX, originZ, clearWallFt, parapetFt);
+    const walls = extractNormalizedWalls(fp, floorRoomsById, originX, originZ, clearWallFt, parapetFt, geom, candidate.externalStair);
 
-    // Build corner pillars covering innerRect (and frontWingInnerRect on L-shape ground/upper floors)
-    const wingInnerForFloor = i === 0 ? (geom.frontWingInnerRect || null) : (geom.frontWingInnerRect && fp.rooms.some((r) => r.x < geom.innerRect.x - 0.1 || r.x + r.w > geom.innerRect.x + geom.innerRect.w + 0.1 || r.y < geom.innerRect.y - 0.1 || r.y + r.h > geom.innerRect.y + geom.innerRect.h + 0.1) ? geom.frontWingInnerRect : null);
-    const cornerPillars = buildCornerPillarsFt(geom.innerRect, wingInnerForFloor, extT)
+    // Build corner pillars covering floor innerRect (upperInnerRect on F1+ extended to 0 ft zeroLotSide!)
+    const upperMeta = i >= 1 ? (geom.upperFloorMeta || null) : null;
+    const innerForFloor = upperMeta?.upperInnerRect || geom.innerRect;
+    const rawWingForFloor = upperMeta ? upperMeta.upperWingInnerRect : geom.frontWingInnerRect;
+    const wingInnerForFloor = i === 0
+      ? (geom.frontWingInnerRect || null)
+      : (rawWingForFloor && fp.rooms.some((r) => !r.isFrontSlabTerrace && (
+          r.x < innerForFloor.x - 0.1 || r.x + r.w > innerForFloor.x + innerForFloor.w + 0.1 ||
+          r.y < innerForFloor.y - 0.1 || r.y + r.h > innerForFloor.y + innerForFloor.h + 0.1
+        )) ? rawWingForFloor : null);
+    // Also remove any tiny parapet stub at an interior L-junction surrounded by open_terrace
+    const floorTerraces = (fp.rooms || []).filter((r) => r.type === 'open_terrace');
+    const isSurroundedParapetStub = (rectFt) => {
+      if (Math.max(rectFt.w, rectFt.h) > 1.25) return false;
+      const cx = rectFt.x + rectFt.w / 2;
+      const cy = rectFt.y + rectFt.h / 2;
+      const diagHit = [
+        [cx - 0.9, cy - 0.9], [cx + 0.9, cy - 0.9],
+        [cx - 0.9, cy + 0.9], [cx + 0.9, cy + 0.9],
+      ].filter(([px, py]) =>
+        floorTerraces.some((tr) => px >= tr.x && px <= tr.x + tr.w && py >= tr.y && py <= tr.y + tr.h)
+      ).length;
+      return diagHit >= 3;
+    };
+    const isInteriorParapetTile = (w) => {
+      if (!w.isParapet || w.openings?.length) return false;
+      const rFt = { x: w.bounds.xFt, y: w.bounds.zFt, w: w.bounds.wFt, h: w.bounds.dFt };
+      return isSurroundedParapetStub(rFt);
+    };
+    for (let wi = walls.length - 1; wi >= 0; wi--) {
+      if (isInteriorParapetTile(walls[wi])) walls.splice(wi, 1);
+    }
+    // Re-filter corner pillars after interior terrace stub removal so no orphan post remains
+    const filteredWallsFt = walls.map((w) => ({
+      kind: w.kind,
+      isParapet: Boolean(w.isParapet),
+      rectFt: { x: w.bounds.xFt, y: w.bounds.zFt, w: w.bounds.wFt, h: w.bounds.dFt },
+    }));
+    const cleanedPillars = buildCornerPillarsFt(innerForFloor, wingInnerForFloor, extT, fp.rooms, filteredWallsFt);
+    const cornerPillars = cleanedPillars
+      .filter((p) => !p.isParapet)
+      .map((p) => rectFtTo3D(p, originX, originZ));
+    const parapetCornerPillars = cleanedPillars
+      .filter((p) => p.isParapet)
       .map((p) => rectFtTo3D(p, originX, originZ));
 
     // Normalized raw room parts
@@ -652,11 +1185,12 @@ export function adaptFloorPlanTo3D(candidate) {
       floorIndex: i,
       isBedroom: Boolean(rm.isBedroom),
       isExtension: Boolean(rm.isExtension),
+      isFrontSlabTerrace: Boolean(rm.isFrontSlabTerrace),
       mergeGroup: rm.mergeGroup || null,
       logicalKey: logicalKeyForRoom(rm),
       bounds: rectFtTo3D(rm, originX, originZ),
       areaSqFt: round(rm.w * rm.h, 2),
-      zone: getVastuZoneForPoint(rm.x + rm.w / 2, rm.y + rm.h / 2, geom.innerRect),
+      zone: getVastuZoneForPoint(rm.x + rm.w / 2, rm.y + rm.h / 2, innerForFloor),
       furniture: extractRoomFurniture(rm, originX, originZ),
     }));
 
@@ -775,6 +1309,31 @@ export function adaptFloorPlanTo3D(candidate) {
     // Compute enclosed vs terrace slab polygons (so roof covers enclosed rooms only, NOT open_terrace!)
     const enclosedSlabs = parts.filter((p) => p.type !== 'open_terrace').map((p) => p.bounds);
     const terraceSlabs = parts.filter((p) => p.type === 'open_terrace').map((p) => p.bounds);
+    const terraceBridges = (fp.connectivity?.internalWalls || [])
+      .filter((w) => w.isTerraceBridge)
+      .map((w) => ({
+        id: w.id,
+        orientation: w.orientation,
+        roomA: w.roomA,
+        roomB: w.roomB,
+        bounds: rectFtTo3D(wallSegmentToRectFt(w), originX, originZ),
+      }));
+    const ust = fp.connectivity?.upperStairDoor;
+    const stairTerraceGate = ust?.isTerraceGate
+      ? {
+          id: ust.id,
+          side: ust.side,
+          orientation: ust.orientation,
+          roomId: ust.roomA,
+          bounds: rectFtTo3D(
+            { x: ust.x, y: ust.y, w: Math.max(0.1, ust.xEnd - ust.x), h: Math.max(0.1, ust.yEnd - ust.y) },
+            originX,
+            originZ
+          ),
+        }
+      : null;
+
+    const upperCompoundWalls = null;
 
     floors.push({
       floorIndex: i,
@@ -791,14 +1350,19 @@ export function adaptFloorPlanTo3D(candidate) {
       parapetHeightM: round(ftToM(parapetFt), 4),
       isTopFloor: i === candidate.floors.length - 1,
       hasFrontWing: Boolean(wingInnerForFloor),
+      zeroLotSide: i >= 1 ? (fp.zeroLotSide || upperMeta?.zeroLotSide || null) : null,
+      upperCompoundWalls,
       parts,
       rooms: logicalRooms,
       walls,
       cornerPillars,
+      parapetCornerPillars,
       doors,
       windows,
       enclosedSlabs,
       terraceSlabs,
+      terraceBridges,
+      stairTerraceGate,
     });
   }
 
@@ -831,6 +1395,70 @@ export function adaptFloorPlanTo3D(candidate) {
     : null;
 
   const totalHeightFt = plinthFt + candidate.floors.length * floorToFloorFt + parapetFt;
+  const frontCeilingSlab = geom.frontCeilingSlab
+    ? {
+        slabFrontOffsetFt: geom.frontCeilingSlab.slabFrontOffsetFt ?? 1.0,
+        uvSpan: geom.frontCeilingSlab.uvSpan ? { ...geom.frontCeilingSlab.uvSpan } : null,
+        outerBoundsList: (geom.frontCeilingSlab.outerRects || []).map((r) => ({
+          ...rectFtTo3D(r, originX, originZ),
+          uv: r.uv ? { ...r.uv } : null,
+        })),
+        clearTerraceBoundsList: (geom.frontCeilingSlab.clearTerraceRects || []).map((r) => ({
+          ...rectFtTo3D(r, originX, originZ),
+          uv: r.uv ? { ...r.uv } : null,
+        })),
+        upperOuterBoundsList: (geom.upperFloorMeta?.upperFrontSlabOuterRects || geom.frontCeilingSlab.outerRects || []).map((r) => ({
+          ...rectFtTo3D(r, originX, originZ),
+          uv: r.uv ? { ...r.uv } : null,
+        })),
+        upperClearTerraceBoundsList: (geom.upperFloorMeta?.upperFrontSlabClearRects || geom.frontCeilingSlab.clearTerraceRects || []).map((r) => ({
+          ...rectFtTo3D(r, originX, originZ),
+          uv: r.uv ? { ...r.uv } : null,
+        })),
+        columns: (geom.frontCeilingSlab.columns || []).map((c) => ({
+          id: c.id || null,
+          bounds: rectFtTo3D(c, originX, originZ),
+          uv: c.uv ? { ...c.uv } : null,
+        })),
+      }
+    : null;
+
+  const externalStair = extractExternalStair(candidate.externalStair, candidate.floors.length, originX, originZ, plinthFt);
+  if (externalStair) {
+    const f1Gate = floors[1]?.stairTerraceGate || null;
+    const f2Gate = floors[2]?.stairTerraceGate || null;
+    externalStair.tierTerraceGates = [f1Gate, f2Gate];
+    if (f1Gate) {
+      externalStair.stairTerraceGate = f1Gate;
+    } else if (candidate.floors.length === 1 && frontCeilingSlab && externalStair.upperTerraceEdge) {
+      const ute = externalStair.upperTerraceEdge;
+      const pad = externalStair.wallThicknessFt || 0.5;
+      const wallM = ftToM(pad);
+      const ob = externalStair.outerBounds;
+      const isH = ute.orientation === 'h';
+      const minX = isH ? ute.startM : (ute.side === 'west' ? ob.minXM : ob.maxXM - wallM);
+      const maxX = isH ? ute.endM : (ute.side === 'west' ? ob.minXM + wallM : ob.maxXM);
+      const minZ = isH ? (ute.side === 'north' ? ob.minZM : ob.maxZM - wallM) : ute.startM;
+      const maxZ = isH ? (ute.side === 'north' ? ob.minZM + wallM : ob.maxZM) : ute.endM;
+      externalStair.stairTerraceGate = {
+        id: 'roof_stair_terrace_gate',
+        side: ute.side,
+        orientation: ute.orientation,
+        roomId: null,
+        bounds: {
+          minXM: round(minX, 4),
+          maxXM: round(maxX, 4),
+          minZM: round(minZ, 4),
+          maxZM: round(maxZ, 4),
+          cxM: round((minX + maxX) / 2, 4),
+          czM: round((minZ + maxZ) / 2, 4),
+          wM: round(maxX - minX, 4),
+          dM: round(maxZ - minZ, 4),
+        },
+      };
+      externalStair.tierTerraceGates[0] = externalStair.stairTerraceGate;
+    }
+  }
 
   return {
     version: '1.0',
@@ -868,8 +1496,14 @@ export function adaptFloorPlanTo3D(candidate) {
     envelope: {
       outerBounds: rectFtTo3D(geom.outerRect, originX, originZ),
       innerBounds: rectFtTo3D(geom.innerRect, originX, originZ),
+      upperOuterBounds: geom.upperFloorMeta?.upperOuterRect ? rectFtTo3D(geom.upperFloorMeta.upperOuterRect, originX, originZ) : null,
+      upperInnerBounds: geom.upperFloorMeta?.upperInnerRect ? rectFtTo3D(geom.upperFloorMeta.upperInnerRect, originX, originZ) : null,
       frontWingOuterBounds: geom.frontWingRect ? rectFtTo3D(geom.frontWingRect, originX, originZ) : null,
       frontWingInnerBounds: geom.frontWingInnerRect ? rectFtTo3D(geom.frontWingInnerRect, originX, originZ) : null,
+      upperWingInnerBounds: geom.upperFloorMeta?.upperWingInnerRect ? rectFtTo3D(geom.upperFloorMeta.upperWingInnerRect, originX, originZ) : null,
+      zeroLotSide: geom.upperFloorMeta?.zeroLotSide || null,
+      wideSetbackSide: geom.upperFloorMeta?.wideSetbackSide || null,
+      frontCeilingSlab,
       plinthHeightFt: plinthFt,
       plinthHeightM: round(ftToM(plinthFt), 4),
       extWallThicknessFt: extT,
@@ -879,7 +1513,7 @@ export function adaptFloorPlanTo3D(candidate) {
       totalHeightFt: round(totalHeightFt, 2),
       totalHeightM: round(ftToM(totalHeightFt), 4),
     },
-    externalStair: extractExternalStair(candidate.externalStair, candidate.floors.length, originX, originZ, plinthFt),
+    externalStair,
     parking,
     rearCornerBath,
     floorCount: candidate.floors.length,
@@ -895,6 +1529,19 @@ export function adaptFloorPlanTo3D(candidate) {
         cxM: round(ftToM((me.x + me.xEnd) / 2 - originX), 4),
         czM: round(ftToM((me.y + me.yEnd) / 2 - originZ), 4),
         widthM: round(ftToM(me.width || 3.5), 4),
+      };
+    })(),
+    f1Entry: (() => {
+      const f1e = candidate.floors[1]?.connectivity?.upperHouseEntryDoor;
+      if (!f1e) return null;
+      return {
+        id: f1e.id,
+        side: f1e.side || null,
+        roomId: f1e.roomA,
+        terraceRoomId: f1e.roomB || null,
+        cxM: round(ftToM((f1e.x + f1e.xEnd) / 2 - originX), 4),
+        czM: round(ftToM((f1e.y + f1e.yEnd) / 2 - originZ), 4),
+        widthM: round(ftToM(f1e.width || 3.5), 4),
       };
     })(),
   };

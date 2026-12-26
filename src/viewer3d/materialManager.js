@@ -82,6 +82,70 @@ function drawWoodPlanks(ctx, w, h, base, dark, grain) {
   }
 }
 
+function drawTileBump(ctx, w, h, cells = 2, grain = 18) {
+  ctx.fillStyle = '#e8e8e8';
+  ctx.fillRect(0, 0, w, h);
+  for (let i = 0; i < 420; i++) {
+    const v = 220 + ((i * 37) % grain);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect((i * 71) % w, (i * 113) % h, 3, 2);
+  }
+  ctx.strokeStyle = '#606060';
+  ctx.lineWidth = Math.max(2, w / 86);
+  const sx = w / cells;
+  const sy = h / cells;
+  for (let i = 0; i <= cells; i++) {
+    ctx.beginPath(); ctx.moveTo(i * sx, 0); ctx.lineTo(i * sx, h); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, i * sy); ctx.lineTo(w, i * sy); ctx.stroke();
+  }
+}
+
+function drawWoodBump(ctx, w, h) {
+  ctx.fillStyle = '#dcdcdc';
+  ctx.fillRect(0, 0, w, h);
+  const rows = 6;
+  const rh = h / rows;
+  for (let r = 0; r < rows; r++) {
+    const y = r * rh;
+    ctx.strokeStyle = '#b8b8b8';
+    ctx.lineWidth = 1;
+    for (let g = 0; g < 6; g++) {
+      const gy = y + ((g + 0.5) / 6) * rh;
+      ctx.beginPath();
+      ctx.moveTo(0, gy);
+      ctx.bezierCurveTo(w * 0.3, gy + 2, w * 0.65, gy - 2, w, gy);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#505050';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+    const seamX = ((r * 97 + 45) % (w - 30)) + 15;
+    ctx.beginPath(); ctx.moveTo(seamX, y); ctx.lineTo(seamX, y + rh); ctx.stroke();
+  }
+}
+
+function drawPlasterBump(ctx, w, h) {
+  ctx.fillStyle = '#dadada';
+  ctx.fillRect(0, 0, w, h);
+  for (let i = 0; i < 1600; i++) {
+    const v = 195 + ((i * 29) % 45);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect((i * 59) % w, (i * 97) % h, 2, 2);
+  }
+}
+
+function drawFabricBump(ctx, w, h) {
+  ctx.fillStyle = '#c8c8c8';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#dcdcdc';
+  for (let y = 0; y < h; y += 6) {
+    for (let x = 0; x < w; x += 6) {
+      if (((x + y) / 6) % 2 === 0) ctx.fillRect(x, y, 4, 2);
+      else ctx.fillRect(x, y, 2, 4);
+    }
+  }
+}
+
 export class MaterialManager {
   constructor() {
     this.textures = [];
@@ -142,97 +206,141 @@ export class MaterialManager {
       drawTileGrid(ctx, w, h, '#d7d5ce', '#b3afa6', 6, 0.05);
     }, 6, 6));
     const plasterTex = this._trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
-      ctx.fillStyle = '#f4efe6';
+      ctx.fillStyle = '#f3eee5';
       ctx.fillRect(0, 0, w, h);
       for (let i = 0; i < 900; i++) {
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(120,105,85,0.035)';
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.09)' : 'rgba(115,100,82,0.04)';
         ctx.fillRect((i * 61) % w, (i * 103) % h, 3, 2);
       }
     }, 2, 2));
+    const plasterBump = this._trackTex(makeCanvasTexture(256, 256, drawPlasterBump, 2, 2, false));
+    const tileBump2 = this._trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => drawTileBump(ctx, w, h, 2, 16), 1, 1, false));
+    const tileBump3 = this._trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => drawTileBump(ctx, w, h, 3, 20), 1, 1, false));
+    const pavingBump = this._trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => drawTileBump(ctx, w, h, 6, 26), 6, 6, false));
+    const woodBump = this._trackTex(makeCanvasTexture(256, 256, drawWoodBump, 1, 1, false));
+    const fabricBump = this._trackTex(makeCanvasTexture(128, 128, drawFabricBump, 3, 3, false));
 
-    // Architectural walls & structure (modern Indian residential palette)
-    this._mat('wallExterior', { color: 0xf4efe6, map: plasterTex, roughness: 0.88, metalness: 0.0 });
-    this._mat('wallInterior', { color: 0xfaf7f2, roughness: 0.9, metalness: 0.0 });
-    this._mat('wallTrim', { color: 0x525d68, roughness: 0.65, metalness: 0.08 });
-    this._mat('wallAccent', { color: 0x9f6b4b, roughness: 0.82, metalness: 0.0 });
-    this._mat('parapet', { color: 0xe7e0d4, roughness: 0.86, metalness: 0.0 });
-    this._mat('compoundWall', { color: 0xdcd6cb, roughness: 0.9, metalness: 0.0 });
-    this._mat('compoundCap', { color: 0x64748b, roughness: 0.72, metalness: 0.05 });
-    this._mat('plinth', { color: 0x98948c, roughness: 0.9, metalness: 0.0 });
-    this._mat('slab', { color: 0xd4cfc7, roughness: 0.88, metalness: 0.0 });
-    this._mat('ceiling', { color: 0xfcfbf8, roughness: 0.95, metalness: 0.0, side: THREE.DoubleSide });
-    this._mat('roof', { color: 0xc9c2b8, map: terraceTile, roughness: 0.86, metalness: 0.0 });
+    // Architectural walls & structure (refined modern Indian residential palette)
+    this._mat('wallExterior', { color: 0xf3eee5, map: plasterTex, bumpMap: plasterBump, bumpScale: 0.012, roughness: 0.89, metalness: 0.0 });
+    this._mat('wallInterior', { color: 0xfbf8f3, bumpMap: plasterBump, bumpScale: 0.004, roughness: 0.92, metalness: 0.0 });
+    this._mat('wallTrim', { color: 0x3b4652, roughness: 0.58, metalness: 0.14 });
+    this._mat('wallAccent', { color: 0x9c6644, roughness: 0.8, metalness: 0.0 });
+    this._mat('parapet', { color: 0xe8e1d5, bumpMap: plasterBump, bumpScale: 0.008, roughness: 0.88, metalness: 0.0 });
+    this._mat('compoundWall', { color: 0xdfd8cc, bumpMap: plasterBump, bumpScale: 0.01, roughness: 0.9, metalness: 0.0 });
+    this._mat('compoundCap', { color: 0x475569, roughness: 0.68, metalness: 0.1 });
+    this._mat('plinth', { color: 0x8b867d, bumpMap: plasterBump, bumpScale: 0.018, roughness: 0.9, metalness: 0.0 });
+    this._mat('slab', { color: 0xd2cdc4, roughness: 0.88, metalness: 0.0 });
+    this._mat('ceiling', { color: 0xfcfbf8, roughness: 0.96, metalness: 0.0, side: THREE.DoubleSide });
+    this._mat('roof', { color: 0xc8c1b6, map: terraceTile, bumpMap: tileBump2, bumpScale: 0.012, roughness: 0.87, metalness: 0.0 });
 
-    // Ground, road & parking
-    this._mat('groundOutside', { color: 0xdfe4d8, roughness: 0.98, metalness: 0.0 });
-    this._mat('lawn', { color: 0xa5be8f, map: lawnTex, roughness: 0.96, metalness: 0.0 });
-    this._mat('road', { color: 0x475569, roughness: 0.92, metalness: 0.02 });
-    this._mat('roadLine', { color: 0xf8fafc, roughness: 0.85, metalness: 0.0 });
-    this._mat('paving', { color: 0xd7d5ce, map: pavingTex, roughness: 0.88, metalness: 0.0 });
-    this._mat('pedestrianPath', { color: 0xe6d9b8, roughness: 0.9, metalness: 0.0 });
+    // Ground, road, parking & tasteful perimeter landscaping
+    this._mat('groundOutside', { color: 0xdde3d7, roughness: 0.98, metalness: 0.0 });
+    this._mat('lawn', { color: 0x8cae74, map: lawnTex, bumpMap: plasterBump, bumpScale: 0.014, roughness: 0.96, metalness: 0.0 });
+    this._mat('road', { color: 0x3d4754, bumpMap: plasterBump, bumpScale: 0.016, roughness: 0.92, metalness: 0.02 });
+    this._mat('roadLine', { color: 0xf1f5f9, roughness: 0.85, metalness: 0.0 });
+    this._mat('paving', { color: 0xd3cfc6, map: pavingTex, bumpMap: pavingBump, bumpScale: 0.018, roughness: 0.86, metalness: 0.0 });
+    this._mat('pedestrianPath', { color: 0xe3d6b8, bumpMap: tileBump2, bumpScale: 0.01, roughness: 0.88, metalness: 0.0 });
+    this._mat('planterBox', { color: 0x7c746a, roughness: 0.88, metalness: 0.02 });
+    this._mat('shrubDark', { color: 0x456b3a, roughness: 0.92, metalness: 0.0 });
+    this._mat('shrubLight', { color: 0x5c8549, roughness: 0.9, metalness: 0.0 });
+    this._mat('bark', { color: 0x5c4028, roughness: 0.94, metalness: 0.0 });
 
-    // Room floors
-    this._mat('floorLiving', { color: 0xf2eee6, map: livingTile, roughness: 0.35, metalness: 0.03 });
-    this._mat('floorDining', { color: 0xefe8dc, map: diningTile, roughness: 0.38, metalness: 0.02 });
-    this._mat('floorBedroom', { color: 0xc9a47a, map: woodFloor, roughness: 0.55, metalness: 0.02 });
-    this._mat('floorKitchen', { color: 0xe8e4dc, map: kitchenTile, roughness: 0.45, metalness: 0.03 });
-    this._mat('floorBath', { color: 0xdde6eb, map: bathTile, roughness: 0.62, metalness: 0.02 });
-    this._mat('floorPooja', { color: 0xf6e7cb, map: poojaFloor, roughness: 0.32, metalness: 0.05 });
-    this._mat('floorTerrace', { color: 0xcfc9be, map: terraceTile, roughness: 0.82, metalness: 0.0 });
-    this._mat('floorUtility', { color: 0xdcd9d1, map: kitchenTile, roughness: 0.72, metalness: 0.0 });
-    this._mat('floorPassage', { color: 0xebe6dc, map: livingTile, roughness: 0.4, metalness: 0.02 });
+    // Room floors (real-world metric UVs scaled in FloorBuilder & SceneBuilder)
+    this._mat('floorLiving', { color: 0xf3efe8, map: livingTile, bumpMap: tileBump2, bumpScale: 0.008, roughness: 0.28, metalness: 0.04 });
+    this._mat('floorDining', { color: 0xefe8dc, map: diningTile, bumpMap: tileBump2, bumpScale: 0.008, roughness: 0.32, metalness: 0.03 });
+    this._mat('floorBedroom', { color: 0xc59b70, map: woodFloor, bumpMap: woodBump, bumpScale: 0.014, roughness: 0.52, metalness: 0.02 });
+    this._mat('floorKitchen', { color: 0xe7e2d9, map: kitchenTile, bumpMap: tileBump2, bumpScale: 0.01, roughness: 0.44, metalness: 0.03 });
+    this._mat('floorBath', { color: 0xdbe5eb, map: bathTile, bumpMap: tileBump3, bumpScale: 0.016, roughness: 0.66, metalness: 0.02 });
+    this._mat('floorPooja', { color: 0xf6e8cd, map: poojaFloor, bumpMap: tileBump2, bumpScale: 0.008, roughness: 0.26, metalness: 0.06 });
+    this._mat('floorTerrace', { color: 0xcdc6ba, map: terraceTile, bumpMap: tileBump2, bumpScale: 0.014, roughness: 0.84, metalness: 0.0 });
+    this._mat('floorUtility', { color: 0xdad7ce, map: kitchenTile, bumpMap: tileBump2, bumpScale: 0.012, roughness: 0.72, metalness: 0.0 });
+    this._mat('floorPassage', { color: 0xece6dc, map: livingTile, bumpMap: tileBump2, bumpScale: 0.008, roughness: 0.34, metalness: 0.03 });
 
-    // Doors, windows & metal
-    this._mat('doorFrame', { color: 0x4b2e19, roughness: 0.65, metalness: 0.05 });
-    this._mat('doorPanel', { color: 0x8c5a34, map: doorWood, roughness: 0.58, metalness: 0.03 });
-    this._mat('mainDoorPanel', { color: 0x6f3e20, map: mainDoorWood, roughness: 0.5, metalness: 0.05 });
-    this._mat('brass', { color: 0xd4a438, roughness: 0.3, metalness: 0.8 });
-    this._mat('windowFrame', { color: 0x334155, roughness: 0.45, metalness: 0.45 });
-    this._mat('windowSill', { color: 0xbcb6ac, roughness: 0.65, metalness: 0.05 });
+    // Doors, windows, curtains & metal
+    this._mat('doorFrame', { color: 0x452815, roughness: 0.6, metalness: 0.05 });
+    this._mat('doorPanel', { color: 0x875430, map: doorWood, bumpMap: woodBump, bumpScale: 0.012, roughness: 0.52, metalness: 0.03 });
+    this._mat('mainDoorPanel', { color: 0x67391c, map: mainDoorWood, bumpMap: woodBump, bumpScale: 0.014, roughness: 0.46, metalness: 0.06 });
+    this._mat('brass', { color: 0xd4a438, roughness: 0.26, metalness: 0.85 });
+    this._mat('chrome', { color: 0xd9e0e7, roughness: 0.18, metalness: 0.9 });
+    this._mat('windowFrame', { color: 0x2c3643, roughness: 0.42, metalness: 0.5 });
+    this._mat('windowSill', { color: 0xb2aba0, roughness: 0.62, metalness: 0.05 });
     this._mat('glass', {
       color: 0xaad4eb,
-      roughness: 0.08,
-      metalness: 0.1,
+      roughness: 0.06,
+      metalness: 0.12,
       transparent: true,
-      opacity: 0.36,
+      opacity: 0.34,
+      side: THREE.DoubleSide,
+    });
+    this._mat('curtainSheer', {
+      color: 0xf4efe6,
+      bumpMap: fabricBump,
+      bumpScale: 0.008,
+      roughness: 0.92,
+      metalness: 0.0,
+      transparent: true,
+      opacity: 0.72,
       side: THREE.DoubleSide,
     });
     this._mat('showerGlass', {
       color: 0xc8e4f0,
-      roughness: 0.1,
+      roughness: 0.08,
       metalness: 0.05,
       transparent: true,
       opacity: 0.32,
       side: THREE.DoubleSide,
     });
-    this._mat('metalRailing', { color: 0x334155, roughness: 0.4, metalness: 0.65 });
-    this._mat('gateMetal', { color: 0x1e293b, roughness: 0.42, metalness: 0.7 });
+    this._mat('metalRailing', { color: 0x2f3a47, roughness: 0.38, metalness: 0.68 });
+    this._mat('gateMetal', { color: 0x1e293b, roughness: 0.4, metalness: 0.72 });
+
+    // Ceiling fans & architectural lighting fixtures (emissive intensity tuned by Day/Evening/Night preset!)
+    this._mat('fanBody', { color: 0xe6e0d6, roughness: 0.38, metalness: 0.35 });
+    this._mat('fanBlade', { color: 0x5f432c, roughness: 0.48, metalness: 0.08 });
+    this._mat('downlightDisc', { color: 0xfff8e7, emissive: 0xffe4b0, emissiveIntensity: 0.18, roughness: 0.25, metalness: 0.0 });
+    this._mat('lampGlow', { color: 0xfff2d6, emissive: 0xffc970, emissiveIntensity: 0.22, roughness: 0.78, metalness: 0.0 });
+    this._mat('ledStrip', { color: 0xfff7e6, emissive: 0xffe1a6, emissiveIntensity: 0.24, roughness: 0.3, metalness: 0.0 });
+    this._mat('poojaGlow', { color: 0xffe6a3, emissive: 0xffaa33, emissiveIntensity: 0.65, roughness: 0.3, metalness: 0.1 });
 
     // Staircase
-    this._mat('stairConcrete', { color: 0xdcd6cc, roughness: 0.82, metalness: 0.0 });
-    this._mat('stairTread', { color: 0xb8afa3, roughness: 0.62, metalness: 0.05 });
+    this._mat('stairConcrete', { color: 0xdad4c9, bumpMap: plasterBump, bumpScale: 0.01, roughness: 0.84, metalness: 0.0 });
+    this._mat('stairTread', { color: 0xb1a89b, bumpMap: plasterBump, bumpScale: 0.012, roughness: 0.58, metalness: 0.06 });
 
     // Furniture & fixtures
-    this._mat('furnWood', { color: 0x7a5130, roughness: 0.58, metalness: 0.03 });
-    this._mat('furnWoodLight', { color: 0xb98d62, roughness: 0.56, metalness: 0.02 });
-    this._mat('sofaFabric', { color: 0x627386, roughness: 0.88, metalness: 0.0 });
-    this._mat('sofaCushion', { color: 0xd6a66a, roughness: 0.85, metalness: 0.0 });
-    this._mat('bedSheet', { color: 0xedeff2, roughness: 0.9, metalness: 0.0 });
-    this._mat('bedDuvet', { color: 0x4c6a85, roughness: 0.86, metalness: 0.0 });
-    this._mat('pillow', { color: 0xf8fafc, roughness: 0.9, metalness: 0.0 });
-    this._mat('kitchenCabinet', { color: 0xe6dfd3, roughness: 0.48, metalness: 0.04 });
-    this._mat('kitchenCounter', { color: 0x2d3339, roughness: 0.25, metalness: 0.15 });
-    this._mat('applianceSteel', { color: 0xc8cfd6, roughness: 0.3, metalness: 0.75 });
-    this._mat('applianceWhite', { color: 0xf1f5f9, roughness: 0.32, metalness: 0.12 });
-    this._mat('stoveGlass', { color: 0x111827, roughness: 0.15, metalness: 0.35 });
-    this._mat('ceramicWhite', { color: 0xf8fafc, roughness: 0.2, metalness: 0.08 });
-    this._mat('tvScreen', { color: 0x0f172a, roughness: 0.18, metalness: 0.45 });
-    this._mat('mirror', { color: 0xdbeafe, roughness: 0.05, metalness: 0.92 });
-    this._mat('poojaGold', { color: 0xd99b26, roughness: 0.28, metalness: 0.75 });
-    this._mat('carBody', { color: 0x475569, roughness: 0.32, metalness: 0.55 });
-    this._mat('carGlass', { color: 0x94a3b8, roughness: 0.15, metalness: 0.65 });
+    this._mat('furnWood', { color: 0x6f482a, bumpMap: woodBump, bumpScale: 0.008, roughness: 0.54, metalness: 0.03 });
+    this._mat('furnWoodLight', { color: 0xb88b5f, bumpMap: woodBump, bumpScale: 0.007, roughness: 0.52, metalness: 0.02 });
+    this._mat('sofaFabric', { color: 0x5c6f82, bumpMap: fabricBump, bumpScale: 0.014, roughness: 0.9, metalness: 0.0 });
+    this._mat('sofaCushion', { color: 0xd2a063, bumpMap: fabricBump, bumpScale: 0.012, roughness: 0.88, metalness: 0.0 });
+    this._mat('rugFabric', { color: 0xdcd4c6, bumpMap: fabricBump, bumpScale: 0.018, roughness: 0.95, metalness: 0.0 });
+    this._mat('bedSheet', { color: 0xf1f3f6, bumpMap: fabricBump, bumpScale: 0.007, roughness: 0.92, metalness: 0.0 });
+    this._mat('bedDuvet', { color: 0x48647f, bumpMap: fabricBump, bumpScale: 0.012, roughness: 0.88, metalness: 0.0 });
+    this._mat('pillow', { color: 0xf8fafc, bumpMap: fabricBump, bumpScale: 0.007, roughness: 0.92, metalness: 0.0 });
+    this._mat('kitchenCabinet', { color: 0xe6dfd3, roughness: 0.44, metalness: 0.04 });
+    this._mat('kitchenCounter', { color: 0x262c33, roughness: 0.22, metalness: 0.16 });
+    this._mat('backsplashTile', { color: 0xebe6de, map: kitchenTile, bumpMap: tileBump3, bumpScale: 0.01, roughness: 0.3, metalness: 0.04 });
+    this._mat('applianceSteel', { color: 0xc2cad2, roughness: 0.26, metalness: 0.78 });
+    this._mat('applianceWhite', { color: 0xf1f5f9, roughness: 0.3, metalness: 0.12 });
+    this._mat('stoveGlass', { color: 0x111827, roughness: 0.12, metalness: 0.38 });
+    this._mat('ceramicWhite', { color: 0xf8fafc, roughness: 0.16, metalness: 0.08 });
+    this._mat('tvScreen', { color: 0x0b1220, roughness: 0.14, metalness: 0.5 });
+    this._mat('mirror', { color: 0xdbeafe, roughness: 0.04, metalness: 0.94 });
+    this._mat('poojaGold', { color: 0xd99b26, roughness: 0.26, metalness: 0.78 });
+    this._mat('carBody', { color: 0x3b4958, roughness: 0.28, metalness: 0.6 });
+    this._mat('carGlass', { color: 0x94a3b8, roughness: 0.12, metalness: 0.7 });
     this._mat('carWheel', { color: 0x1e293b, roughness: 0.85, metalness: 0.1 });
-    this._mat('waterTank', { color: 0x1e293b, roughness: 0.55, metalness: 0.08 });
+    this._mat('waterTank', { color: 0x1e293b, roughness: 0.52, metalness: 0.08 });
+  }
+
+  setLightingPreset(preset = 'day') {
+    const map = {
+      day: { downlight: 0.15, lamp: 0.18, led: 0.2, pooja: 0.55 },
+      evening: { downlight: 0.95, lamp: 1.25, led: 1.05, pooja: 1.4 },
+      night: { downlight: 1.65, lamp: 2.1, led: 1.55, pooja: 2.2 },
+    };
+    const cfg = map[preset] || map.day;
+    if (this.materials.downlightDisc) this.materials.downlightDisc.emissiveIntensity = cfg.downlight;
+    if (this.materials.lampGlow) this.materials.lampGlow.emissiveIntensity = cfg.lamp;
+    if (this.materials.ledStrip) this.materials.ledStrip.emissiveIntensity = cfg.led;
+    if (this.materials.poojaGlow) this.materials.poojaGlow.emissiveIntensity = cfg.pooja;
   }
 
   get(key) {

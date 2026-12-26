@@ -6,6 +6,41 @@
  * multi-floor alignment, and preserved cardinal orientation.
  */
 
+function boundsInsideAny(child, parents, tol = 0.06) {
+  return (parents || []).some((p) =>
+    p &&
+    child.minXM >= p.minXM - tol &&
+    child.maxXM <= p.maxXM + tol &&
+    child.minZM >= p.minZM - tol &&
+    child.maxZM <= p.maxZM + tol
+  );
+}
+
+function boxesOverlap2D(a, b, tol = 0.01) {
+  return (
+    Math.min(a.maxXM, b.maxXM) - Math.max(a.minXM, b.minXM) > tol &&
+    Math.min(a.maxZM, b.maxZM) - Math.max(a.minZM, b.minZM) > tol
+  );
+}
+
+function boundsInsideBuildingInner(b, innerB, wingB, tol = 0.08) {
+  if (!wingB) return boundsInsideAny(b, [innerB], tol);
+  if (boundsInsideAny(b, [innerB, wingB], tol)) return true;
+  const seamX = b.minXM < innerB.minXM - tol && b.maxXM > innerB.minXM + tol ? innerB.minXM
+    : (b.minXM < innerB.maxXM - tol && b.maxXM > innerB.maxXM + tol ? innerB.maxXM : null);
+  if (seamX !== null) {
+    return boundsInsideAny({ ...b, maxXM: seamX }, [innerB, wingB], tol)
+      && boundsInsideAny({ ...b, minXM: seamX }, [innerB, wingB], tol);
+  }
+  const seamZ = b.minZM < innerB.minZM - tol && b.maxZM > innerB.minZM + tol ? innerB.minZM
+    : (b.minZM < innerB.maxZM - tol && b.maxZM > innerB.maxZM + tol ? innerB.maxZM : null);
+  if (seamZ !== null) {
+    return boundsInsideAny({ ...b, maxZM: seamZ }, [innerB, wingB], tol)
+      && boundsInsideAny({ ...b, minZM: seamZ }, [innerB, wingB], tol);
+  }
+  return false;
+}
+
 export function validate3DSceneData(sceneData, sourceCandidate = null) {
   const errors = [];
   const warnings = [];
@@ -20,6 +55,45 @@ export function validate3DSceneData(sceneData, sourceCandidate = null) {
 
   if (!sceneData.envelope?.outerBounds || sceneData.envelope.outerBounds.wM <= 0 || sceneData.envelope.outerBounds.dM <= 0) {
     errors.push('Invalid building envelope dimensions.');
+  }
+
+  // Validate extended Ground Floor ceiling slab & porch columns (1 ft back of front compound wall)
+  const frontSlab = sceneData.envelope?.frontCeilingSlab || null;
+  if (frontSlab && sceneData.plot?.bounds) {
+    const pb = sceneData.plot.bounds;
+    const minOffsetM = (frontSlab.slabFrontOffsetFt ?? 1.0) * (sceneData.ftToM || 0.3048) - 0.03;
+    const facing = sceneData.facing;
+    for (const ob of frontSlab.outerBoundsList || []) {
+      if (ob.wM <= 0 || ob.dM <= 0) {
+        errors.push('Ground ceiling slab segment has non-positive dimensions.');
+      }
+      if (!boundsInsideAny(ob, [pb], 0.03)) {
+        errors.push('Ground ceiling slab extends outside plot boundary.');
+      }
+      if (facing === 'north' && ob.minZM < pb.minZM + minOffsetM) {
+        errors.push('Ground ceiling slab encroaches within 1 ft of North compound wall.');
+      } else if (facing === 'south' && ob.maxZM > pb.maxZM - minOffsetM) {
+        errors.push('Ground ceiling slab encroaches within 1 ft of South compound wall.');
+      } else if (facing === 'west' && ob.minXM < pb.minXM + minOffsetM) {
+        errors.push('Ground ceiling slab encroaches within 1 ft of West compound wall.');
+      } else if (facing === 'east' && ob.maxXM > pb.maxXM - minOffsetM) {
+        errors.push('Ground ceiling slab encroaches within 1 ft of East compound wall.');
+      }
+    }
+    for (const col of frontSlab.columns || []) {
+      if (!col.bounds || col.bounds.wM <= 0 || col.bounds.dM <= 0) {
+        errors.push(`Portico column ${col.id || ''} has invalid dimensions.`);
+        continue;
+      }
+      if (!boundsInsideAny(col.bounds, [pb], 0.03)) {
+        errors.push(`Portico column ${col.id || ''} extends outside plot boundary.`);
+      }
+      for (const v of sceneData.parking?.vehicles || []) {
+        if (boxesOverlap2D(col.bounds, v.bounds, 0.015)) {
+          errors.push(`Portico column ${col.id || ''} collides with parked ${v.kind}.`);
+        }
+      }
+    }
   }
 
   // Verify true North cardinal vector (-Z)
@@ -53,6 +127,33 @@ export function validate3DSceneData(sceneData, sourceCandidate = null) {
       for (const sr of srcRooms) {
         if (!partIds.has(sr.id)) {
           errors.push(`Source room ${sr.id} (${sr.name}) on floor ${i} disappeared during 3D conversion.`);
+        }
+      }
+    }
+
+    const floorInnerB = (fl.floorIndex >= 1 && sceneData.envelope.upperInnerBounds)
+      ? sceneData.envelope.upperInnerBounds
+      : sceneData.envelope.innerBounds;
+    const floorWingB = (fl.floorIndex >= 1 && sceneData.envelope.upperInnerBounds)
+      ? (sceneData.envelope.upperWingInnerBounds || null)
+      : sceneData.envelope.frontWingInnerBounds;
+    const validFrontClears = frontSlab?.upperClearTerraceBoundsList?.length
+      ? frontSlab.upperClearTerraceBoundsList
+      : (frontSlab?.clearTerraceBoundsList || []);
+    const validFrontOuters = frontSlab?.upperOuterBoundsList?.length
+      ? frontSlab.upperOuterBoundsList
+      : (frontSlab?.outerBoundsList || []);
+
+    for (const p of fl.parts || []) {
+      if (p.isFrontSlabTerrace) {
+        if (fl.floorIndex !== 1) {
+          errors.push(`Front slab terrace part ${p.id} is only valid on First Floor.`);
+        } else if (!frontSlab || (!boundsInsideAny(p.bounds, validFrontClears, 0.06) && !boundsInsideAny(p.bounds, validFrontOuters, 0.06))) {
+          errors.push(`Front Open Terrace part ${p.id} falls outside Ground ceiling slab bounds.`);
+        }
+      } else {
+        if (!boundsInsideBuildingInner(p.bounds, floorInnerB, floorWingB, 0.08)) {
+          errors.push(`Room part ${p.id} on floor ${i} falls outside building inner envelope.`);
         }
       }
     }
