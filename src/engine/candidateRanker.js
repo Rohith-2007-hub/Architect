@@ -45,7 +45,7 @@ export function scoreCandidate(evaluated, input) {
   if (gRooms.some((r) => r.id === 'f0_bath_bed2')) bedroomBalanceAdj += 1.5;
   if (input.facing === 'west' && !gRooms.some((r) => r.type === 'common_bath') && gRooms.some((r) => r.id === 'f0_bath_bed2')) {
     bedroomBalanceAdj += 4.0;
-    if (evaluated.strategyId === 'W_SPINE_VASTU') bedroomBalanceAdj += 1.5;
+    if (evaluated.strategyId === 'W_SPINE_VASTU') bedroomBalanceAdj += 5.5;
   }
   // On 40–50 ft frontage plots, reward bedrooms >= 13.5 ft width and penalize giant unrequested Utility rooms!
   if (input.plotWidth >= 40 && input.plotWidth <= 50) {
@@ -53,10 +53,21 @@ export function scoreCandidate(evaluated, input) {
     const minBedFrontW = gBeds.length ? Math.min(...gBeds.map((r) => (input.facing === 'east' || input.facing === 'west') ? r.h : r.w)) : 0;
     if (minBedFrontW >= 13.45) bedroomBalanceAdj += 4.5;
     else if (minBedFrontW < 12.0) bedroomBalanceAdj -= 4.0;
+  } else {
+    const gBeds = gRooms.filter((r) => r.isBedroom);
+    const minBedShort = gBeds.length ? Math.min(...gBeds.map((r) => Math.min(r.w, r.h))) : 0;
+    if (input.plotWidth >= 34 && minBedShort >= 11.25) bedroomBalanceAdj += 3.5;
+    else if (input.plotWidth >= 34 && input.plotLength >= 54 && minBedShort < 9.75) bedroomBalanceAdj -= 4.0;
   }
   const bigUtil = gRooms.find((r) => r.type === 'utility' && r.w * r.h >= 75);
   if (bigUtil && !gRooms.some((r) => r.id === 'f0_bed_3')) {
     bedroomBalanceAdj -= 6.0;
+  }
+  // Penalize bloated Ground Living Hall when bedrooms or kitchen are tight on compact/medium plots
+  const gLivRooms = gRooms.filter((r) => r.type === 'living');
+  const gLivArea = gLivRooms.reduce((sum, r) => sum + (r.w * r.h), 0);
+  if (input.plotWidth <= 40 && gLivArea > 440) {
+    bedroomBalanceAdj -= Math.min(6.0, (gLivArea - 440) * 0.05);
   }
 
   // Bonus for wide Vastu side setback (>= 3.5 ft on North for E/W, East for N/S)
@@ -84,15 +95,35 @@ export function scoreCandidate(evaluated, input) {
       const bz1 = getVastuZoneForPoint(uBeds[1].x + uBeds[1].w / 2, uBeds[1].y + uBeds[1].h / 2, env);
       if (['NW', 'W', 'N'].includes(bz1)) upperVastuAdj += 1.0;
     }
+    // Reward compact right-sized bathrooms (<= 48 sq ft) & balanced upper bedrooms/lounge
+    const uBaths = uRooms.filter((r) => r.type === 'attached_bath' || r.type === 'common_bath');
+    if (uBaths.length && uBaths.every((b) => (b.w * b.h) <= 48.2 && Math.min(b.w, b.h) <= 5.8)) {
+      upperVastuAdj += 1.5;
+    } else if (uBaths.some((b) => (b.w * b.h) > 52.0)) {
+      upperVastuAdj -= 5.0;
+    }
     // Prefer unified main Open Terrace deck without a detached Entry Balcony strip when rectangular
     if (!uRooms.some((r) => r.mergeGroup === 'entry_balcony') && uRooms.some((r) => r.type === 'open_terrace')) {
       upperVastuAdj += 1.5;
+    }
+    if (fi === 1 && uRooms.some((r) => r.isFrontSlabTerrace)) {
+      upperVastuAdj += 1.0;
+      if (input.facing !== 'west' && !uRooms.some((r) => r.type === 'open_terrace' && r.name !== 'Open Terrace')) {
+        upperVastuAdj += 1.5;
+      }
+      const gMain = evaluated.floors[0]?.connectivity?.mainEntrance;
+      const f1Entry = evaluated.floors[1]?.connectivity?.upperHouseEntryDoor;
+      if (gMain && f1Entry && gMain.side === f1Entry.side) {
+        const gMid = gMain.orientation === 'h' ? (gMain.x + gMain.xEnd) / 2 : (gMain.y + gMain.yEnd) / 2;
+        const fMid = f1Entry.orientation === 'h' ? (f1Entry.x + f1Entry.xEnd) / 2 : (f1Entry.y + f1Entry.yEnd) / 2;
+        if (Math.abs(gMid - fMid) <= 4.0) upperVastuAdj += 1.0;
+      }
     }
   }
 
   // Weighted multi-objective score (§21 priorities)
   const aiAdj = computeAiPreferenceScoreAdj(evaluated, input);
-  const overall = Math.min(100, Math.max(0, Math.round(
+  const rawScore =
     vastu.softScore * 0.24 +
     connectivity.connectivityScore * 0.16 +
     furniture.furnitureScore * 0.16 +
@@ -104,8 +135,8 @@ export function scoreCandidate(evaluated, input) {
     bedroomBalanceAdj +
     sideBonus +
     upperVastuAdj +
-    aiAdj
-  )));
+    aiAdj;
+  const overall = Math.min(100, Math.max(0, Math.round(rawScore)));
 
   // Brief explanation string for UI
   const strengths = [];
@@ -120,6 +151,7 @@ export function scoreCandidate(evaluated, input) {
 
   return {
     overall,
+    rankScore: Math.round(rawScore * 100) / 100,
     aiPreferenceBonus: roundFt(aiAdj, 2),
     vastu: vastu.softScore,
     connectivity: connectivity.connectivityScore,
@@ -268,7 +300,7 @@ export function selectTopCandidates(validEvaluated, limit = 3, input = null) {
       const bAi = b.scores?.aiPreferenceBonus || 0;
       if (Math.abs(bAi - aAi) >= 1.5) return bAi - aAi;
     }
-    return b.scores.overall - a.scores.overall;
+    return (b.scores?.rankScore ?? b.scores.overall) - (a.scores?.rankScore ?? a.scores.overall);
   });
   const picked = [];
 

@@ -143,7 +143,23 @@ export function evaluateFloorVastu(floorPlan, plotGeom, isGroundFloor = true, ex
     //    (On West-facing plots where the rear-left NE corner is given to a bigger Bedroom 2
     //    sharing a common wall with Kitchen, a North-exterior-wall Pooja placed directly
     //    in front of Bedroom 2 facing East is accepted with an explicit soft-rule deviation!)
-    if (room.type === 'pooja' && isGroundFloor) {
+      if (room.type === 'pooja' && isGroundFloor) {
+      const baths = floorPlan.rooms.filter((rm) => rm.type === 'attached_bath' || rm.type === 'common_bath');
+      const sharesBathWall = baths.some((bt) => {
+        const horizTouch = (Math.abs((room.x + room.w) - bt.x) < 0.5 || Math.abs((bt.x + bt.w) - room.x) < 0.5)
+          && Math.min(room.y + room.h, bt.y + bt.h) - Math.max(room.y, bt.y) > 0.2;
+        const vertTouch = (Math.abs((room.y + room.h) - bt.y) < 0.5 || Math.abs((bt.y + bt.h) - room.y) < 0.5)
+          && Math.min(room.x + room.w, bt.x + bt.w) - Math.max(room.x, bt.x) > 0.2;
+        return horizTouch || vertTouch;
+      });
+      if (sharesBathWall) {
+        hardFailures.push({
+          code: 'POOJA_SHARES_BATH_WALL',
+          roomId: room.id,
+          floor: floorPlan.floorIndex,
+          message: 'Pooja room must not share a wall with a bathroom.',
+        });
+      }
       const wingIn = plotGeom.frontWingInnerRect;
       let neEnv = envBounds;
       if (wingIn) {
