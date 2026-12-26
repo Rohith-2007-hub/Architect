@@ -86,21 +86,16 @@ export class RoomExplorer {
     if (mode === 'complete') {
       m.ceilingGroup.visible = m.room.hasCeiling;
       cameraController.setProjection('perspective');
-      cameraController.goToPreset('iso', m.roomBox, this.sceneData.facing, instant);
+      cameraController.goToPreset('iso', m.roomBox, this.sceneData.facing, instant, 1.08);
     } else if (mode === 'cutaway') {
       m.ceilingGroup.visible = false;
       cameraController.setProjection('perspective');
-      cameraController.goToPreset('iso', m.roomBox, this.sceneData.facing, instant);
+      cameraController.goToPreset('iso', m.roomBox, this.sceneData.facing, instant, 1.04);
       this.updateCutawayWalls(cameraController.active);
     } else if (mode === 'top') {
       m.ceilingGroup.visible = false;
       cameraController.setProjection('orthographic');
-      cameraController.goToPreset('top', m.roomBox, this.sceneData.facing, instant);
-    } else if (mode === 'orbit360') {
-      m.ceilingGroup.visible = false;
-      cameraController.setProjection('perspective');
-      cameraController.goToPreset('iso', m.roomBox, this.sceneData.facing, instant);
-      cameraController.setAutoRotate(true);
+      cameraController.goToPreset('top', m.roomBox, this.sceneData.facing, instant, 1.02);
     } else if (mode === 'interior') {
       m.ceilingGroup.visible = m.room.hasCeiling;
       cameraController.setProjection('perspective');
@@ -176,9 +171,9 @@ export class RoomExplorer {
 
     const sz = new THREE.Vector3();
     model.roomBox.getSize(sz);
-    const maxD = Math.max(sz.x, sz.y, sz.z, 2.2);
-    const cam = new THREE.PerspectiveCamera(42, 16 / 10, 0.1, 80);
-    cam.position.set(maxD * 0.92, maxD * 0.88, maxD * 1.05);
+    const maxD = Math.max(sz.x, sz.y, sz.z, 2.0);
+    const cam = new THREE.PerspectiveCamera(44, 16 / 10, 0.1, 80);
+    cam.position.set(maxD * 0.78, maxD * 0.74, maxD * 0.88);
     cam.lookAt(0, sz.y * 0.34, 0);
 
     renderer.setPixelRatio(1);

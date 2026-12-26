@@ -1,29 +1,47 @@
 /**
  * WalkthroughController — first-person whole-house walkthrough with:
- *   - Human eye-level camera (1.65 m above active floor/stair tread)
- *   - WASD / Arrow keyboard movement
- *   - Drag mouse-look (works reliably everywhere without forced pointer lock!)
- *     AND optional pointer-lock click inside canvas
- *   - Real cylinder-vs-AABB solid wall collision (walks straight through open doors!)
- *   - Real staircase floor-to-floor vertical elevation climbing across G, G+1, and G+2!
+ *   - Fixed 75° vertical human-eye FOV (consistent across desktop & mobile)
+ *   - Human eye-level camera (1.62 m above active floor/stair tread)
+ *   - Laptop: WASD / Arrow movement + mouse drag / pointer-lock look
+ *   - Mobile: lower-left virtual joystick + dedicated right-side touch-look surface
+ *   - Smart automatic proximity-based door opening with hysteresis (zero E key / clicks!)
+ *   - Real cylinder-vs-AABB wall collision + staircase climbing across G, G+1, and G+2
  */
 
 import * as THREE from '../vendor/three/three.module.js';
 
+export const FIXED_WALKTHROUGH_FOV = 75;
+export const DOOR_OPEN_THRESHOLD_M = 2.05;
+export const DOOR_CLOSE_THRESHOLD_M = 2.95;
+
+const LOOK_SENS = Object.freeze({
+  dragMouse: 0.0016,
+  dragTouch: 0.0024,
+  pointerLock: 0.0011,
+});
+
 export class WalkthroughController {
-  constructor(camera, domElement, sceneData, houseBuild) {
+  constructor(camera, domElement, sceneData, houseBuild, opts = {}) {
     this.camera = camera;
     this.domElement = domElement;
+    this.lookSurface = opts.lookSurface || domElement;
+    this.onUserNavigate = typeof opts.onUserNavigate === 'function' ? opts.onUserNavigate : null;
     this.sceneData = sceneData;
     this.house = houseBuild;
 
     this.active = false;
     this.eyeHeight = 1.62;
-    this.radius = 0.24;
-    this.speed = 3.2; // m/s brisk walk
+    this.radius = 0.17;
+    this.speed = 2.45; // m/s calm residential walking pace
+    this.fov = FIXED_WALKTHROUGH_FOV;
     this.yaw = 0;
     this.pitch = 0;
+    this._targetYaw = 0;
+    this._targetPitch = 0;
+    this._velX = 0;
+    this._velZ = 0;
     this.footY = 0;
+    this._hasNavigated = false;
 
     this._keys = new Set();
     this._moveVec = { strafe: 0, fwd: 0 };
@@ -36,6 +54,9 @@ export class WalkthroughController {
     this._onKeyDown = (e) => {
       if (!this.active) return;
       this._keys.add(e.code);
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+        this._markNavigated();
+      }
     };
     this._onKeyUp = (e) => {
       this._keys.delete(e.code);
@@ -48,67 +69,119 @@ export class WalkthroughController {
       this._lookPointerId = e.pointerId;
       this._lastX = e.clientX;
       this._lastY = e.clientY;
-      this.domElement.setPointerCapture?.(e.pointerId);
+      this._activeSurface = e.currentTarget || this.lookSurface;
+      this._activeSurface?.setPointerCapture?.(e.pointerId);
     };
     this._onPointerMove = (e) => {
       if (!this.active) return;
-      if (document.pointerLockElement === this.domElement) {
-        this.yaw -= e.movementX * 0.0024;
-        this.pitch = THREE.MathUtils.clamp(this.pitch - e.movementY * 0.0024, -1.25, 1.25);
-        this._syncCamera();
+      if (typeof document !== 'undefined' && document.pointerLockElement === this.domElement) {
+        if (Math.abs(e.movementX) > 1 || Math.abs(e.movementY) > 1) this._markNavigated();
+        this._targetYaw -= e.movementX * LOOK_SENS.pointerLock;
+        this._targetPitch = THREE.MathUtils.clamp(this._targetPitch - e.movementY * LOOK_SENS.pointerLock, -1.15, 1.15);
       } else if (this._dragging && e.pointerId === this._lookPointerId) {
         const dx = e.clientX - this._lastX;
         const dy = e.clientY - this._lastY;
         this._lastX = e.clientX;
         this._lastY = e.clientY;
-        const sens = e.pointerType === 'touch' ? 0.0052 : 0.004;
-        this.yaw -= dx * sens;
-        this.pitch = THREE.MathUtils.clamp(this.pitch - dy * sens, -1.25, 1.25);
-        this._syncCamera();
+        if (Math.hypot(dx, dy) > 2) this._markNavigated();
+        const sens = e.pointerType === 'touch' ? LOOK_SENS.dragTouch : LOOK_SENS.dragMouse;
+        this._targetYaw -= dx * sens;
+        this._targetPitch = THREE.MathUtils.clamp(this._targetPitch - dy * sens, -1.15, 1.15);
       }
     };
     this._onPointerUp = (e) => {
       if (e.pointerId === this._lookPointerId) {
         this._dragging = false;
         this._lookPointerId = null;
-        if (this.domElement.hasPointerCapture?.(e.pointerId)) {
-          this.domElement.releasePointerCapture?.(e.pointerId);
+        if (this._activeSurface?.hasPointerCapture?.(e.pointerId)) {
+          this._activeSurface.releasePointerCapture?.(e.pointerId);
         }
+        this._activeSurface = null;
       }
     };
   }
 
+  _markNavigated() {
+    if (this._hasNavigated) return;
+    this._hasNavigated = true;
+    this.onUserNavigate?.();
+  }
+
+  setLookSurface(el) {
+    if (this.active) {
+      this._detachLookListeners();
+    }
+    this.lookSurface = el || this.domElement;
+    if (this.active) {
+      this._attachLookListeners();
+    }
+  }
+
+  _attachLookListeners() {
+    this.lookSurface?.addEventListener?.('pointerdown', this._onPointerDown);
+    if (this.domElement && this.domElement !== this.lookSurface) {
+      // On desktop/mouse users can also drag anywhere on the canvas to look around
+      this._onCanvasMouseDown = (e) => {
+        if (e.pointerType === 'touch') return;
+        this._onPointerDown(e);
+      };
+      this.domElement.addEventListener('pointerdown', this._onCanvasMouseDown);
+    }
+  }
+
+  _detachLookListeners() {
+    this.lookSurface?.removeEventListener?.('pointerdown', this._onPointerDown);
+    if (this._onCanvasMouseDown) {
+      this.domElement?.removeEventListener?.('pointerdown', this._onCanvasMouseDown);
+      this._onCanvasMouseDown = null;
+    }
+  }
+
   setMoveVector(strafe = 0, fwd = 0) {
-    this._moveVec.strafe = THREE.MathUtils.clamp(Number(strafe) || 0, -1, 1);
-    this._moveVec.fwd = THREE.MathUtils.clamp(Number(fwd) || 0, -1, 1);
+    const sx = THREE.MathUtils.clamp(Number(strafe) || 0, -1, 1);
+    const fy = THREE.MathUtils.clamp(Number(fwd) || 0, -1, 1);
+    this._moveVec.strafe = sx;
+    this._moveVec.fwd = fy;
+    if (Math.hypot(sx, fy) > 0.12) this._markNavigated();
   }
 
   enter(startRoom = null) {
     this.active = true;
+    this._hasNavigated = false;
     this._keys.clear();
-    // Save exterior FOV and switch to natural wide human-eye interior FOV (72°)
+    this._velX = 0;
+    this._velZ = 0;
+
+    // Fixed 75° vertical human-eye FOV across all devices
     this._prevFov = this.camera.fov || 45;
-    this.camera.fov = 72;
+    this.camera.fov = FIXED_WALKTHROUGH_FOV;
     this.camera.near = 0.08;
     this.camera.updateProjectionMatrix();
+
     const fl0 = this.sceneData.floors[0];
     if (startRoom) {
       const p = startRoom.parts.find((x) => !x.isExtension) || startRoom.parts[0];
       this.footY = startRoom.baseElevM;
       this.camera.position.set(p.bounds.cxM, this.footY + this.eyeHeight, p.bounds.czM);
     } else if (this.sceneData.mainEntrance) {
-      // Spawn just INSIDE the main entrance facing into the house!
+      // Spawn cleanly inside the main entrance facing inward, checking for wall clearance
       const me = this.sceneData.mainEntrance;
       const into = {
-        north: { x: 0, z: 1.15, yaw: Math.PI },
-        south: { x: 0, z: -1.15, yaw: 0 },
-        east: { x: -1.15, z: 0, yaw: Math.PI / 2 },
-        west: { x: 1.15, z: 0, yaw: -Math.PI / 2 },
-      }[me.side] || { x: 0, z: -1.15, yaw: 0 };
+        north: { x: 0, z: 1.0, yaw: Math.PI },
+        south: { x: 0, z: -1.0, yaw: 0 },
+        east: { x: -1.0, z: 0, yaw: Math.PI / 2 },
+        west: { x: 1.0, z: 0, yaw: -Math.PI / 2 },
+      }[me.side] || { x: 0, z: -1.0, yaw: 0 };
       this.footY = fl0.baseElevM;
-      this.camera.position.set(me.cxM + into.x, this.footY + this.eyeHeight, me.czM + into.z);
+      let sx = me.cxM + into.x * 1.4;
+      let sz = me.czM + into.z * 1.4;
+      if (this._collides(sx, sz, this.footY)) {
+        sx = me.cxM + into.x * 0.9;
+        sz = me.czM + into.z * 0.9;
+      }
+      this.camera.position.set(sx, this.footY + this.eyeHeight, sz);
       this.yaw = into.yaw;
-      this.pitch = 0.0;
+      this.pitch = -0.02;
     } else {
       const r0 = fl0.rooms[0];
       this.footY = fl0.baseElevM;
@@ -116,14 +189,20 @@ export class WalkthroughController {
       this.yaw = 0;
       this.pitch = 0;
     }
+    this._targetYaw = this.yaw;
+    this._targetPitch = this.pitch;
 
     this._syncCamera();
-    window.addEventListener('keydown', this._onKeyDown);
-    window.addEventListener('keyup', this._onKeyUp);
-    this.domElement.addEventListener('pointerdown', this._onPointerDown);
-    window.addEventListener('pointermove', this._onPointerMove);
-    window.addEventListener('pointerup', this._onPointerUp);
-    window.addEventListener('pointercancel', this._onPointerUp);
+    this._updateAutoDoors();
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', this._onKeyDown);
+      window.addEventListener('keyup', this._onKeyUp);
+      window.addEventListener('pointermove', this._onPointerMove);
+      window.addEventListener('pointerup', this._onPointerUp);
+      window.addEventListener('pointercancel', this._onPointerUp);
+    }
+    this._attachLookListeners();
   }
 
   exit() {
@@ -133,19 +212,28 @@ export class WalkthroughController {
     this._keys.clear();
     this._moveVec.strafe = 0;
     this._moveVec.fwd = 0;
+    this._velX = 0;
+    this._velZ = 0;
+    // Close all doors smoothly back to clean architectural exterior state
+    for (const d of this.house.doorInteractables || []) {
+      d.isOpen = false;
+      d.targetAngle = d.closedAngle;
+    }
     if (this._prevFov) {
       this.camera.fov = this._prevFov;
       this.camera.updateProjectionMatrix();
     }
-    if (document.pointerLockElement === this.domElement) {
+    if (typeof document !== 'undefined' && document.pointerLockElement === this.domElement) {
       document.exitPointerLock?.();
     }
-    window.removeEventListener('keydown', this._onKeyDown);
-    window.removeEventListener('keyup', this._onKeyUp);
-    this.domElement.removeEventListener('pointerdown', this._onPointerDown);
-    window.removeEventListener('pointermove', this._onPointerMove);
-    window.removeEventListener('pointerup', this._onPointerUp);
-    window.removeEventListener('pointercancel', this._onPointerUp);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', this._onKeyDown);
+      window.removeEventListener('keyup', this._onKeyUp);
+      window.removeEventListener('pointermove', this._onPointerMove);
+      window.removeEventListener('pointerup', this._onPointerUp);
+      window.removeEventListener('pointercancel', this._onPointerUp);
+    }
+    this._detachLookListeners();
   }
 
   _syncCamera() {
@@ -154,10 +242,39 @@ export class WalkthroughController {
   }
 
   /**
+   * Smart automatic proximity-based door opening with separate open/close thresholds
+   * (hysteresis) so nearby doors operate independently with zero flickering and never
+   * close while the user is passing through.
+   */
+  _updateAutoDoors() {
+    const px = this.camera.position.x;
+    const py = this.footY + 1.05;
+    const pz = this.camera.position.z;
+    for (const d of this.house.doorInteractables || []) {
+      const wc = d.worldCenter;
+      if (!wc) continue;
+      if (Math.abs(wc.y - py) > 1.85) {
+        if (d.isOpen) {
+          d.isOpen = false;
+          d.targetAngle = d.closedAngle;
+        }
+        continue;
+      }
+      const dist = Math.hypot(wc.x - px, wc.z - pz);
+      if (!d.isOpen && dist <= DOOR_OPEN_THRESHOLD_M) {
+        d.isOpen = true;
+        d.targetAngle = d.openAngle;
+      } else if (d.isOpen && dist >= DOOR_CLOSE_THRESHOLD_M) {
+        d.isOpen = false;
+        d.targetAngle = d.closedAngle;
+      }
+    }
+  }
+
+  /**
    * Sample valid floor / stair height at (x, z) nearest to current footY.
    */
   _sampleSupportY(x, z, curFootY) {
-    // 1. Check external staircase flights & landings first
     const zones = this.house.stairWalkZones || [];
     let bestY = null;
     let bestDelta = 1.15;
@@ -165,17 +282,22 @@ export class WalkthroughController {
     for (const zInfo of zones) {
       if (x < zInfo.minX - 0.15 || x > zInfo.maxX + 0.15 || z < zInfo.minZ - 0.15 || z > zInfo.maxZ + 0.15) continue;
       let y = zInfo.yStart;
+      const topInset = 0.24;
       if (zInfo.direction === 'south') {
-        const t = THREE.MathUtils.clamp((z - zInfo.minZ) / Math.max(0.01, zInfo.maxZ - zInfo.minZ), 0, 1);
+        const span = Math.max(0.01, (zInfo.maxZ - topInset) - zInfo.minZ);
+        const t = THREE.MathUtils.clamp((z - zInfo.minZ) / span, 0, 1);
         y = THREE.MathUtils.lerp(zInfo.yStart, zInfo.yEnd, t);
       } else if (zInfo.direction === 'north') {
-        const t = THREE.MathUtils.clamp((zInfo.maxZ - z) / Math.max(0.01, zInfo.maxZ - zInfo.minZ), 0, 1);
+        const span = Math.max(0.01, zInfo.maxZ - (zInfo.minZ + topInset));
+        const t = THREE.MathUtils.clamp((zInfo.maxZ - z) / span, 0, 1);
         y = THREE.MathUtils.lerp(zInfo.yStart, zInfo.yEnd, t);
       } else if (zInfo.direction === 'east') {
-        const t = THREE.MathUtils.clamp((x - zInfo.minX) / Math.max(0.01, zInfo.maxX - zInfo.minX), 0, 1);
+        const span = Math.max(0.01, (zInfo.maxX - topInset) - zInfo.minX);
+        const t = THREE.MathUtils.clamp((x - zInfo.minX) / span, 0, 1);
         y = THREE.MathUtils.lerp(zInfo.yStart, zInfo.yEnd, t);
       } else if (zInfo.direction === 'west') {
-        const t = THREE.MathUtils.clamp((zInfo.maxX - x) / Math.max(0.01, zInfo.maxX - zInfo.minX), 0, 1);
+        const span = Math.max(0.01, zInfo.maxX - (zInfo.minX + topInset));
+        const t = THREE.MathUtils.clamp((zInfo.maxX - x) / span, 0, 1);
         y = THREE.MathUtils.lerp(zInfo.yStart, zInfo.yEnd, t);
       }
       const delta = Math.abs(y - curFootY);
@@ -186,7 +308,6 @@ export class WalkthroughController {
     }
     if (bestY !== null) return bestY;
 
-    // 2. Check upper-floor slabs nearest current elevation
     for (const fl of this.sceneData.floors) {
       if (fl.floorIndex === 0) continue;
       if (Math.abs(fl.baseElevM - curFootY) > 0.9) continue;
@@ -196,19 +317,42 @@ export class WalkthroughController {
           return fl.baseElevM;
         }
       }
+      for (const tb of fl.terraceBridges || []) {
+        const b = tb.bounds;
+        if (x >= b.minXM - 0.3 && x <= b.maxXM + 0.3 && z >= b.minZM - 0.3 && z <= b.maxZM + 0.3) {
+          return fl.baseElevM;
+        }
+      }
+      if (fl.floorIndex === 1 && this.sceneData.envelope?.frontCeilingSlab?.outerBoundsList?.length) {
+        for (const ob of this.sceneData.envelope.frontCeilingSlab.outerBoundsList) {
+          if (x >= ob.minXM - 0.25 && x <= ob.maxXM + 0.25 && z >= ob.minZM - 0.25 && z <= ob.maxZM + 0.25) {
+            return fl.baseElevM;
+          }
+        }
+      }
     }
 
-    // 3. Ground floor slab vs exterior plot yard
-    if (curFootY <= this.sceneData.envelope.plinthHeightM + 0.65) {
-      const ob = this.sceneData.envelope.outerBounds;
-      const wb = this.sceneData.envelope.frontWingOuterBounds;
-      const onMain = x >= ob.minXM - 0.4 && x <= ob.maxXM + 0.4 && z >= ob.minZM - 0.4 && z <= ob.maxZM + 0.4;
-      const onWing = wb && x >= wb.minXM - 0.4 && x <= wb.maxXM + 0.4 && z >= wb.minZM - 0.4 && z <= wb.maxZM + 0.4;
-      if (onMain || onWing) return this.sceneData.envelope.plinthHeightM;
-      return 0.04;
+    const f0 = this.sceneData.floors[0];
+    const roofElevM = this.sceneData.envelope.plinthHeightM + (f0?.floorToFloorM || 3.048);
+    if (this.sceneData.floorCount === 1 && Math.abs(roofElevM - curFootY) <= 0.9) {
+      const env = this.sceneData.envelope;
+      const roofRects = [
+        env.outerBounds,
+        env.frontWingOuterBounds,
+        ...(env.frontCeilingSlab?.outerBoundsList || []),
+      ].filter(Boolean);
+      for (const rb of roofRects) {
+        if (x >= rb.minXM - 0.25 && x <= rb.maxXM + 0.25 && z >= rb.minZM - 0.25 && z <= rb.maxZM + 0.25) {
+          return roofElevM;
+        }
+      }
     }
 
-    return curFootY;
+    const ob = this.sceneData.envelope.outerBounds;
+    const wb = this.sceneData.envelope.frontWingOuterBounds;
+    const onMain = x >= ob.minXM - 0.4 && x <= ob.maxXM + 0.4 && z >= ob.minZM - 0.4 && z <= ob.maxZM + 0.4;
+    const onWing = wb && x >= wb.minXM - 0.4 && x <= wb.maxXM + 0.4 && z >= wb.minZM - 0.4 && z <= wb.maxZM + 0.4;
+    return (onMain || onWing) ? this.sceneData.envelope.plinthHeightM : 0.04;
   }
 
   _collides(nx, nz, footY) {
@@ -223,7 +367,19 @@ export class WalkthroughController {
       const dz = nz - nearZ;
       if (dx * dx + dz * dz < r * r) return true;
     }
-    // Keep within extended plot neighborhood
+    // Only closed doors block; once proximity triggers auto-open, pass straight through smoothly!
+    for (const d of this.house.doorInteractables || []) {
+      if (d.isOpen) continue;
+      const progress = Math.abs((d.currentAngle ?? 0) - (d.closedAngle ?? 0)) / Math.max(0.01, Math.abs((d.openAngle ?? 1) - (d.closedAngle ?? 0)));
+      if (progress > 0.25) continue;
+      const c = d.collider;
+      if (!c || c.maxY < waistY || c.minY > headY) continue;
+      const nearX = Math.max(c.minX, Math.min(nx, c.maxX));
+      const nearZ = Math.max(c.minZ, Math.min(nz, c.maxZ));
+      const dx = nx - nearX;
+      const dz = nz - nearZ;
+      if (dx * dx + dz * dz < r * r) return true;
+    }
     const pb = this.sceneData.plot.bounds;
     if (nx < pb.minXM - 4.0 || nx > pb.maxXM + 4.0 || nz < pb.minZM - 4.0 || nz > pb.maxZM + 6.0) return true;
     return false;
@@ -231,6 +387,11 @@ export class WalkthroughController {
 
   update(dtSec = 0.016) {
     if (!this.active) return;
+    const dt = Math.min(0.08, Math.max(0.001, dtSec));
+
+    const rotSmooth = Math.min(1, dt * 16);
+    this.yaw += (this._targetYaw - this.yaw) * rotSmooth;
+    this.pitch += (this._targetPitch - this.pitch) * rotSmooth;
 
     let fwd = this._moveVec.fwd;
     let strafe = this._moveVec.strafe;
@@ -239,31 +400,38 @@ export class WalkthroughController {
     if (this._keys.has('KeyD') || this._keys.has('ArrowRight')) strafe += 1;
     if (this._keys.has('KeyA') || this._keys.has('ArrowLeft')) strafe -= 1;
 
-    if (Math.abs(fwd) < 0.02 && Math.abs(strafe) < 0.02) return;
-
     const len = Math.hypot(fwd, strafe);
     if (len > 1) {
       fwd /= len;
       strafe /= len;
     }
 
-    const step = this.speed * Math.min(0.08, dtSec);
     const sinY = Math.sin(this.yaw);
     const cosY = Math.cos(this.yaw);
-    const dx = (-sinY * fwd + cosY * strafe) * step;
-    const dz = (-cosY * fwd - sinY * strafe) * step;
+    const targetVx = (-sinY * fwd + cosY * strafe) * this.speed;
+    const targetVz = (-cosY * fwd - sinY * strafe) * this.speed;
+    const accel = (Math.abs(fwd) > 0.02 || Math.abs(strafe) > 0.02) ? 10 : 12;
+    const blend = Math.min(1, dt * accel);
+    this._velX += (targetVx - this._velX) * blend;
+    this._velZ += (targetVz - this._velZ) * blend;
 
+    const dx = this._velX * dt;
+    const dz = this._velZ * dt;
     let nx = this.camera.position.x;
     let nz = this.camera.position.z;
 
-    // Axis-separated sliding collision
-    if (!this._collides(nx + dx, nz, this.footY)) nx += dx;
-    if (!this._collides(nx, nz + dz, this.footY)) nz += dz;
+    if (Math.abs(dx) > 0.0001 || Math.abs(dz) > 0.0001) {
+      if (!this._collides(nx + dx, nz, this.footY)) nx += dx;
+      else this._velX = 0;
+      if (!this._collides(nx, nz + dz, this.footY)) nz += dz;
+      else this._velZ = 0;
+    }
 
     const nextY = this._sampleSupportY(nx, nz, this.footY);
-    this.footY += (nextY - this.footY) * Math.min(1, dtSec * 14);
+    this.footY += (nextY - this.footY) * Math.min(1, dt * 12);
     this.camera.position.set(nx, this.footY + this.eyeHeight, nz);
     this._syncCamera();
+    this._updateAutoDoors();
   }
 
   getCurrentFloorLabel() {

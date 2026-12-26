@@ -124,11 +124,11 @@
   color: #b91c1c;
 }
 
-/* Main Split Layout */
+/* Main Split Layout — slim compact sidebar keeps 3D viewport dominant */
 .v3d-body {
   flex: 1;
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
+  grid-template-columns: 224px minmax(0, 1fr);
   min-height: 0;
   position: relative;
 }
@@ -340,22 +340,85 @@
   display: none;
 }
 
-/* Virtual Thumbstick for Walkthrough (Desktop Mouse & Mobile Touch) */
+/* Walkthrough Help Toggle & Auto-Dismiss Instruction Card */
+.v3d-help-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.14);
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+
+.v3d-walk-intro {
+  position: absolute;
+  top: 62px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  background: rgba(15, 23, 42, 0.9);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 12px;
+  padding: 10px 14px;
+  max-width: min(420px, calc(100% - 28px));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.3);
+}
+
+.v3d-walk-intro p {
+  margin: 0;
+}
+
+/* Dedicated right-side touch-look pad (mobile/touch only so desktop canvas stays unobstructed) */
+.v3d-walk-look-zone {
+  display: none;
+  position: absolute;
+  right: 12px;
+  bottom: max(16px, env(safe-area-inset-bottom, 16px));
+  width: min(44vw, 190px);
+  height: min(38vh, 170px);
+  border-radius: 16px;
+  border: 1.5px dashed rgba(255, 255, 255, 0.45);
+  background: rgba(15, 23, 42, 0.18);
+  z-index: 13;
+  touch-action: none;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 10px;
+}
+
+.v3d-look-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.9);
+  background: rgba(15, 23, 42, 0.62);
+  padding: 2px 9px;
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+/* Mobile-only Virtual Thumbstick (lower-left corner) */
 .v3d-walk-stick-wrap {
   display: none;
   position: absolute;
-  left: 18px;
-  bottom: max(18px, env(safe-area-inset-bottom, 18px));
+  left: 16px;
+  bottom: max(16px, env(safe-area-inset-bottom, 16px));
   z-index: 14;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
   user-select: none;
   -webkit-user-select: none;
-}
-
-.v3d-walk-stick-wrap:not([hidden]) {
-  display: flex;
 }
 
 @media (pointer: coarse), (max-width: 900px) {
@@ -365,12 +428,18 @@
   .v3d-walk-hint-touch {
     display: inline;
   }
+  .v3d-walk-stick-wrap:not([hidden]) {
+    display: flex;
+  }
+  .v3d-walk-look-zone:not([hidden]) {
+    display: flex;
+  }
 }
 
 .v3d-walk-stick {
   position: relative;
-  width: 104px;
-  height: 104px;
+  width: 92px;
+  height: 92px;
   border-radius: 50%;
   background: rgba(15, 23, 42, 0.48);
   border: 2px solid rgba(255, 255, 255, 0.45);
@@ -380,7 +449,6 @@
   place-items: center;
   touch-action: none;
   cursor: grab;
-  transition: border-color 0.14s ease, background 0.14s ease;
 }
 
 .v3d-walk-stick:hover {
@@ -707,5 +775,23 @@
 @media (max-width: 540px) {
   .v3d-hide-xs {
     display: none;
+  }
+}
+
+@media (max-height: 480px) and (pointer: coarse) {
+  .v3d-topbar {
+    padding: 4px 8px;
+  }
+  .v3d-walk-stick {
+    width: 78px;
+    height: 78px;
+  }
+  .v3d-walk-knob {
+    width: 34px;
+    height: 34px;
+  }
+  .v3d-walk-look-zone {
+    height: 48vh;
+    width: 36vw;
   }
 }

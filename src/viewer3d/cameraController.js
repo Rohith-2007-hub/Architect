@@ -14,7 +14,7 @@ export class CameraController {
     this.mode = 'perspective'; // 'perspective' | 'orthographic'
     this.orthoHalfH = 12;
 
-    this.persp = new THREE.PerspectiveCamera(45, this.aspect, 0.08, 400);
+    this.persp = new THREE.PerspectiveCamera(45, this.aspect, 0.18, 220);
     this.persp.position.set(18, 14, 22);
 
     this.ortho = new THREE.OrthographicCamera(
@@ -95,13 +95,13 @@ export class CameraController {
 
   setInteriorLimits(isInterior) {
     if (isInterior) {
-      this.setFov(70); // natural wide human-eye interior architectural perspective!
+      this.setFov(62); // comfortable natural human-eye perspective (zero fisheye or tunnel zoom)
       this.controls.minDistance = 0.05;
       this.controls.maxDistance = 0.25;
       this.controls.maxPolarAngle = Math.PI * 0.92;
       this.controls.minPolarAngle = Math.PI * 0.08;
       this.controls.enablePan = false;
-      this.controls.rotateSpeed = -0.45; // natural look-around drag!
+      this.controls.rotateSpeed = -0.34; // calm controlled interior look-around drag
     } else {
       this.setFov(45); // crisp architectural exterior/cutaway perspective
       this.controls.minDistance = 0.4;
@@ -109,7 +109,7 @@ export class CameraController {
       this.controls.maxPolarAngle = Math.PI * 0.495;
       this.controls.minPolarAngle = 0.02;
       this.controls.enablePan = true;
-      this.controls.rotateSpeed = 0.8;
+      this.controls.rotateSpeed = 0.65;
     }
   }
 
@@ -132,14 +132,17 @@ export class CameraController {
   /**
    * Compute canonical camera preset relative to a bounding box & house road-facing direction.
    */
-  goToPreset(preset, box, facing = 'south', instant = false) {
+  goToPreset(preset, box, facing = 'south', instant = false, fitFactor = 1.38) {
     const center = new THREE.Vector3();
     const size = new THREE.Vector3();
     box.getCenter(center);
     box.getSize(size);
     const maxDim = Math.max(size.x, size.y, size.z, 2.0);
     const fovRad = THREE.MathUtils.degToRad(this.persp.fov);
-    const fitDist = (maxDim / (2 * Math.tan(fovRad / 2))) * 1.42;
+    const vTan = Math.tan(fovRad / 2);
+    // Keep desktop framing unchanged while ensuring portrait phones do not clip left/right
+    const effTan = Math.min(vTan, vTan * Math.max(0.45, this.aspect));
+    const fitDist = (maxDim / (2 * effTan)) * fitFactor;
 
     // Front unit vector points FROM house center TOWARD road!
     const frontVecMap = {
