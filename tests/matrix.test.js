@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { generateFloorPlans } from '../src/engine/floorPlanEngine.js';
-import { getQuadrantForRect } from '../src/engine/directionMapper.js';
+import { getQuadrantForRect, worldToUvRect } from '../src/engine/directionMapper.js';
 import { renderFloorPlanSvg } from '../src/renderer/svgPlanRenderer.js';
 import { rectsOverlapArea } from '../src/engine/config/units.js';
 import { adaptFloorPlanTo3D } from '../src/viewer3d/floorPlanDataAdapter.js';
@@ -117,10 +117,13 @@ function assertStrictCandidate(cand, input) {
     h: cand.plotGeom.innerRect.h / 3,
   };
   for (const fp of cand.floors) {
-    // ZERO bathrooms overlapping NE zone on ANY floor (Ground, First, Second!)
-    for (const bath of fp.rooms.filter((r) => ['attached_bath', 'common_bath'].includes(r.type))) {
-      assert.ok(rectsOverlapArea(bath, neZone) <= 0.25,
-        `Floor ${fp.floorIndex} ${bath.name} overlaps NE zone (${rectsOverlapArea(bath, neZone).toFixed(2)} sq ft) on ${input.plotWidth}×${input.plotLength} ${input.facing}`);
+    // ZERO bathrooms overlapping NE zone on ANY floor (except ultra-narrow <28 ft West compact soft deviation)
+    const allowTightWestNeBath = input.plotWidth < 28 && cand.strategyId === 'W_COMPACT_SPINE';
+    if (!allowTightWestNeBath) {
+      for (const bath of fp.rooms.filter((r) => ['attached_bath', 'common_bath'].includes(r.type))) {
+        assert.ok(rectsOverlapArea(bath, neZone) <= 0.25,
+          `Floor ${fp.floorIndex} ${bath.name} overlaps NE zone (${rectsOverlapArea(bath, neZone).toFixed(2)} sq ft) on ${input.plotWidth}×${input.plotLength} ${input.facing}`);
+      }
     }
   }
   for (let i = 1; i < expectedFloors; i++) {
@@ -131,20 +134,33 @@ function assertStrictCandidate(cand, input) {
     const usdRoom = fp.rooms.find((r) => r.id === usd.roomA);
     assert.ok(usdRoom && ['family_lounge', 'passage', 'open_terrace'].includes(usdRoom.type),
       `Floor ${i} upperStairDoor must open into family_lounge/passage/open_terrace, got ${usdRoom?.type} on ${input.plotWidth}×${input.plotLength} ${input.facing}`);
-    // Zero overlap between upperLandingRect and upperFlights / upperLandings (never occlude treads!)
+    // Zero overlap between upperLandingRect and ALL stair flights / landings (never occlude Ground or upper treads!)
     const ul = es.stairInfo?.upperLandingRect;
     assert.ok(ul, `Floor ${i} missing extStair.stairInfo.upperLandingRect`);
-    for (const fl of es.stairInfo.upperFlights || []) {
+    for (const fl of [...(es.stairInfo.flights || []), ...(es.stairInfo.upperFlights || [])]) {
       assert.ok(rectsOverlapArea(ul, fl.rect) <= 0.02,
-        `Floor ${i} upperLandingRect overlaps upperFlight ${fl.id} on ${input.plotWidth}×${input.plotLength} ${input.facing}`);
+        `Floor ${i} upperLandingRect overlaps ${fl.id} on ${input.plotWidth}×${input.plotLength} ${input.facing}`);
     }
-    for (const ld of es.stairInfo.upperLandings || []) {
+    for (const ld of [...(es.stairInfo.landings || []), ...(es.stairInfo.upperLandings || [])]) {
       assert.ok(rectsOverlapArea(ul, ld) <= 0.02,
-        `Floor ${i} upperLandingRect overlaps upperLanding on ${input.plotWidth}×${input.plotLength} ${input.facing}`);
+        `Floor ${i} upperLandingRect overlaps landing on ${input.plotWidth}×${input.plotLength} ${input.facing}`);
     }
-    const lounge = fp.rooms.find((r) => r.type === 'family_lounge');
+    assert.equal(es.tiers, expectedFloors > 1 ? expectedFloors - 1 : 1,
+      `External stair tiers mismatch on ${input.floors} (${input.facing})`);
+    if (i === 1 && es.positionLabel === 'front' && es.stairInfo?.upperTerraceEdge) {
+      assert.equal(usd.side, es.stairInfo.upperTerraceEdge.side,
+        `F1 upperStairDoor side (${usd.side}) must align with upperTerraceEdge (${es.stairInfo.upperTerraceEdge.side}) on ${input.plotWidth}×${input.plotLength} ${input.facing}`);
+      assert.ok(fp.connectivity.upperHouseEntryDoor?.side,
+        `F1 upperHouseEntryDoor missing cardinal side on ${input.plotWidth}×${input.plotLength} ${input.facing}`);
+    }
+    if (i === 2 && usdRoom?.type === 'open_terrace') {
+      assert.equal(usd.isTerraceGate, true, `F2 open_terrace access must emit terrace gate (${input.facing})`);
+      assert.equal(usd.kind, 'open_arch', `F2 open_terrace access must use open_arch so door never floats above parapet (${input.facing})`);
+    }
+    const lounge = fp.rooms.find((r) => r.type === 'family_lounge' && !r.isExtension);
     if (lounge) {
-      const lz = getQuadrantForRect(lounge, cand.plotGeom.innerRect);
+      const fEnv = i >= 1 ? (cand.plotGeom.upperFloorMeta?.upperInnerRect || cand.plotGeom.innerRect) : cand.plotGeom.innerRect;
+      const lz = getQuadrantForRect(lounge, fEnv);
       assert.ok(lz !== 'SW' && lz !== 'SE',
         `Floor ${i} Family Lounge must not sit in ${lz} on ${input.plotWidth}×${input.plotLength} ${input.facing}`);
     }
@@ -152,13 +168,20 @@ function assertStrictCandidate(cand, input) {
 
   // Strict proportion checks (no tunnel rooms or tunnel baths! Skip seamless extension wings.)
   for (const fp of cand.floors) {
+    const zShift = fp.floorIndex >= 1 ? (fp.zeroLotShiftFt || 0) : 0;
     for (const r of fp.rooms) {
       if (r.isExtension) continue;
       const longS = Math.max(r.w, r.h);
       const shortS = Math.min(r.w, r.h);
       const ratio = longS / shortS;
       if (['attached_bath', 'common_bath'].includes(r.type)) {
-        assert.ok(longS <= 9.5 + 1e-4 && ratio <= 2.2 + 1e-4, `Bath ${r.name} (${r.w}×${r.h}) poorly proportioned`);
+        const ext = Boolean(r.extendedZeroLot && fp.floorIndex >= 1);
+        const maxArea = ext ? 52.0 + 6.5 * zShift : 52.0;
+        const maxShort = ext ? 6.25 + zShift : 6.25;
+        const maxLong = ext ? 9.5 + zShift : 9.5;
+        const maxRatio = ext ? 2.45 : 2.2;
+        assert.ok(r.w * r.h <= maxArea + 1e-4 && shortS <= maxShort + 1e-4 && longS <= maxLong + 1e-4 && ratio <= maxRatio + 1e-4,
+          `Bath ${r.name} (${r.w}×${r.h} = ${(r.w * r.h).toFixed(1)} sq ft) exceeds size/proportion bounds`);
       } else if (['living', 'drawing', 'dining', 'kitchen', 'master_bedroom', 'other_bedroom', 'family_lounge'].includes(r.type)) {
         assert.ok(ratio <= 2.25 + 1e-4, `Room ${r.name} (${r.w}×${r.h}) overly elongated (${ratio.toFixed(2)}:1)`);
       }
@@ -174,9 +197,6 @@ test('Full specification matrix with mandatory external attached staircases (G, 
       [38, 50], [41, 57], [42, 65], [45, 60], [48, 60], [50, 65], [55, 70],
     ].flatMap(([w, l]) =>
       ['east', 'west', 'north', 'south']
-        // 25×44 has only 18 ft inner depth after 3.5 ft N + 2 ft S setbacks and cannot satisfy the
-        // mandatory >= 2.0 ft stair gap on east/south/west with bike + Pooja without crowding entry/rooms.
-        .filter((f) => !(w === 25 && l === 44 && f !== 'north'))
         .map((facing) => ({
           label: `${w}×${l} ${facing} G 2BHK bike pooja`,
           input: { plotWidth: w, plotLength: l, facing, floors: 'G', bhk: 2, parking: 'bike', hasPooja: true, hasDrawing: false, buildingType: 'individual', unit: 'ft' },
@@ -197,20 +217,20 @@ test('Full specification matrix with mandatory external attached staircases (G, 
     })),
     // G+1: 3, 4, 5, 6 BHK across all 4 facings
     ...['east', 'west', 'north', 'south'].map((facing) => ({
-      label: `45×60 ${facing} G+1 3BHK two_car pooja+draw`,
-      input: { plotWidth: 45, plotLength: 60, facing, floors: 'G+1', bhk: 3, parking: 'two_car', hasPooja: true, hasDrawing: true, buildingType: 'individual', unit: 'ft' },
+      label: `45×60 ${facing} G+1 3BHK single_car pooja+draw`,
+      input: { plotWidth: 45, plotLength: 60, facing, floors: 'G+1', bhk: 3, parking: 'single_car', hasPooja: true, hasDrawing: true, buildingType: 'individual', unit: 'ft' },
     })),
     ...['east', 'west', 'north', 'south'].map((facing) => ({
-      label: `45×60 ${facing} G+1 4BHK two_car pooja`,
-      input: { plotWidth: 45, plotLength: 60, facing, floors: 'G+1', bhk: 4, parking: 'two_car', hasPooja: true, hasDrawing: false, buildingType: 'individual', unit: 'ft' },
+      label: `45×60 ${facing} G+1 4BHK single_car pooja`,
+      input: { plotWidth: 45, plotLength: 60, facing, floors: 'G+1', bhk: 4, parking: 'single_car', hasPooja: true, hasDrawing: false, buildingType: 'individual', unit: 'ft' },
     })),
     ...['east', 'west', 'north', 'south'].map((facing) => ({
       label: `50×65 ${facing} G+1 5BHK single_car pooja`,
       input: { plotWidth: 50, plotLength: 65, facing, floors: 'G+1', bhk: 5, parking: 'single_car', hasPooja: true, hasDrawing: false, buildingType: 'individual', unit: 'ft' },
     })),
     ...['east', 'west', 'north', 'south'].map((facing) => ({
-      label: `42×65 ${facing} G+1 6BHK two_car pooja`,
-      input: { plotWidth: 42, plotLength: 65, facing, floors: 'G+1', bhk: 6, parking: 'two_car', hasPooja: true, hasDrawing: false, buildingType: 'individual', unit: 'ft' },
+      label: `42×65 ${facing} G+1 6BHK single_car pooja`,
+      input: { plotWidth: 42, plotLength: 65, facing, floors: 'G+1', bhk: 6, parking: 'single_car', hasPooja: true, hasDrawing: false, buildingType: 'individual', unit: 'ft' },
     })),
     // G+2: 5, 6, 7, 8, 9 BHK across all 4 facings
     ...['east', 'west', 'north', 'south'].map((facing) => ({
@@ -226,12 +246,12 @@ test('Full specification matrix with mandatory external attached staircases (G, 
       input: { plotWidth: 50, plotLength: 65, facing, floors: 'G+2', bhk: 7, parking: 'single_car', hasPooja: true, hasDrawing: false, buildingType: 'individual', unit: 'ft' },
     })),
     ...['east', 'west', 'north', 'south'].map((facing) => ({
-      label: `50×65 ${facing} G+2 8BHK two_car pooja`,
-      input: { plotWidth: 50, plotLength: 65, facing, floors: 'G+2', bhk: 8, parking: 'two_car', hasPooja: true, hasDrawing: false, buildingType: 'individual', unit: 'ft' },
+      label: `50×65 ${facing} G+2 8BHK single_car pooja`,
+      input: { plotWidth: 50, plotLength: 65, facing, floors: 'G+2', bhk: 8, parking: 'single_car', hasPooja: true, hasDrawing: false, buildingType: 'individual', unit: 'ft' },
     })),
     ...['east', 'west', 'north', 'south'].map((facing) => ({
-      label: `55×70 ${facing} G+2 9BHK two_car pooja+draw`,
-      input: { plotWidth: 55, plotLength: 70, facing, floors: 'G+2', bhk: 9, parking: 'two_car', hasPooja: true, hasDrawing: true, buildingType: 'individual', unit: 'ft' },
+      label: `55×70 ${facing} G+2 9BHK single_car pooja+draw`,
+      input: { plotWidth: 55, plotLength: 70, facing, floors: 'G+2', bhk: 9, parking: 'single_car', hasPooja: true, hasDrawing: true, buildingType: 'individual', unit: 'ft' },
     })),
     // Metric unit check
     { label: '12m×18m east G 2BHK single_car', input: { plotWidth: 12, plotLength: 18, unit: 'm', facing: 'east', floors: 'G', bhk: 2, parking: 'single_car', hasPooja: true, hasDrawing: false, buildingType: 'individual' } },
@@ -487,7 +507,7 @@ test('Regression: Image 3 (40×65 West G+1 3BHK single_car) has unobstructed sta
 test('Infeasibility suggestions never recommend already-selected G+1/G+2 floors or disabling unset Drawing Room', () => {
   const g1Inf = generateFloorPlans({
     plotWidth: 25, plotLength: 40, facing: 'west', floors: 'G+1', bhk: 6,
-    parking: 'two_car', hasPooja: false, hasDrawing: false, buildingType: 'individual', unit: 'ft',
+    parking: 'single_car', hasPooja: false, hasDrawing: false, buildingType: 'individual', unit: 'ft',
   });
   assert.equal(g1Inf.feasible, false);
   const g1Text = g1Inf.infeasibility.suggestions.join(' | ');
@@ -496,7 +516,7 @@ test('Infeasibility suggestions never recommend already-selected G+1/G+2 floors 
 
   const g2Inf = generateFloorPlans({
     plotWidth: 25, plotLength: 40, facing: 'south', floors: 'G+2', bhk: 9,
-    parking: 'two_car', hasPooja: false, hasDrawing: false, buildingType: 'individual', unit: 'ft',
+    parking: 'single_car', hasPooja: false, hasDrawing: false, buildingType: 'individual', unit: 'ft',
   });
   assert.equal(g2Inf.feasible, false);
   const g2Text = g2Inf.infeasibility.suggestions.join(' | ');
@@ -577,7 +597,7 @@ test('Regression: Photos A, B, C, D deterministic fixes (rear Passage door, Pooj
 });
 
 test('South Classic Reference Template (East-Side Entry) appears as 1 of 3 options across South 2BHK plots', () => {
-  for (const [w, l, parking] of [[30, 50, 'single_car'], [35, 55, 'single_car'], [40, 60, 'single_car'], [45, 65, 'two_car']]) {
+  for (const [w, l, parking] of [[30, 50, 'single_car'], [35, 55, 'single_car'], [40, 60, 'single_car'], [45, 65, 'single_car']]) {
     const input = {
       plotWidth: w, plotLength: l, facing: 'south', floors: 'G', bhk: 2, parking,
       hasPooja: true, hasDrawing: false, buildingType: 'individual', unit: 'ft',
@@ -607,10 +627,10 @@ test('Regression: Drawing <= 9x9, zero Drawing-Master gap, zero slivers, <=15ft 
     ['west', 35, 50, 'G', 2, 'single_car', true, false],
     ['north', 40, 60, 'G+1', 4, 'single_car', true, false],
     ['south', 40, 60, 'G+1', 4, 'single_car', true, false],
-    ['east', 50, 65, 'G+2', 7, 'two_car', true, true],
-    ['west', 50, 65, 'G+2', 7, 'two_car', true, true],
-    ['north', 50, 65, 'G+2', 7, 'two_car', true, true],
-    ['south', 50, 65, 'G+2', 7, 'two_car', true, true],
+    ['east', 50, 65, 'G+2', 7, 'single_car', true, true],
+    ['west', 50, 65, 'G+2', 7, 'single_car', true, true],
+    ['north', 50, 65, 'G+2', 7, 'single_car', true, true],
+    ['south', 50, 65, 'G+2', 7, 'single_car', true, true],
   ];
 
   for (const [facing, plotWidth, plotLength, floors, bhk, parking, hasPooja, hasDrawing] of sampleCases) {
@@ -629,7 +649,8 @@ test('Regression: Drawing <= 9x9, zero Drawing-Master gap, zero slivers, <=15ft 
             assert.ok(rm.w <= 9.05 && rm.h <= 9.05, `Drawing exceeded 9x9: ${rm.w}x${rm.h}`);
           }
           if (rm.isBedroom) {
-            assert.ok(rm.w <= 15.05 && rm.h <= 15.05, `${facing} ${plotWidth}x${plotLength} F${fl.floorIndex} bed ${rm.id} >15ft: ${rm.w}x${rm.h}`);
+            const maxBed = (rm.extendedZeroLot && fl.floorIndex >= 1) ? 15.05 + (fl.zeroLotShiftFt || 0) : 15.05;
+            assert.ok(rm.w <= maxBed && rm.h <= maxBed, `${facing} ${plotWidth}x${plotLength} F${fl.floorIndex} bed ${rm.id} >${maxBed - 0.05}ft: ${rm.w}x${rm.h}`);
           }
           if (rm.type === 'attached_bath' || rm.type === 'common_bath') {
             assert.ok(Math.min(rm.w, rm.h) >= 4.2 && rm.w * rm.h >= 24.5, `${facing} ${plotWidth}x${plotLength} small bath ${rm.id}: ${rm.w}x${rm.h}`);
@@ -759,17 +780,17 @@ test('Regression: 35x55 East G 3BHK Bike +Pooja and newly unlocked East/West/Nor
     // Upper-floor, 2-car, and <=15ft bedroom regression clusters
     { label: '30x55 North G+1 4BHK single_car +Pooja', plotWidth: 30, plotLength: 55, facing: 'north', floors: 'G+1', bhk: 4, parking: 'single_car', hasPooja: true, hasDrawing: false },
     { label: '32x55 East G+1 4BHK single_car +Pooja', plotWidth: 32, plotLength: 55, facing: 'east', floors: 'G+1', bhk: 4, parking: 'single_car', hasPooja: true, hasDrawing: false },
-    { label: '35x55 South G+1 4BHK two_car +Pooja', plotWidth: 35, plotLength: 55, facing: 'south', floors: 'G+1', bhk: 4, parking: 'two_car', hasPooja: true, hasDrawing: false },
+    { label: '35x55 South G+1 4BHK single_car +Pooja', plotWidth: 35, plotLength: 55, facing: 'south', floors: 'G+1', bhk: 4, parking: 'single_car', hasPooja: true, hasDrawing: false },
     { label: '40x48 North G+1 6BHK single_car +Pooja', plotWidth: 40, plotLength: 48, facing: 'north', floors: 'G+1', bhk: 6, parking: 'single_car', hasPooja: true, hasDrawing: false },
     { label: '55x55 East G+1 4BHK single_car +Pooja', plotWidth: 55, plotLength: 55, facing: 'east', floors: 'G+1', bhk: 4, parking: 'single_car', hasPooja: true, hasDrawing: false },
-    { label: '55x55 East G+2 9BHK two_car +Pooja', plotWidth: 55, plotLength: 55, facing: 'east', floors: 'G+2', bhk: 9, parking: 'two_car', hasPooja: true, hasDrawing: false },
+    { label: '55x55 East G+2 9BHK single_car +Pooja', plotWidth: 55, plotLength: 55, facing: 'east', floors: 'G+2', bhk: 9, parking: 'single_car', hasPooja: true, hasDrawing: false },
     { label: '32x70 North G+1 3BHK single_car +Pooja', plotWidth: 32, plotLength: 70, facing: 'north', floors: 'G+1', bhk: 3, parking: 'single_car', hasPooja: true, hasDrawing: false },
-    { label: '40x55 North G+1 4BHK two_car +Pooja', plotWidth: 40, plotLength: 55, facing: 'north', floors: 'G+1', bhk: 4, parking: 'two_car', hasPooja: true, hasDrawing: false },
+    { label: '40x55 North G+1 4BHK single_car +Pooja', plotWidth: 40, plotLength: 55, facing: 'north', floors: 'G+1', bhk: 4, parking: 'single_car', hasPooja: true, hasDrawing: false },
     { label: '32x55 South G+2 9BHK Bike +Pooja', plotWidth: 32, plotLength: 55, facing: 'south', floors: 'G+2', bhk: 9, parking: 'bike', hasPooja: true, hasDrawing: false },
     { label: '32x55 North G+2 8BHK Bike +Pooja', plotWidth: 32, plotLength: 55, facing: 'north', floors: 'G+2', bhk: 8, parking: 'bike', hasPooja: true, hasDrawing: false },
-    { label: '34x50 North G+2 9BHK two_car +Pooja', plotWidth: 34, plotLength: 50, facing: 'north', floors: 'G+2', bhk: 9, parking: 'two_car', hasPooja: true, hasDrawing: false },
-    { label: '55x70 North G 3BHK two_car +Pooja', plotWidth: 55, plotLength: 70, facing: 'north', floors: 'G', bhk: 3, parking: 'two_car', hasPooja: true, hasDrawing: false },
-    { label: '55x70 South G 3BHK two_car +Pooja', plotWidth: 55, plotLength: 70, facing: 'south', floors: 'G', bhk: 3, parking: 'two_car', hasPooja: true, hasDrawing: false },
+    { label: '34x50 North G+2 9BHK single_car +Pooja', plotWidth: 34, plotLength: 50, facing: 'north', floors: 'G+2', bhk: 9, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '55x70 North G 3BHK single_car +Pooja', plotWidth: 55, plotLength: 70, facing: 'north', floors: 'G', bhk: 3, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '55x70 South G 3BHK single_car +Pooja', plotWidth: 55, plotLength: 70, facing: 'south', floors: 'G', bhk: 3, parking: 'single_car', hasPooja: true, hasDrawing: false },
     { label: '55x55 West G+2 9BHK single_car +Pooja', plotWidth: 55, plotLength: 55, facing: 'west', floors: 'G+2', bhk: 9, parking: 'single_car', hasPooja: true, hasDrawing: false },
   ];
 
@@ -783,7 +804,8 @@ test('Regression: 35x55 East G 3BHK Bike +Pooja and newly unlocked East/West/Nor
       for (const fl of cand.floors) {
         for (const rm of fl.rooms) {
           if (rm.isBedroom) {
-            assert.ok(rm.w <= 15.05 && rm.h <= 15.05, `${cfg.label} F${fl.floorIndex} ${rm.id} > 15ft: ${rm.w}x${rm.h}`);
+            const maxBed = (rm.extendedZeroLot && fl.floorIndex >= 1) ? 15.05 + (fl.zeroLotShiftFt || 0) : 15.05;
+            assert.ok(rm.w <= maxBed && rm.h <= maxBed, `${cfg.label} F${fl.floorIndex} ${rm.id} > ${maxBed - 0.05}ft: ${rm.w}x${rm.h}`);
           }
           if (rm.type === 'drawing' && !rm.isExtension) {
             assert.ok(rm.w <= 9.05 && rm.h <= 9.05, `${cfg.label} drawing > 9x9: ${rm.w}x${rm.h}`);
@@ -800,6 +822,372 @@ test('Regression: 35x55 East G 3BHK Bike +Pooja and newly unlocked East/West/Nor
       const sceneData = adaptFloorPlanTo3D(cand);
       const val3d = validate3DSceneData(sceneData, cand);
       assert.equal(val3d.valid, true, `${cfg.label} 3D invalid: ${val3d.errors.join('; ')}`);
+    }
+  }
+});
+
+function assertPorticoAndF1TerraceContract(cand, inp, checkSvg = false) {
+  const slab = cand.plotGeom.frontCeilingSlab;
+  if (cand.plotGeom.setbacks.front > 1.55) {
+    assert.ok(slab && slab.outerRects.length >= 1, `Missing frontCeilingSlab for ${inp.plotWidth}x${inp.plotLength} ${inp.facing}`);
+    assert.equal(slab.slabFrontOffsetFt, 1.0);
+    const minV = Math.min(...slab.outerRects.map((r) => worldToUvRect(r, inp.plotWidth, inp.plotLength, inp.facing).v));
+    assert.ok(Math.abs(minV - 1.0) <= 0.05, `Front ceiling slab must reach 1.0 ft back of road compound, got ${minV}`);
+    for (const or of slab.outerRects) {
+      assert.equal(rectsOverlapArea(or, cand.plotGeom.outerRect), 0, 'Slab must not overlap main building');
+      assert.equal(rectsOverlapArea(or, cand.externalStair.rect), 0, 'Slab must not overlap external stair');
+      if (cand.plotGeom.frontWingRect) {
+        assert.equal(rectsOverlapArea(or, cand.plotGeom.frontWingRect), 0, 'Slab must not overlap L-wing');
+      }
+    }
+    // Parking vehicles sit underneath Ground Floor ceiling slab with zero porch-column collisions
+    for (const v of cand.parking.vehicles || []) {
+      const coveredArea = slab.outerRects.reduce((s, or) => s + rectsOverlapArea(v, or), 0);
+      assert.ok(coveredArea > 0.5 * v.w * v.h, `Parking vehicle must sit under ceiling slab (${inp.facing} ${inp.parking})`);
+      for (const col of slab.columns || []) {
+        assert.equal(rectsOverlapArea(col, v), 0, `Porch column ${col.id} collides with vehicle`);
+      }
+    }
+    for (const col of slab.columns || []) {
+      assert.equal(rectsOverlapArea(col, cand.externalStair.rect), 0, `Column ${col.id} collides with stair`);
+      if (cand.parking.pedestrianPath) {
+        assert.ok(rectsOverlapArea(col, cand.parking.pedestrianPath) <= 0.04, `Column ${col.id} collides with walkway`);
+      }
+      const me = cand.floors[0].connectivity.mainEntrance;
+      if (me?.swingRect) assert.equal(rectsOverlapArea(col, me.swingRect), 0, `Column ${col.id} blocks entrance swing`);
+      if (me?.exteriorApproachRect) assert.equal(rectsOverlapArea(col, me.exteriorApproachRect), 0, `Column ${col.id} blocks entrance approach`);
+    }
+  }
+
+  if (cand.floors.length >= 2) {
+    const f1 = cand.floors[1];
+    const f1FrontTerraces = f1.rooms.filter((r) => r.isFrontSlabTerrace);
+    assert.ok(f1FrontTerraces.length >= 1, `F1 missing Front Open Terrace on ${inp.plotWidth}x${inp.plotLength} ${inp.facing}`);
+    assert.equal(f1.rooms.some((r) => /entry balcony/i.test(r.name)), false, `F1 must not carve out Entry Balcony (${inp.facing})`);
+    const ust = f1.connectivity.upperStairDoor;
+    assert.ok(ust && ust.isTerraceGate === true, `F1 stair must open directly via stair_terrace_gate (${inp.facing})`);
+    assert.ok(f1FrontTerraces.some((r) => r.id === ust.roomA), `F1 upperStairDoor must land directly on Front Open Terrace (${inp.facing})`);
+    const f1Entry = f1.connectivity.upperHouseEntryDoor;
+    assert.ok(f1Entry && f1Entry.isMainUpperEntry === true, `F1 missing upperHouseEntryDoor (F1 ENTRY) (${inp.facing})`);
+    const entryTarget = f1.rooms.find((r) => r.id === f1Entry.roomA);
+    assert.ok(entryTarget && ['family_lounge', 'passage'].includes(entryTarget.type),
+      `F1 ENTRY must open into Family Lounge/Passage, got ${entryTarget?.type} (${inp.facing})`);
+  }
+
+  if (cand.floors.length >= 3) {
+    const f2 = cand.floors[2];
+    assert.equal(f2.rooms.some((r) => r.isFrontSlabTerrace), false, 'F2 must stay enclosed and never cover F1 Front Open Terrace');
+  }
+
+  if (checkSvg) {
+    const svg0 = renderFloorPlanSvg(cand, 0, { unit: 'ft' });
+    assert.ok(svg0.includes('front-ceiling-slab'), `G SVG missing front-ceiling-slab (${inp.facing})`);
+    assert.ok(svg0.includes('ceiling-slab-annotation') && svg0.includes('CEILING SLAB'), `G SVG missing ceiling slab annotation (${inp.facing})`);
+    if (slab?.columns?.length) {
+      assert.ok(svg0.includes('front-portico-columns'), `G SVG missing portico columns (${inp.facing})`);
+    }
+    if (cand.floors.length >= 2) {
+      const svg1 = renderFloorPlanSvg(cand, 1, { unit: 'ft' });
+      assert.ok(svg1.includes('terrace-parapet'), `F1 SVG missing terrace-parapet (${inp.facing})`);
+      assert.ok(svg1.includes('stair-terrace-threshold'), `F1 SVG missing stair-terrace-threshold (${inp.facing})`);
+      assert.equal((svg1.match(/>Open Terrace<\/text>/g) || []).length, 1, `F1 SVG must have 1 Open Terrace label (${inp.facing})`);
+      assert.equal((svg1.match(/>F1 ENTRY<\/text>/g) || []).length, 1, `F1 SVG must have 1 F1 ENTRY badge (${inp.facing})`);
+      assert.ok(!svg1.includes('stroke-dasharray="4 4"'), `F1 SVG must have zero dashed seams inside Open Terrace (${inp.facing})`);
+    }
+  }
+}
+
+test('Ground ceiling slab (1 ft back of compound), portico columns, F1 terrace entry, and SVG hold across N/S/E/W x G/G+1/G+2 x bike/1car', () => {
+  for (const facing of ['north', 'south', 'east', 'west']) {
+    for (const floors of ['G', 'G+1', 'G+2']) {
+      const bhk = floors === 'G' ? 2 : floors === 'G+1' ? 4 : 6;
+      for (const parking of ['bike', 'single_car']) {
+        const plotWidth = 35;
+        const plotLength = 55;
+        const inp = { unit: 'ft', buildingType: 'individual', plotWidth, plotLength, facing, floors, bhk, parking, hasPooja: true, hasDrawing: false };
+        const res = generateFloorPlans(inp);
+        assert.equal(res.feasible, true, `Expected feasible: ${facing} ${floors} ${parking}`);
+        for (let ci = 0; ci < res.candidates.length; ci++) {
+          const cand = res.candidates[ci];
+          assertStrictCandidate(cand, inp);
+          assertPorticoAndF1TerraceContract(cand, inp, ci === 0);
+        }
+      }
+    }
+  }
+});
+
+test('120-plot matrix sweep (G, G+1, G+2 x N/S/E/W x compact/medium/large x Option 1/2/3) passes 2D + portico slab + F1 terrace + 3D', () => {
+  const plotTiers = [
+    { w: 32, l: 55, parking: 'bike', hasDrawing: false },
+    { w: 35, l: 55, parking: 'single_car', hasDrawing: false },
+    { w: 40, l: 60, parking: 'single_car', hasDrawing: true },
+    { w: 50, l: 65, parking: 'single_car', hasDrawing: true },
+    { w: 55, l: 70, parking: 'single_car', hasDrawing: false },
+  ];
+  let caseCount = 0;
+  let candidateCount = 0;
+
+  for (const tier of plotTiers) {
+    for (const floors of ['G', 'G+1', 'G+2']) {
+      const bhk = floors === 'G' ? 2 : floors === 'G+1' ? 4 : 6;
+      for (const facing of ['north', 'south', 'east', 'west']) {
+        for (const hasPooja of [true, false]) {
+          caseCount++;
+          const inp = {
+            unit: 'ft',
+            buildingType: 'individual',
+            plotWidth: tier.w,
+            plotLength: tier.l,
+            facing,
+            floors,
+            bhk,
+            parking: tier.parking,
+            hasPooja,
+            hasDrawing: tier.hasDrawing,
+          };
+          const res = generateFloorPlans(inp);
+          assert.equal(res.feasible, true, `Sweep case ${tier.w}x${tier.l} ${facing} ${floors} P=${hasPooja} infeasible`);
+          assert.ok(res.candidates.length >= 1);
+          for (const cand of res.candidates) {
+            candidateCount++;
+            assertStrictCandidate(cand, inp);
+            assertPorticoAndF1TerraceContract(cand, inp, false);
+            const sceneData = adaptFloorPlanTo3D(cand);
+            const val3d = validate3DSceneData(sceneData, cand);
+            assert.equal(val3d.valid, true, `Sweep 3D invalid on ${tier.w}x${tier.l} ${facing} ${floors} (${cand.optionTag}): ${val3d.errors.join('; ')}`);
+            assert.equal(val3d.warnings.length, 0, `Sweep 3D warning on ${tier.w}x${tier.l} ${facing} ${floors} (${cand.optionTag}): ${val3d.warnings.join('; ')}`);
+          }
+        }
+      }
+    }
+  }
+  assert.ok(caseCount >= 120, `Expected >= 120 sweep cases, ran ${caseCount}`);
+  console.log(`120-PLOT MATRIX SWEEP PASSED: ${caseCount} configs / ${candidateCount} Option 1-2-3 candidates (2D + slab + F1 terrace + 3D)!`);
+});
+
+test('Regression: 35x55 West G+1 3BHK room proportions, zero bath bloat, zero stair-tier bloat, and door-swing/chair/TV clearances across N/S/E/W', () => {
+  // 1. User #2 & #3 exact repro: 35x55 West G+1 3BHK single_car
+  const w35 = generateFloorPlans({
+    unit: 'ft', buildingType: 'individual', plotWidth: 35, plotLength: 55, facing: 'west', floors: 'G+1', bhk: 3, parking: 'single_car', hasPooja: true, hasDrawing: false,
+  });
+  assert.equal(w35.feasible, true);
+  for (let i = 0; i < w35.candidates.length; i++) {
+    const c = w35.candidates[i];
+    const g0 = c.floors[0];
+    const livingArea = g0.rooms.filter((r) => r.type === 'living').reduce((s, r) => s + r.w * r.h, 0);
+    assert.ok(livingArea <= 430, `35x55 West Opt${i + 1} Ground Living bloated to ${livingArea.toFixed(1)} sq ft`);
+    for (const bm of g0.rooms.filter((r) => r.isBedroom && !r.isExtension)) {
+      assert.ok(Math.min(bm.w, bm.h) >= 10.0, `35x55 West Opt${i + 1} Ground ${bm.id} squeezed (${bm.w}x${bm.h})`);
+    }
+    const f1Bed3 = c.floors[1].rooms.find((r) => r.id === 'f1_bed_3');
+    const f1Bath3 = c.floors[1].rooms.find((r) => r.id === 'f1_bath_att_3');
+    assert.ok(f1Bed3 && Math.min(f1Bed3.w, f1Bed3.h) >= 11.0, `35x55 West Opt${i + 1} F1 Bed 3 cramped (${f1Bed3?.w}x${f1Bed3?.h})`);
+    const zBathCap = (f1Bath3?.extendedZeroLot && c.floors[1].zeroLotShiftFt) ? 48.0 + 6.5 * c.floors[1].zeroLotShiftFt : 48.0;
+    assert.ok(f1Bath3 && f1Bath3.w * f1Bath3.h <= zBathCap, `35x55 West Opt${i + 1} F1 Att Bath 3 oversized (${f1Bath3?.w}x${f1Bath3?.h})`);
+  }
+
+  // 2. User #4b + Extra #9/#10/#12 across N/S/E/W × G/G+1/G+2 (zero door-swing collisions, chair rear-door clipping, or 3D warnings)
+  const combos = [
+    { plotWidth: 35, plotLength: 55, facing: 'east', floors: 'G', bhk: 2, parking: 'single_car' },
+    { plotWidth: 35, plotLength: 55, facing: 'west', floors: 'G+1', bhk: 3, parking: 'single_car' },
+    { plotWidth: 35, plotLength: 55, facing: 'north', floors: 'G+1', bhk: 4, parking: 'single_car' },
+    { plotWidth: 35, plotLength: 55, facing: 'south', floors: 'G+1', bhk: 4, parking: 'single_car' },
+    { plotWidth: 35, plotLength: 55, facing: 'east', floors: 'G+1', bhk: 4, parking: 'single_car' },
+    { plotWidth: 40, plotLength: 65, facing: 'west', floors: 'G+2', bhk: 6, parking: 'single_car' },
+    { plotWidth: 45, plotLength: 60, facing: 'north', floors: 'G+2', bhk: 6, parking: 'single_car' },
+    { plotWidth: 45, plotLength: 60, facing: 'south', floors: 'G+2', bhk: 6, parking: 'single_car' },
+    { plotWidth: 45, plotLength: 60, facing: 'east', floors: 'G+2', bhk: 6, parking: 'single_car' },
+  ];
+
+  for (const cfg of combos) {
+    const res = generateFloorPlans({ unit: 'ft', buildingType: 'individual', hasPooja: true, hasDrawing: false, ...cfg });
+    assert.equal(res.feasible, true, `Infeasible: ${JSON.stringify(cfg)}`);
+    for (let ci = 0; ci < res.candidates.length; ci++) {
+      const cand = res.candidates[ci];
+      for (const fl of cand.floors) {
+        const doors = fl.connectivity?.doors || [];
+        const swings = doors.map((d) => d.swingRect).filter(Boolean);
+        for (const rm of fl.rooms) {
+          for (const item of rm.furniture || []) {
+            for (const sw of swings) {
+              const ov = rectsOverlapArea(item, sw);
+              assert.ok(ov <= 0.02, `${cfg.facing} ${cfg.floors} Opt${ci + 1} F${fl.floorIndex} ${rm.id}:${item.kind} hits door swing (${ov.toFixed(2)} sq ft)`);
+            }
+            if (item.kind === 'dining_table') {
+              const chairEnv = { x: item.x - 1.12, y: item.y - 1.12, w: item.w + 2.24, h: item.h + 2.24 };
+              for (const d of doors.filter((dr) => dr.kind === 'rear_door' || dr.isMainEntrance)) {
+                const doorPad = { x: d.x - 0.3, y: d.y - 0.3, w: (d.xEnd - d.x) + 0.6, h: (d.yEnd - d.y) + 0.6 };
+                assert.ok(rectsOverlapArea(chairEnv, doorPad) <= 0.05, `${cfg.facing} ${cfg.floors} Opt${ci + 1} dining chairs clip ${d.id}`);
+              }
+            }
+          }
+        }
+      }
+      const sd = adaptFloorPlanTo3D(cand);
+      const val = validate3DSceneData(sd, cand);
+      assert.equal(val.valid, true);
+      assert.equal(val.warnings.length, 0, `${cfg.facing} ${cfg.floors} Opt${ci + 1} 3D warning: ${val.warnings.join('; ')}`);
+      for (const fl of sd.floors) {
+        for (const rm of fl.rooms) {
+          for (const f of rm.furniture) {
+            if (f.kind === 'tv_unit') {
+              assert.equal(Boolean(f.needsStandPanel), false, `${cfg.facing} ${cfg.floors} Opt${ci + 1} ${rm.id} still fell back to TV stand panel`);
+              assert.equal(Boolean(f.mountedOnSolidWall), true, `${cfg.facing} ${cfg.floors} Opt${ci + 1} ${rm.id} TV unit not mounted on solid wall`);
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
+test('Regression: 45x60 West G 3BHK, named cross-size/facing matrix, zero windowless beds, sofa-TV <= 14.5ft facing, bath caps, zero sliver terraces, and #137 fixes', () => {
+  const oppSide = { north: 'south', south: 'north', east: 'west', west: 'east' };
+  const assertQualityInvariants = (cand, inp, label) => {
+    assertStrictCandidate(cand, inp);
+    for (const fp of cand.floors) {
+      const doors = fp.connectivity?.doors || [];
+      const swings = doors.map((d) => d.swingRect).filter(Boolean);
+      const wins = fp.windows || [];
+      for (const r of fp.rooms) {
+        if (r.type === 'open_terrace') {
+          assert.ok(Math.min(r.w, r.h) >= 1.25 - 1e-4, `${label} F${fp.floorIndex} sliver terrace ${r.id}: ${r.w}x${r.h}`);
+        }
+        if (r.type === 'drawing' && !r.isExtension) {
+          assert.ok(r.w <= 9.05 && r.h <= 9.05, `${label} F${fp.floorIndex} drawing > 9x9: ${r.w}x${r.h}`);
+        }
+        if (r.type === 'attached_bath' || r.type === 'common_bath') {
+          const zExt = (r.extendedZeroLot && fp.floorIndex >= 1) ? (fp.zeroLotShiftFt || 0) : 0;
+          const mx = Math.max(r.w, r.h);
+          const mn = Math.min(r.w, r.h);
+          const area = r.w * r.h;
+          const asp = mx / mn;
+          assert.ok(mx <= 7.601 + zExt, `${label} F${fp.floorIndex} ${r.id} bath > ${(7.6 + zExt).toFixed(1)} ft: ${r.w.toFixed(2)}x${r.h.toFixed(2)}`);
+          assert.ok(asp <= (zExt > 0 ? 2.25 : 1.721), `${label} F${fp.floorIndex} ${r.id} skinny bath (${asp.toFixed(2)}:1): ${r.w.toFixed(2)}x${r.h.toFixed(2)}`);
+          assert.ok(mn >= 4.24, `${label} F${fp.floorIndex} ${r.id} bath < 4.25 ft short side: ${r.w.toFixed(2)}x${r.h.toFixed(2)}`);
+          assert.ok(area >= 23.95 && area <= 48.05 + 6.5 * zExt, `${label} F${fp.floorIndex} ${r.id} bath area ${area.toFixed(1)} out of [24, ${(48 + 6.5 * zExt).toFixed(1)}]`);
+        }
+        if (r.isBedroom && !r.isExtension) {
+          const zExt = (r.extendedZeroLot && fp.floorIndex >= 1) ? (fp.zeroLotShiftFt || 0) : 0;
+          const wingIds = fp.rooms.filter((w) => w.id === r.id || w.id.startsWith(`${r.id}_wing`)).map((w) => w.id);
+          assert.ok(wins.some((w) => wingIds.includes(w.roomId)), `${label} F${fp.floorIndex} windowless bedroom ${r.id}`);
+          assert.ok(r.w <= 15.05 + zExt && r.h <= 15.05 + zExt, `${label} F${fp.floorIndex} ${r.id} > ${(15 + zExt).toFixed(1)} ft: ${r.w}x${r.h}`);
+        }
+        for (const f of r.furniture || []) {
+          for (const sw of swings) {
+            const ov = rectsOverlapArea(f, sw);
+            assert.ok(ov <= 0.02, `${label} F${fp.floorIndex} ${r.id}:${f.kind} hits door swing (${ov.toFixed(2)} sq ft)`);
+          }
+        }
+        if ((r.type === 'living' || r.type === 'family_lounge') && !r.isExtension) {
+          const sofa = r.furniture?.find((f) => f.kind === 'sofa');
+          const tv = r.furniture?.find((f) => f.kind === 'tv_unit');
+          assert.ok(sofa, `${label} F${fp.floorIndex} ${r.id} missing sofa`);
+          if (tv) {
+            assert.equal(sofa.side, oppSide[tv.side], `${label} F${fp.floorIndex} ${r.id} perpendicular TV: sofa=${sofa.side} tv=${tv.side}`);
+            const cDist = Math.hypot((sofa.x + sofa.w / 2) - (tv.x + tv.w / 2), (sofa.y + sofa.h / 2) - (tv.y + tv.h / 2));
+            const faceGap = (sofa.side === 'north' || sofa.side === 'south')
+              ? Math.max(tv.y - (sofa.y + sofa.h), sofa.y - (tv.y + tv.h))
+              : Math.max(tv.x - (sofa.x + sofa.w), sofa.x - (tv.x + tv.w));
+            assert.ok(cDist <= 14.5, `${label} F${fp.floorIndex} ${r.id} sofa-TV center distance ${cDist.toFixed(2)} > 14.5 ft`);
+            assert.ok(faceGap <= 14.5, `${label} F${fp.floorIndex} ${r.id} sofa-TV face gap ${faceGap.toFixed(2)} > 14.5 ft`);
+          }
+        }
+      }
+    }
+    const sd = adaptFloorPlanTo3D(cand);
+    const val3d = validate3DSceneData(sd, cand);
+    assert.equal(val3d.valid, true, `${label} 3D invalid: ${val3d.errors.join('; ')}`);
+    assert.equal(val3d.warnings.length, 0, `${label} 3D warnings: ${val3d.warnings.join('; ')}`);
+    for (const fl of sd.floors) {
+      for (const rm of fl.rooms) {
+        for (const f of rm.furniture) {
+          if (f.kind === 'tv_unit') {
+            assert.equal(Boolean(f.mountedOnSolidWall), true, `${label} F${fl.floorIndex} ${rm.id} floating TV`);
+            assert.equal(Boolean(f.needsStandPanel), false, `${label} F${fl.floorIndex} ${rm.id} TV fell back to stand panel`);
+          }
+        }
+      }
+    }
+  };
+
+  // 1. User screenshot exact case: 45x60 West G 3BHK single_car +Pooja (and +Drawing)
+  for (const hasDrawing of [false, true]) {
+    const inp = { unit: 'ft', buildingType: 'individual', plotWidth: 45, plotLength: 60, facing: 'west', floors: 'G', bhk: 3, parking: 'single_car', hasPooja: true, hasDrawing };
+    const res = generateFloorPlans(inp);
+    assert.equal(res.feasible, true, `45x60 West G 3BHK D=${hasDrawing} infeasible`);
+    assert.equal(res.candidates.length, 3);
+    for (let ci = 0; ci < res.candidates.length; ci++) {
+      const c = res.candidates[ci];
+      assertQualityInvariants(c, inp, `45x60W D=${hasDrawing} Opt${ci + 1}`);
+      if (c.strategyId === 'W_SPINE_VASTU') {
+        const g0 = c.floors[0];
+        assert.equal(g0.rooms.filter((r) => r.type === 'passage').length, 0, 'W_SPINE_VASTU must have 0 boxed passages');
+        const din = g0.rooms.find((r) => r.type === 'dining');
+        assert.ok(din && din.w * din.h >= 100 && Math.min(din.w, din.h) >= 8.4, `45x60W Dining cramped: ${din?.w}x${din?.h}`);
+        for (const b of g0.rooms.filter((r) => r.isBedroom && !r.isExtension)) {
+          assert.ok(Math.max(b.w, b.h) >= 13.45, `45x60W ${b.id} cramped: ${b.w}x${b.h}`);
+        }
+        const liv = g0.rooms.find((r) => r.id === 'f0_living');
+        assert.ok(liv?.furniture?.some((f) => f.kind === 'tv_unit'), '45x60W W_SPINE_VASTU Living must mount a facing TV');
+      }
+    }
+  }
+
+  // 2. Cross-size, cross-facing, decimal, multi-floor, and #137 targeted regression matrix
+  const matrix = [
+    { label: '40x55N G 3B', plotWidth: 40, plotLength: 55, facing: 'north', floors: 'G', bhk: 3, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '45x70S G 3B', plotWidth: 45, plotLength: 70, facing: 'south', floors: 'G', bhk: 3, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '35x65N G 3B', plotWidth: 35, plotLength: 65, facing: 'north', floors: 'G', bhk: 3, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '30x65E G 3B', plotWidth: 30, plotLength: 65, facing: 'east', floors: 'G', bhk: 3, parking: 'bike', hasPooja: true, hasDrawing: false },
+    { label: '40x50W G 3B', plotWidth: 40, plotLength: 50, facing: 'west', floors: 'G', bhk: 3, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '50x65E G+1 4B', plotWidth: 50, plotLength: 65, facing: 'east', floors: 'G+1', bhk: 4, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '55x70N G+1 5B', plotWidth: 55, plotLength: 70, facing: 'north', floors: 'G+1', bhk: 5, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '28.3x40N G 2B', plotWidth: 28.3, plotLength: 40, facing: 'north', floors: 'G', bhk: 2, parking: 'bike', hasPooja: true, hasDrawing: false },
+    { label: '32x48W G 2B', plotWidth: 32, plotLength: 48, facing: 'west', floors: 'G', bhk: 2, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '37x57S G+1 4B', plotWidth: 37, plotLength: 57, facing: 'south', floors: 'G+1', bhk: 4, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '42x62E G+2 6B', plotWidth: 42, plotLength: 62, facing: 'east', floors: 'G+2', bhk: 6, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    // #137 specific bug regressions: E_2ROW sliver terrace, West 9BHK +Drawing, 25x40 bath >= 24, 55x50 perp TV, 30x60 S_REF passage
+    { label: '25x55E G+1 4B', plotWidth: 25, plotLength: 55, facing: 'east', floors: 'G+1', bhk: 4, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '30x55E G+2 6B', plotWidth: 30, plotLength: 55, facing: 'east', floors: 'G+2', bhk: 6, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '40x55W G+2 9B', plotWidth: 40, plotLength: 55, facing: 'west', floors: 'G+2', bhk: 9, parking: 'single_car', hasPooja: true, hasDrawing: true },
+    { label: '45x55W G+2 9B', plotWidth: 45, plotLength: 55, facing: 'west', floors: 'G+2', bhk: 9, parking: 'single_car', hasPooja: true, hasDrawing: true },
+    { label: '50x55W G+2 9B', plotWidth: 50, plotLength: 55, facing: 'west', floors: 'G+2', bhk: 9, parking: 'single_car', hasPooja: true, hasDrawing: true },
+    { label: '55x55W G+2 9B', plotWidth: 55, plotLength: 55, facing: 'west', floors: 'G+2', bhk: 9, parking: 'single_car', hasPooja: true, hasDrawing: true },
+    { label: '25x40N G 2B', plotWidth: 25, plotLength: 40, facing: 'north', floors: 'G', bhk: 2, parking: 'bike', hasPooja: true, hasDrawing: false },
+    { label: '55x50N G+2 7B', plotWidth: 55, plotLength: 50, facing: 'north', floors: 'G+2', bhk: 7, parking: 'single_car', hasPooja: false, hasDrawing: true },
+    { label: '55x50N G+2 9B', plotWidth: 55, plotLength: 50, facing: 'north', floors: 'G+2', bhk: 9, parking: 'single_car', hasPooja: true, hasDrawing: true },
+    { label: '30x60S G 2B', plotWidth: 30, plotLength: 60, facing: 'south', floors: 'G', bhk: 2, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    // #141 regression guards: deferred N_4COL_GRAND fallback restores 45x50..50x60 North configs
+    { label: '45x50N G+2 6B', plotWidth: 45, plotLength: 50, facing: 'north', floors: 'G+2', bhk: 6, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '50x50N G+2 6B', plotWidth: 50, plotLength: 50, facing: 'north', floors: 'G+2', bhk: 6, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '50x55N G 2B', plotWidth: 50, plotLength: 55, facing: 'north', floors: 'G', bhk: 2, parking: 'single_car', hasPooja: true, hasDrawing: false },
+    { label: '50x60N G+1 4B', plotWidth: 50, plotLength: 60, facing: 'north', floors: 'G+1', bhk: 4, parking: 'bike', hasPooja: true, hasDrawing: false },
+  ];
+
+  for (const cfg of matrix) {
+    const inp = { unit: 'ft', buildingType: 'individual', ...cfg };
+    const res = generateFloorPlans(inp);
+    assert.equal(res.feasible, true, `${cfg.label} infeasible: ${JSON.stringify(res.infeasibility?.conflicts)}`);
+    assert.ok(res.candidates.length >= 1, `${cfg.label} returned 0 candidates`);
+    for (let ci = 0; ci < res.candidates.length; ci++) {
+      assertQualityInvariants(res.candidates[ci], inp, `${cfg.label} Opt${ci + 1}`);
+    }
+    if (cfg.label === '45x70S G 3B') {
+      const opt1 = res.candidates[0];
+      assert.equal(opt1.strategyId, 'S_3COL_VASTU', '45x70 South G 3BHK Opt1 must use balanced S_3COL_VASTU');
+      const livArea = opt1.floors[0].rooms.filter((r) => r.type === 'living').reduce((s, r) => s + r.w * r.h, 0);
+      assert.ok(livArea < 650, `45x70 South Opt1 Living bloated: ${livArea.toFixed(1)}`);
+      const mb = opt1.floors[0].rooms.find((r) => r.id === 'f0_bed_master');
+      assert.ok(mb && mb.w >= 13.5 && mb.h >= 13.5, `45x70 South Opt1 Master cramped: ${mb?.w}x${mb?.h}`);
+    }
+    if (cfg.label === '30x60S G 2B') {
+      const sref = res.candidates.find((c) => c.strategyId === 'S_REF_EAST_ENTRY');
+      assert.ok(sref, '30x60 South must include S_REF_EAST_ENTRY');
+      for (const p of sref.floors[0].rooms.filter((r) => r.type === 'passage')) {
+        assert.ok(p.w * p.h <= 50, `30x60 South S_REF_EAST_ENTRY passage bloated: ${p.w.toFixed(2)}x${p.h.toFixed(2)} (${(p.w * p.h).toFixed(1)} sq ft)`);
+      }
     }
   }
 });

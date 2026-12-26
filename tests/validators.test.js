@@ -8,11 +8,12 @@ import {
   fromFeet,
   getAllowedBhks,
 } from '../src/engine/floorPlanEngine.js';
-import { buildPlotGeometry } from '../src/engine/plotGeometry.js';
+import { buildPlotGeometry, attachGroundCeilingSlab } from '../src/engine/plotGeometry.js';
 import { getVastuZoneForPoint, uvToWorldRect, worldToUvRect } from '../src/engine/directionMapper.js';
 import { allocateStripWidths, getRoomWidthRange } from '../src/engine/roomWidthManager.js';
 import { computeFunctionalDepthRange } from '../src/engine/config/depthConfig.js';
 import { validatePlanGeometry } from '../src/engine/geometryValidator.js';
+import { validateMultiFloor } from '../src/engine/multiFloorValidator.js';
 import { buildFloorConnectivity, validateFloorConnectivity } from '../src/engine/connectivityEngine.js';
 import { renderFloorPlanSvg } from '../src/renderer/svgPlanRenderer.js';
 import { formatLength } from '../src/engine/config/units.js';
@@ -123,14 +124,29 @@ test('Connectivity validator catches isolated rooms and missing entrance', () =>
   assert.ok(v.hardFailures.some((f) => f.code === 'ISOLATED_ROOM'));
 });
 
-test('Infeasible small-plot + two-car request returns honest conflict report without invalid plan', () => {
+test('Infeasible small-plot + single-car request returns honest conflict report and two_car is removed', () => {
+  const removedRes = generateFloorPlans({
+    plotWidth: 45,
+    plotLength: 60,
+    facing: 'east',
+    floors: 'G',
+    bhk: 2,
+    parking: 'two_car',
+    hasPooja: true,
+    hasDrawing: false,
+    buildingType: 'individual',
+    unit: 'ft',
+  });
+  assert.equal(removedRes.feasible, false);
+  assert.ok((removedRes.validationErrors || []).some((e) => e.field === 'parking'), 'two_car must be rejected by validator');
+
   const res = generateFloorPlans({
     plotWidth: 25,
     plotLength: 40,
     facing: 'east',
     floors: 'G',
     bhk: 3,
-    parking: 'two_car',
+    parking: 'single_car',
     hasPooja: true,
     hasDrawing: true,
     buildingType: 'individual',
@@ -290,4 +306,215 @@ test('SVG renderer draws wall-free unified Open Terrace with thin parapet, flat 
   assert.ok(svg.includes('upper-stair-landing') && svg.includes('LANDING'), 'First Floor must render flat landing slab');
   assert.ok(svg.includes('F1 ENTRY'), 'First Floor must label exterior landing entry as F1 ENTRY');
   assert.ok(svg.includes('Parapet: 6"'), 'Upper-floor footer must note 6" parapet');
+});
+
+test('Geometry validator enforces Ground ceiling slab 1 ft front clearance, portico column clearance, and F1-only Front Open Terrace', () => {
+  for (const facing of ['north', 'south', 'east', 'west']) {
+    const geom = buildPlotGeometry(
+      { plotWidth: 35, plotLength: 55, facing },
+      { front: 15, rear: 3, sideU0: 2, sideU1: 2 }
+    );
+    const bayUv = { u: 2, v: 0.25, du: 11, dv: 14.75 };
+    const bayRect = uvToWorldRect(bayUv.u, bayUv.v, bayUv.du, bayUv.dv, 35, 55, facing);
+    const vehUv = { u: 3.5, v: 1.0, du: 6.0, dv: 13.5 };
+    const vehRect = uvToWorldRect(vehUv.u, vehUv.v, vehUv.du, vehUv.dv, 35, 55, facing);
+    const stairUv = { u: 16, v: 3.0, du: 12, dv: 12.0 };
+    const stairRect = uvToWorldRect(stairUv.u, stairUv.v, stairUv.du, stairUv.dv, 35, 55, facing);
+
+    attachGroundCeilingSlab(
+      geom,
+      { type: 'single_car', bayUv, bayRect, vehicles: [{ ...vehRect, kind: 'car' }] },
+      { rect: stairRect }
+    );
+    assert.ok(geom.frontCeilingSlab && geom.frontCeilingSlab.outerRects.length >= 1, `${facing} missing frontCeilingSlab`);
+    const minV = Math.min(...geom.frontCeilingSlab.outerRects.map((r) => worldToUvRect(r, 35, 55, facing).v));
+    assert.ok(Math.abs(minV - 1.0) < 0.02, `${facing} slab must start 1.0 ft back of road compound, got ${minV}`);
+
+    // 1. Slab closer than 1.0 ft to front road compound fails FRONT_SLAB_OUT_OF_BOUNDS
+    const badSlabGeom = structuredClone(geom);
+    badSlabGeom.frontCeilingSlab.outerRects = [
+      { ...uvToWorldRect(2, 0.4, 11, 14.6, 35, 55, facing), uv: { u: 2, v: 0.4, du: 11, dv: 14.6 } },
+    ];
+    const vBadSlab = validatePlanGeometry({
+      plotGeom: badSlabGeom,
+      parking: { type: 'single_car', bayUv, bayRect, vehicles: [{ ...vehRect, kind: 'car' }] },
+      floors: [{ floorIndex: 0, rooms: [{ id: 'r1', name: 'Living', type: 'living', ...geom.innerRect }], connectivity: { internalWalls: [], doors: [] } }],
+    });
+    assert.equal(vBadSlab.hardPassed, false);
+    assert.ok(vBadSlab.hardFailures.some((f) => f.code === 'FRONT_SLAB_OUT_OF_BOUNDS'), `${facing} failed to catch <1 ft slab`);
+
+    // 2. Column overlapping parked vehicle fails FRONT_SLAB_COLUMN_COLLISION
+    const badColGeom = structuredClone(geom);
+    badColGeom.frontCeilingSlab.columns = [{ id: 'col_bad', ...uvToWorldRect(4.5, 1.5, 0.75, 0.75, 35, 55, facing) }];
+    const vBadCol = validatePlanGeometry({
+      plotGeom: badColGeom,
+      parking: { type: 'single_car', bayUv, bayRect, vehicles: [{ ...vehRect, kind: 'car' }] },
+      floors: [{ floorIndex: 0, rooms: [{ id: 'r1', name: 'Living', type: 'living', ...geom.innerRect }], connectivity: { internalWalls: [], doors: [] } }],
+    });
+    assert.equal(vBadCol.hardPassed, false);
+    assert.ok(vBadCol.hardFailures.some((f) => f.code === 'FRONT_SLAB_COLUMN_COLLISION'), `${facing} failed to catch column collision`);
+  }
+
+  // 3. isFrontSlabTerrace is rejected on F0 and F2 (only valid on F1)
+  const gN = buildPlotGeometry({ plotWidth: 35, plotLength: 55, facing: 'north' }, { front: 15, rear: 3, sideU0: 2, sideU1: 2 });
+  attachGroundCeilingSlab(gN, { type: 'bike', bayUv: { u: 2, v: 0.25, du: 8, dv: 6 }, bayRect: uvToWorldRect(2, 0.25, 8, 6, 35, 55, 'north'), vehicles: [] }, null);
+  const f2TerraceBad = validatePlanGeometry({
+    plotGeom: gN,
+    parking: { type: 'bike', bayUv: { u: 2, v: 0.25, du: 8, dv: 6 }, bayRect: uvToWorldRect(2, 0.25, 8, 6, 35, 55, 'north'), vehicles: [] },
+    floors: [
+      { floorIndex: 0, rooms: [{ id: 'r0', name: 'Living', type: 'living', ...gN.innerRect }], connectivity: { internalWalls: [], doors: [] } },
+      { floorIndex: 1, rooms: [{ id: 'r1', name: 'Lounge', type: 'family_lounge', ...gN.innerRect }], connectivity: { internalWalls: [], doors: [] } },
+      { floorIndex: 2, rooms: [{ id: 'r2', name: 'Lounge', type: 'family_lounge', ...gN.innerRect }, { id: 'r2t', name: 'Open Terrace', type: 'open_terrace', isFrontSlabTerrace: true, ...gN.frontCeilingSlab.clearTerraceRects[0] }], connectivity: { internalWalls: [], doors: [] } },
+    ],
+  });
+  assert.equal(f2TerraceBad.hardPassed, false);
+  assert.ok(f2TerraceBad.hardFailures.some((f) => f.code === 'ROOM_OUTSIDE_ENVELOPE'));
+});
+
+test('Geometry and multi-floor validators enforce single-bath area/width caps and F1/F2 stair-landing door alignment', () => {
+  const geom = buildPlotGeometry(
+    { plotWidth: 35, plotLength: 55, facing: 'west' },
+    { front: 15, rear: 3, sideU0: 2, sideU1: 2 }
+  );
+  const parking = {
+    type: 'single_car',
+    bayUv: { u: 2, v: 0.25, du: 11, dv: 14.75 },
+    bayRect: uvToWorldRect(2, 0.25, 11, 14.75, 35, 55, 'west'),
+    vehicles: [],
+  };
+
+  // 1. Oversized 8.25×9.5 (78.4 sq ft) bath rejected with BATH_TOO_LARGE
+  const hugeBathVal = validatePlanGeometry({
+    plotGeom: geom,
+    parking,
+    floors: [{
+      floorIndex: 0,
+      rooms: [
+        { id: 'r1', name: 'Living', type: 'living', x: geom.innerRect.x, y: geom.innerRect.y, w: 12, h: 12 },
+        { id: 'b1', name: 'Att. Bath 3', type: 'attached_bath', x: geom.innerRect.x + 12.375, y: geom.innerRect.y, w: 8.25, h: 9.5 },
+      ],
+      connectivity: { internalWalls: [], doors: [] },
+    }],
+  });
+  assert.equal(hugeBathVal.hardPassed, false);
+  assert.ok(hugeBathVal.hardFailures.some((f) => f.code === 'BATH_TOO_LARGE'));
+
+  // 2. Over-wide short side (6.5×7.5 = 48.75 sq ft) rejected with BATH_PROPORTION_BAD
+  const wideBathVal = validatePlanGeometry({
+    plotGeom: geom,
+    parking,
+    floors: [{
+      floorIndex: 0,
+      rooms: [
+        { id: 'r1', name: 'Living', type: 'living', x: geom.innerRect.x, y: geom.innerRect.y, w: 12, h: 12 },
+        { id: 'b1', name: 'Att. Bath 3', type: 'attached_bath', x: geom.innerRect.x + 12.375, y: geom.innerRect.y, w: 6.5, h: 7.5 },
+      ],
+      connectivity: { internalWalls: [], doors: [] },
+    }],
+  });
+  assert.equal(wideBathVal.hardPassed, false);
+  assert.ok(wideBathVal.hardFailures.some((f) => f.code === 'BATH_PROPORTION_BAD'));
+
+  // 3. Misaligned F1 upperStairDoor (wrong side vs upperTerraceEdge) or missing F1 ENTRY side fails validateMultiFloor
+  const g1 = generateFloorPlans({
+    unit: 'ft', buildingType: 'individual', plotWidth: 35, plotLength: 55, facing: 'north', floors: 'G+1', bhk: 4, parking: 'single_car', hasPooja: true, hasDrawing: false,
+  });
+  assert.equal(g1.feasible, true);
+  const badMf = structuredClone(g1.candidates[0]);
+  const wrongSide = badMf.floors[1].connectivity.upperStairDoor.side === 'east' ? 'west' : 'east';
+  badMf.floors[1].connectivity.upperStairDoor.side = wrongSide;
+  const mfRes = validateMultiFloor(badMf, { floorCount: 2, floors: 'G+1', bhk: 4 });
+  assert.equal(mfRes.hardPassed, false);
+  assert.ok(mfRes.hardFailures.some((f) => f.code === 'UPPER_STAIR_DOOR_MISALIGNED'));
+
+  const badEntrySide = structuredClone(g1.candidates[0]);
+  delete badEntrySide.floors[1].connectivity.upperHouseEntryDoor.side;
+  const mfEntryRes = validateMultiFloor(badEntrySide, { floorCount: 2, floors: 'G+1', bhk: 4 });
+  assert.equal(mfEntryRes.hardPassed, false);
+  assert.ok(mfEntryRes.hardFailures.some((f) => f.code === 'F1_ENTRY_CONTINUITY_BROKEN'));
+});
+
+test('SVG annotations (CEILING SLAB OVERHANG, Setback, Parking, ENTRY, Room pills) never collide across N/S/E/W x G/G+1/G+2', () => {
+  const boxesOverlap = (a, b, tol = 0.5) =>
+    Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > tol &&
+    Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > tol;
+
+  const parseSlabPill = (svg) => {
+    const m = svg.match(/<g class="ceiling-slab-annotation"[^>]*>\s*<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)"/);
+    return m ? { x: +m[1], y: +m[2], w: +m[3], h: +m[4] } : null;
+  };
+  const parseFrontSetbackPill = (svg) => {
+    const m = svg.match(/<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="11" rx="2\.5" fill="rgba\(255,255,255,0\.88\)"\/>\s*<text[^>]*>[NSEW] Setback:/);
+    return m ? { x: +m[1], y: +m[2], w: +m[3], h: 11 } : null;
+  };
+  const parseParkingPill = (svg) => {
+    const m = svg.match(/<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)" rx="3" fill="rgba\(255,255,255,0\.94\)" stroke="#475569"[^>]*\/>\s*<text[^>]*>(?:SINGLE-CAR|BIKE)/);
+    return m ? { x: +m[1], y: +m[2], w: +m[3], h: +m[4] } : null;
+  };
+  const parseEntryBadge = (svg) => {
+    const m = svg.match(/<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)" rx="2\.5" fill="#15803d"\/>/);
+    return m ? { x: +m[1], y: +m[2], w: +m[3], h: +m[4] } : null;
+  };
+  const parseRoomPills = (svg) => {
+    const pills = [];
+    const re = /<g pointer-events="none">\s*<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)" rx="4"/g;
+    let m;
+    while ((m = re.exec(svg)) !== null) {
+      pills.push({ x: +m[1], y: +m[2], w: +m[3], h: +m[4] });
+    }
+    return pills;
+  };
+
+  const cases = [
+    { plotWidth: 35, plotLength: 55, facing: 'west', floors: 'G+1', bhk: 3, parking: 'single_car' },
+    { plotWidth: 35, plotLength: 55, facing: 'east', floors: 'G', bhk: 2, parking: 'single_car' },
+    { plotWidth: 30, plotLength: 50, facing: 'west', floors: 'G', bhk: 2, parking: 'single_car' },
+    ...['north', 'south', 'east', 'west'].flatMap((facing) =>
+      ['G', 'G+1', 'G+2'].flatMap((floors) =>
+        ['bike', 'single_car'].map((parking) => ({
+          plotWidth: 35,
+          plotLength: 55,
+          facing,
+          floors,
+          bhk: floors === 'G' ? 2 : floors === 'G+1' ? 4 : 6,
+          parking,
+        }))
+      )
+    ),
+  ];
+
+  for (const cfg of cases) {
+    const res = generateFloorPlans({ unit: 'ft', buildingType: 'individual', hasPooja: true, hasDrawing: false, ...cfg });
+    assert.equal(res.feasible, true, `SVG overlap check infeasible: ${JSON.stringify(cfg)}`);
+    for (let ci = 0; ci < res.candidates.length; ci++) {
+      const cand = res.candidates[ci];
+      for (let fi = 0; fi < cand.floors.length; fi++) {
+        const svg = renderFloorPlanSvg(cand, fi, { unit: 'ft' });
+        if (fi === 0) {
+          const slab = parseSlabPill(svg);
+          const sb = parseFrontSetbackPill(svg);
+          const pk = parseParkingPill(svg);
+          const ent = parseEntryBadge(svg);
+          if (slab && sb) {
+            assert.equal(boxesOverlap(slab, sb, 0.5), false, `${cfg.facing} ${cfg.floors} ${cfg.parking} Opt${ci + 1}: CEILING SLAB overlaps Setback`);
+          }
+          if (slab && pk) {
+            assert.equal(boxesOverlap(slab, pk, 0.5), false, `${cfg.facing} ${cfg.floors} ${cfg.parking} Opt${ci + 1}: CEILING SLAB overlaps parking pill`);
+          }
+          if (slab && ent) {
+            assert.equal(boxesOverlap(slab, ent, 0.5), false, `${cfg.facing} ${cfg.floors} ${cfg.parking} Opt${ci + 1}: CEILING SLAB overlaps ENTRY`);
+          }
+          if (pk && ent) {
+            assert.equal(boxesOverlap(pk, ent, 0.5), false, `${cfg.facing} ${cfg.floors} ${cfg.parking} Opt${ci + 1}: Parking pill overlaps ENTRY`);
+          }
+        }
+        const pills = parseRoomPills(svg);
+        for (let i = 0; i < pills.length; i++) {
+          for (let j = i + 1; j < pills.length; j++) {
+            assert.equal(boxesOverlap(pills[i], pills[j], 0.5), false, `${cfg.facing} ${cfg.floors} Opt${ci + 1} F${fi}: Room pills collide`);
+          }
+        }
+      }
+    }
+  }
 });
