@@ -56,7 +56,7 @@ function shouldAttachToFrontWing(plotGeom, attachSide, startAlongWall, wWall, po
  * @param {number} stairDepth Perpendicular projection outward from outer wall (strictly 8..10 ft)
  * @param {string} [positionLabel='front'] 'front' | 'rear' | 'side'
  */
-export function buildExternalStaircase(plotGeom, attachSide, startAlongWall, stairWidth, stairDepth, positionLabel = 'front') {
+export function buildExternalStaircase(plotGeom, attachSide, startAlongWall, stairWidth, stairDepth, positionLabel = 'front', floorCount = 2) {
   const wWall = roundFt(stairWidth, 3);
   const dOut = roundFt(stairDepth, 3);
   const attachedToFrontWing = shouldAttachToFrontWing(plotGeom, attachSide, startAlongWall, wWall, positionLabel);
@@ -106,21 +106,32 @@ export function buildExternalStaircase(plotGeom, attachSide, startAlongWall, sta
     h: roundFt(rect.h - 2 * pad, 3),
   };
 
-  // Orient flights North↔South (South +y ascent!) whenever:
-  //   - Attached to East/West wall (inner.h = 10–12 ft, easily fits 2 flights + landing N-S!)
-  //   - Attached to North/South wall AND dOut >= 9.5 ft
-  const runNS = (attachSide === 'east' || attachSide === 'west') || dOut >= 9.5;
-  const stairGeom = buildDoglegInside(inner, runNS, entrySide, attachSide);
+  // Orient flights:
+  //   - North/South stairs: run East↔West so Flight 1 walks away from terrace and Flight 2 finishes
+  //     directly on the terrace-adjacent side (`upperLandingRect` / `upperTerraceEdge`), NEVER trapping
+  //     arrivals at the outer road parapet (`plotLength < 60` AND `plotLength >= 60`).
+  //   - East/West stairs: run North↔South (`inner.h = 10–12 ft`) with South ascent on Flight 1 and
+  //     North return on Flight 2 arriving cleanly onto the North terrace-adjacent landing (`ul`).
+  const runNS = attachSide === 'east' || attachSide === 'west';
+  const mainOuter = plotGeom.outerRect;
+  const terraceOnEast = (attachSide === 'north' || attachSide === 'south')
+    ? Math.abs(rect.x - mainOuter.x) <= Math.abs((mainOuter.x + mainOuter.w) - (rect.x + rect.w))
+    : false;
+  const tiers = floorCount > 1 ? floorCount - 1 : 1;
+  const stairOpts = { runNS, terraceOnEast, rect, floorCount, tiers };
+  const stairGeom = buildDoglegInside(inner, runNS, entrySide, attachSide, stairOpts);
 
   // Compute explicit non-overlapping upper-floor flat landing slab + upperFlights inside `inner`
-  // so upper-floor doors NEVER open straight onto raw stair treads AND the landing slab NEVER covers treads!
-  const upperLayout = computeUpperStairLayout(inner, attachSide, sharedEdge);
+  // aligned identically with Tier 0 (`flights`) so upper-floor doors & terrace gates NEVER cover treads!
+  const upperLayout = computeUpperStairLayout(inner, attachSide, sharedEdge, stairOpts, stairGeom);
   stairGeom.upperLandingRect = upperLayout.upperLandingRect;
   stairGeom.upperLandingDepthFt = upperLayout.upperLandingDepthFt;
   stairGeom.upperLandingSide = upperLayout.upperLandingSide;
   stairGeom.upperLandingEdge = upperLayout.upperLandingEdge;
+  stairGeom.upperTerraceEdge = upperLayout.upperTerraceEdge || null;
   stairGeom.upperFlights = upperLayout.upperFlights;
   stairGeom.upperLandings = upperLayout.upperLandings;
+  stairGeom.tiers = tiers;
 
   const stairToCompoundGapFt = computeStairToCompoundGapFt(rect, plotGeom, positionLabel);
   const frontGapFt = positionLabel === 'front' ? stairToCompoundGapFt : null;
@@ -132,6 +143,8 @@ export function buildExternalStaircase(plotGeom, attachSide, startAlongWall, sta
     attachSide,
     positionLabel, // 'front' | 'rear'
     attachedToFrontWing,
+    floorCount,
+    tiers,
     stairWidthFt: wWall,
     stairDepthFt: dOut,
     stairToCompoundGapFt,
@@ -146,102 +159,107 @@ export function buildExternalStaircase(plotGeom, attachSide, startAlongWall, sta
   };
 }
 
-function computeUpperStairLayout(inner, attachSide, sharedEdge = null) {
-  const { preferredRisers, railGapFt } = STAIR_CONFIG;
-  const risers = preferredRisers;
-  const halfRisers = Math.ceil(risers / 2); // 8 risers per flight
-  const treadsPerFlight = halfRisers - 1;   // 7 treads per flight
+function computeUpperStairLayout(inner, attachSide, sharedEdge = null, opts = {}, baseGeom = null) {
   const side = OPPOSITE_SIDE[attachSide] || 'south';
-  const edge = sharedEdge
-    ? { side, orientation: sharedEdge.orientation, start: sharedEdge.start, end: sharedEdge.end, wallPos: sharedEdge.wallPos }
-    : null;
+  const outerBox = opts.rect || {
+    x: roundFt(inner.x - 0.5, 3),
+    y: roundFt(inner.y - 0.5, 3),
+    w: roundFt(inner.w + 1.0, 3),
+    h: roundFt(inner.h + 1.0, 3),
+  };
 
   if (attachSide === 'north' || attachSide === 'south') {
-    // Flights run perpendicular to the house wall; landing spans full inner.w flush to sharedEdge.
-    const upperLandingDepthFt = inner.h > 8.5 ? 3.25 : roundFt(Math.min(3.0, inner.h * 0.45), 2);
-    const flightLen = roundFt(inner.h - upperLandingDepthFt, 3);
-    const gap = clamp(railGapFt, 0.35, Math.max(0.35, inner.w - 6.0));
-    const flightW = roundFt(clamp((inner.w - gap) / 2, 3.0, 4.75), 2);
-    const totalFlightsW = roundFt(2 * flightW + gap, 3);
-    const xStart = roundFt(inner.x + (inner.w - totalFlightsW) / 2, 3);
+    // Flights run E↔W in `remW` and Step 16 ALWAYS arrives straight into `upperLandingRect` along the
+    // Front-Open-Terrace-adjacent side (`upperTerraceEdge`), spanning full `inner.h` so it touches BOTH
+    // `upperTerraceEdge` (F1 Front Open Terrace) AND `sharedEdge` (F2 on G+2) with ZERO flight overlap!
+    const terraceOnEast = opts.terraceOnEast !== undefined ? opts.terraceOnEast : true;
+    const ulW = roundFt(clamp(inner.w * 0.27, 2.75, 3.0), 2);
+    const ulX = terraceOnEast ? roundFt(inner.x + inner.w - ulW, 3) : inner.x;
+    const upperLandingRect = { x: ulX, y: inner.y, w: ulW, h: inner.h };
+    const edge = sharedEdge
+      ? { side, orientation: sharedEdge.orientation, start: ulX, end: roundFt(ulX + ulW, 3), wallPos: sharedEdge.wallPos }
+      : null;
+    const upperTerraceEdge = {
+      side: terraceOnEast ? 'east' : 'west',
+      orientation: 'v',
+      start: inner.y,
+      end: roundFt(inner.y + inner.h, 3),
+      wallPos: terraceOnEast ? roundFt(outerBox.x + outerBox.w, 3) : outerBox.x,
+    };
+    const flights = baseGeom?.flights ? baseGeom.flights.map((f) => ({ ...f, rect: { ...f.rect } })) : [];
+    const landings = baseGeom?.landings ? baseGeom.landings.map((l) => ({ ...l })) : [];
+    return {
+      upperLandingRect,
+      upperLandingDepthFt: ulW,
+      upperLandingSide: side,
+      upperLandingEdge: edge,
+      upperTerraceEdge,
+      upperFlights: flights,
+      upperLandings: landings,
+    };
+  }
 
-    if (attachSide === 'north') {
-      const upperLandingRect = { x: inner.x, y: roundFt(inner.y + flightLen, 3), w: inner.w, h: upperLandingDepthFt };
-      return {
-        upperLandingRect,
-        upperLandingDepthFt,
-        upperLandingSide: side,
-        upperLandingEdge: edge,
-        upperFlights: [
-          { id: 'flight_1', rect: { x: xStart, y: inner.y, w: flightW, h: flightLen }, treads: treadsPerFlight, direction: 'south', startStep: 1, endStep: halfRisers },
-          { id: 'flight_2', rect: { x: roundFt(xStart + flightW + gap, 3), y: inner.y, w: flightW, h: flightLen }, treads: treadsPerFlight, direction: 'north', startStep: halfRisers + 1, endStep: risers },
-        ],
-        upperLandings: [],
+  // East / West stairs: flights run N↔S with full flight width (3.0–4.25 ft); Step 16 arrives at the
+  // North top flat landing (`topLandH = 2.70–3.00 ft`), touching BOTH North `Front Open Terrace` AND
+  // the house wall `sharedEdge` (`>= 2.70 ft` span) with ZERO overlap against `flight_1` or `flight_2`!
+  const topLandH = baseGeom?._topLandH ?? roundFt(clamp(inner.h * 0.26, 2.70, 3.0), 2);
+  const tiers = opts.tiers ?? 1;
+  const f2Rect = baseGeom?.flights?.[1]?.rect;
+  const gap = baseGeom?._gap ?? 0.5;
+  const upperLandingRect = tiers >= 2
+    ? { x: inner.x, y: inner.y, w: inner.w, h: topLandH }
+    : attachSide === 'west'
+      ? {
+          x: roundFt((f2Rect ? f2Rect.x : inner.x + inner.w * 0.5) - gap / 2, 3),
+          y: inner.y,
+          w: roundFt((inner.x + inner.w) - ((f2Rect ? f2Rect.x : inner.x + inner.w * 0.5) - gap / 2), 3),
+          h: topLandH,
+        }
+      : {
+          x: inner.x,
+          y: inner.y,
+          w: roundFt(((f2Rect ? f2Rect.x + f2Rect.w : inner.x + inner.w * 0.5) + gap / 2) - inner.x, 3),
+          h: topLandH,
+        };
+  const houseSideSpan = attachSide === 'west'
+    ? {
+        start: roundFt((f2Rect ? f2Rect.x : inner.x + inner.w * 0.5) - gap / 2, 3),
+        end: roundFt(inner.x + inner.w, 3),
+      }
+    : {
+        start: inner.x,
+        end: roundFt((f2Rect ? f2Rect.x + f2Rect.w : inner.x + inner.w * 0.5) + gap / 2, 3),
       };
-    }
-
-    const upperLandingRect = { x: inner.x, y: inner.y, w: inner.w, h: upperLandingDepthFt };
-    const fy = roundFt(inner.y + upperLandingDepthFt, 3);
-    return {
-      upperLandingRect,
-      upperLandingDepthFt,
-      upperLandingSide: side,
-      upperLandingEdge: edge,
-      upperFlights: [
-        { id: 'flight_1', rect: { x: xStart, y: fy, w: flightW, h: flightLen }, treads: treadsPerFlight, direction: 'north', startStep: 1, endStep: halfRisers },
-        { id: 'flight_2', rect: { x: roundFt(xStart + flightW + gap, 3), y: fy, w: flightW, h: flightLen }, treads: treadsPerFlight, direction: 'south', startStep: halfRisers + 1, endStep: risers },
-      ],
-      upperLandings: [],
-    };
-  }
-
-  // East / West stairs: flights run N↔S parallel to the house wall!
-  // Put flat upperLandingRect (2.2–3.0 ft wide) strictly along the house-wall edge (`sharedEdge`),
-  // and place two COMPLETE unobstructed flights side-by-side in the outer road-side band with a South mid-landing.
-  const gap = 0.3;
-  const upperLandingDepthFt = roundFt(clamp(inner.w * 0.31, 2.2, 3.0), 2);
-  const remW = roundFt(inner.w - upperLandingDepthFt, 3);
-  const flightW = Math.floor(((remW - gap) / 2) * 1000) / 1000;
-  const totalFlightsW = roundFt(2 * flightW + gap, 3);
-  const midLandingDepth = roundFt(clamp(Math.min(flightW, 3.0), 2.4, inner.h - 5.5), 2);
-  const flightLen = roundFt(inner.h - midLandingDepth, 3);
-
-  if (attachSide === 'west') {
-    // House wall is East edge of stair enclosure; road-side flights occupy West band.
-    const upperLandingRect = { x: roundFt(inner.x + inner.w - upperLandingDepthFt, 3), y: inner.y, w: upperLandingDepthFt, h: inner.h };
-    const xStart = inner.x;
-    const midLanding = { x: xStart, y: roundFt(inner.y + flightLen, 3), w: totalFlightsW, h: midLandingDepth };
-    return {
-      upperLandingRect,
-      upperLandingDepthFt,
-      upperLandingSide: side,
-      upperLandingEdge: edge,
-      upperFlights: [
-        { id: 'flight_1', rect: { x: xStart, y: inner.y, w: flightW, h: flightLen }, treads: treadsPerFlight, direction: 'south', startStep: 1, endStep: halfRisers },
-        { id: 'flight_2', rect: { x: roundFt(xStart + flightW + gap, 3), y: inner.y, w: flightW, h: flightLen }, treads: treadsPerFlight, direction: 'north', startStep: halfRisers + 1, endStep: risers },
-      ],
-      upperLandings: [midLanding],
-    };
-  }
-
-  // attachSide === 'east': house wall is West edge of stair enclosure; road-side flights occupy East band.
-  const upperLandingRect = { x: inner.x, y: inner.y, w: upperLandingDepthFt, h: inner.h };
-  const xStart = roundFt(inner.x + upperLandingDepthFt, 3);
-  const midLanding = { x: xStart, y: roundFt(inner.y + flightLen, 3), w: totalFlightsW, h: midLandingDepth };
+  const upperTerraceEdge = {
+    side: 'north',
+    orientation: 'h',
+    start: houseSideSpan.start,
+    end: houseSideSpan.end,
+    wallPos: outerBox.y,
+  };
+  const edge = sharedEdge
+    ? {
+        side,
+        orientation: sharedEdge.orientation,
+        start: upperLandingRect.y,
+        end: roundFt(upperLandingRect.y + upperLandingRect.h, 3),
+        wallPos: sharedEdge.wallPos,
+      }
+    : null;
+  const flights = baseGeom?.flights ? baseGeom.flights.map((f) => ({ ...f, rect: { ...f.rect } })) : [];
+  const landings = baseGeom?.landings ? baseGeom.landings.map((l) => ({ ...l })) : [];
   return {
     upperLandingRect,
-    upperLandingDepthFt,
+    upperLandingDepthFt: topLandH,
     upperLandingSide: side,
     upperLandingEdge: edge,
-    upperFlights: [
-      { id: 'flight_1', rect: { x: roundFt(xStart + flightW + gap, 3), y: inner.y, w: flightW, h: flightLen }, treads: treadsPerFlight, direction: 'south', startStep: 1, endStep: halfRisers },
-      { id: 'flight_2', rect: { x: xStart, y: inner.y, w: flightW, h: flightLen }, treads: treadsPerFlight, direction: 'north', startStep: halfRisers + 1, endStep: risers },
-    ],
-    upperLandings: [midLanding],
+    upperTerraceEdge,
+    upperFlights: flights,
+    upperLandings: landings,
   };
 }
 
-function buildDoglegInside(rect, runNS, entrySide, attachSide = 'south') {
+function buildDoglegInside(rect, runNS, entrySide, attachSide = 'south', opts = {}) {
   const { floorToFloorHeight, preferredRisers, railGapFt } = STAIR_CONFIG;
   const risers = preferredRisers;
   const halfRisers = Math.ceil(risers / 2); // 8 risers per flight
@@ -249,48 +267,30 @@ function buildDoglegInside(rect, runNS, entrySide, attachSide = 'south') {
   const riserInches = roundFt((floorToFloorHeight * 12) / risers, 2);
 
   if (runNS) {
-    // Flights run North↔South inside the external enclosure.
+    // East / West external stairs: flights run North↔South inside the external enclosure.
+    // Flight 1 (road side) descends South to South mid-landing; Flight 2 (house side) ascends North
+    // stopping cleanly before the North top flat landing (`topLandH`) so Step 16 exits directly onto
+    // Front Open Terrace (`G`/`G+1`) or shared `F1`/`F2` flat landing (`G+2`) with ZERO overlap!
     const gap = clamp(railGapFt, 0.35, Math.max(0.35, rect.w - 6.0));
     const flightW = roundFt(clamp((rect.w - gap) / 2, 3.0, 4.75), 2);
     const totalFlightsW = 2 * flightW + gap;
     const xStart = roundFt(rect.x + (rect.w - totalFlightsW) / 2, 3);
-    const landingDepth = roundFt(clamp(Math.min(flightW, 3.25), 2.75, rect.h - 5.25), 2);
-    const flightLen = roundFt(rect.h - landingDepth, 3);
-    const treadInches = roundFt((flightLen / treadsPerFlight) * 12, 2);
+    const topLandH = roundFt(clamp(rect.h * 0.26, 2.70, 3.0), 2);
+    const landingDepth = roundFt(clamp(Math.min(flightW, 3.0), 2.45, Math.max(2.45, rect.h - topLandH - 4.8)), 2);
+    const flightLen2 = roundFt(rect.h - topLandH - landingDepth, 3);
+    const tiers = opts.tiers ?? 1;
+    const flightLen1 = tiers >= 2 ? flightLen2 : roundFt(rect.h - landingDepth, 3);
+    const f1Y = tiers >= 2 ? roundFt(rect.y + topLandH, 3) : rect.y;
+    const f2Y = roundFt(rect.y + topLandH, 3);
+    const treadInches = roundFt((flightLen2 / treadsPerFlight) * 12, 2);
 
-    const leftFlightRect = { x: xStart, y: rect.y, w: flightW, h: flightLen };
-    const rightFlightRect = { x: roundFt(xStart + flightW + gap, 3), y: rect.y, w: flightW, h: flightLen };
+    const leftFlightRect = { x: xStart, y: f1Y, w: flightW, h: flightLen1 };
+    const rightFlightRect = { x: roundFt(xStart + flightW + gap, 3), y: f2Y, w: flightW, h: flightLen2 };
+    const landing = { x: xStart, y: roundFt(rect.y + rect.h - landingDepth, 3), w: roundFt(totalFlightsW, 3), h: landingDepth };
 
-    // SOUTH-FACING: house wall is at rect.y (North), OPEN ROAD is at rect.y + rect.h (South)!
-    // Place mid-landing against house wall (rect.y) so Step 1 ALWAYS starts at the OPEN SOUTH ROAD edge!
-    if (attachSide === 'south') {
-      const f1Rect = { x: xStart, y: roundFt(rect.y + landingDepth, 3), w: flightW, h: flightLen };
-      const f2Rect = { x: roundFt(xStart + flightW + gap, 3), y: roundFt(rect.y + landingDepth, 3), w: flightW, h: flightLen };
-      const landing = { x: xStart, y: rect.y, w: roundFt(totalFlightsW, 3), h: landingDepth };
-      return {
-        stairType: 'dogleg',
-        risers,
-        riserInches,
-        treadInches,
-        flightWidthFt: flightW,
-        principalAscentDir: 'south',
-        isSouthAscent: true,
-        entryEdge: { side: 'south', orientation: 'h', start: f1Rect.x, end: roundFt(f1Rect.x + flightW, 3), wallPos: roundFt(rect.y + rect.h + 0.5, 3) },
-        flights: [
-          { id: 'flight_1', rect: f1Rect, treads: treadsPerFlight, direction: 'north', startStep: 1, endStep: halfRisers },
-          { id: 'flight_2', rect: f2Rect, treads: treadsPerFlight, direction: 'south', startStep: halfRisers + 1, endStep: risers },
-        ],
-        landings: [landing],
-        headroomOk: true,
-        entrySide,
-        proportionsOk: flightW >= 2.9 && treadInches >= 8.2 && riserInches <= 8.0,
-      };
-    }
-
-    // EAST-FACING: road edge is East (rightFlightRect), house wall is West (leftFlightRect)!
-    // Start Step 1 on the OUTER road-facing flight ascending geographic SOUTH (+y)!
     if (attachSide === 'east') {
-      const landing = { x: xStart, y: roundFt(rect.y + flightLen, 3), w: roundFt(totalFlightsW, 3), h: landingDepth };
+      const f1Rect = { x: roundFt(xStart + flightW + gap, 3), y: f1Y, w: flightW, h: flightLen1 };
+      const f2Rect = { x: xStart, y: f2Y, w: flightW, h: flightLen2 };
       return {
         stairType: 'dogleg',
         risers,
@@ -299,10 +299,12 @@ function buildDoglegInside(rect, runNS, entrySide, attachSide = 'south') {
         flightWidthFt: flightW,
         principalAscentDir: 'south',
         isSouthAscent: true,
-        entryEdge: { side: 'north', orientation: 'h', start: rightFlightRect.x, end: roundFt(rightFlightRect.x + flightW, 3), wallPos: roundFt(rect.y - 0.5, 3) },
+        _topLandH: topLandH,
+        _gap: gap,
+        entryEdge: { side: 'north', orientation: 'h', start: f1Rect.x, end: roundFt(f1Rect.x + flightW, 3), wallPos: roundFt(rect.y - 0.5, 3) },
         flights: [
-          { id: 'flight_1', rect: rightFlightRect, treads: treadsPerFlight, direction: 'south', startStep: 1, endStep: halfRisers },
-          { id: 'flight_2', rect: leftFlightRect, treads: treadsPerFlight, direction: 'north', startStep: halfRisers + 1, endStep: risers },
+          { id: 'flight_1', rect: f1Rect, treads: treadsPerFlight, direction: 'south', startStep: 1, endStep: halfRisers },
+          { id: 'flight_2', rect: f2Rect, treads: treadsPerFlight, direction: 'north', startStep: halfRisers + 1, endStep: risers },
         ],
         landings: [landing],
         headroomOk: true,
@@ -311,9 +313,7 @@ function buildDoglegInside(rect, runNS, entrySide, attachSide = 'south') {
       };
     }
 
-    // NORTH-FACING (road at rect.y, house wall at rect.y + rect.h) & WEST-FACING (road at xStart):
-    // Landing against South (house wall for North-facing), Step 1 starts at OPEN North/road edge ascending SOUTH (+y)!
-    const landing = { x: xStart, y: roundFt(rect.y + flightLen, 3), w: roundFt(totalFlightsW, 3), h: landingDepth };
+    // West-facing (or fallback): Flight 1 on West (road), Flight 2 on East (house).
     return {
       stairType: 'dogleg',
       risers,
@@ -322,6 +322,8 @@ function buildDoglegInside(rect, runNS, entrySide, attachSide = 'south') {
       flightWidthFt: flightW,
       principalAscentDir: 'south',
       isSouthAscent: true,
+      _topLandH: topLandH,
+      _gap: gap,
       entryEdge: { side: 'north', orientation: 'h', start: leftFlightRect.x, end: roundFt(leftFlightRect.x + flightW, 3), wallPos: roundFt(rect.y - 0.5, 3) },
       flights: [
         { id: 'flight_1', rect: leftFlightRect, treads: treadsPerFlight, direction: 'south', startStep: 1, endStep: halfRisers },
@@ -334,18 +336,34 @@ function buildDoglegInside(rect, runNS, entrySide, attachSide = 'south') {
     };
   }
 
-  // Flights run East↔West inside 11–13 × 8–9.25 ft box (honest orientation logged)
+  // North & South external stairs: flights run East↔West inside 11–13 × 7.5–10 ft box.
+  // Flight 1 sits along the outer ROAD edge moving away from Front Open Terrace;
+  // Flight 2 sits along the inner HOUSE edge returning directly into `ul` on the terrace-adjacent side!
+  const terraceOnEast = opts.terraceOnEast !== undefined ? opts.terraceOnEast : true;
+  const ulW = roundFt(clamp(rect.w * 0.27, 2.75, 3.0), 2);
+  const ulX = terraceOnEast ? roundFt(rect.x + rect.w - ulW, 3) : rect.x;
+  const remW = roundFt(rect.w - ulW, 3);
   const gap = clamp(railGapFt, 0.3, Math.max(0.3, rect.h - 6.0));
-  const flightW = roundFt(clamp((rect.h - gap) / 2, 3.0, 4.25), 2);
-  const totalFlightsH = 2 * flightW + gap;
+  const flightW = Math.floor(((rect.h - gap) / 2) * 1000) / 1000;
+  const totalFlightsH = roundFt(2 * flightW + gap, 3);
   const yStart = roundFt(rect.y + (rect.h - totalFlightsH) / 2, 3);
-  const landingDepth = roundFt(clamp(Math.min(flightW, 3.5), 3.0, rect.w - 5.5), 2);
-  const flightLen = roundFt(rect.w - landingDepth, 3);
+  const landingDepth = roundFt(clamp(Math.min(flightW, 2.75), 2.25, Math.max(2.25, remW - 4.75)), 2);
+  const flightLen = roundFt(remW - landingDepth, 3);
   const treadInches = roundFt((flightLen / treadsPerFlight) * 12, 2);
 
-  const f1Rect = { x: rect.x, y: yStart, w: flightLen, h: flightW };
-  const f2Rect = { x: rect.x, y: roundFt(yStart + flightW + gap, 3), w: flightLen, h: flightW };
-  const landing = { x: roundFt(rect.x + flightLen, 3), y: yStart, w: landingDepth, h: roundFt(totalFlightsH, 3) };
+  const fX = terraceOnEast ? roundFt(rect.x + landingDepth, 3) : roundFt(rect.x + ulW, 3);
+  const yNorthFlight = yStart;
+  const ySouthFlight = roundFt(yStart + flightW + gap, 3);
+  const f1Y = attachSide === 'south' ? ySouthFlight : yNorthFlight;
+  const f2Y = attachSide === 'south' ? yNorthFlight : ySouthFlight;
+  const f1Rect = { x: fX, y: f1Y, w: flightLen, h: flightW };
+  const f2Rect = { x: fX, y: f2Y, w: flightLen, h: flightW };
+  const landing = terraceOnEast
+    ? { x: rect.x, y: yStart, w: landingDepth, h: totalFlightsH }
+    : { x: roundFt(rect.x + ulW + flightLen, 3), y: yStart, w: landingDepth, h: totalFlightsH };
+  const f1Dir = terraceOnEast ? 'west' : 'east';
+  const f2Dir = terraceOnEast ? 'east' : 'west';
+  const roadWallPos = attachSide === 'north' ? roundFt(rect.y - 0.5, 3) : roundFt(rect.y + rect.h + 0.5, 3);
 
   return {
     stairType: 'dogleg',
@@ -353,11 +371,12 @@ function buildDoglegInside(rect, runNS, entrySide, attachSide = 'south') {
     riserInches,
     treadInches,
     flightWidthFt: flightW,
-    principalAscentDir: 'east',
+    principalAscentDir: f1Dir,
     isSouthAscent: false,
+    entryEdge: { side: attachSide === 'north' ? 'north' : 'south', orientation: 'h', start: ulX, end: roundFt(ulX + ulW, 3), wallPos: roadWallPos },
     flights: [
-      { id: 'flight_1', rect: f1Rect, treads: treadsPerFlight, direction: 'east', startStep: 1, endStep: halfRisers },
-      { id: 'flight_2', rect: f2Rect, treads: treadsPerFlight, direction: 'west', startStep: halfRisers + 1, endStep: risers },
+      { id: 'flight_1', rect: f1Rect, treads: treadsPerFlight, direction: f1Dir, startStep: 1, endStep: halfRisers },
+      { id: 'flight_2', rect: f2Rect, treads: treadsPerFlight, direction: f2Dir, startStep: halfRisers + 1, endStep: risers },
     ],
     landings: [landing],
     headroomOk: true,
@@ -489,8 +508,11 @@ export function validateExternalStaircase(extStair, plotGeom, parking, mainEntra
         message: 'Upper-floor staircase flat landing does not align cleanly inside the stair enclosure along the house wall.',
       });
     }
-    const uFlights = extStair.stairInfo?.upperFlights || [];
-    for (const fl of uFlights) {
+    const allFlights = [
+      ...(extStair.stairInfo?.flights || []),
+      ...(extStair.stairInfo?.upperFlights || []),
+    ];
+    for (const fl of allFlights) {
       const fr = fl.rect;
       const fInside = fr.x >= inn.x - 0.05 && fr.y >= inn.y - 0.05
         && fr.x + fr.w <= inn.x + inn.w + 0.05 && fr.y + fr.h <= inn.y + inn.h + 0.05;
@@ -501,8 +523,11 @@ export function validateExternalStaircase(extStair, plotGeom, parking, mainEntra
         });
       }
     }
-    const uLandings = extStair.stairInfo?.upperLandings || [];
-    for (const ml of uLandings) {
+    const allLandings = [
+      ...(extStair.stairInfo?.landings || []),
+      ...(extStair.stairInfo?.upperLandings || []),
+    ];
+    for (const ml of allLandings) {
       if (rectsOverlapArea(ul, ml) > 0.02) {
         issues.push({
           code: 'EXT_STAIR_UPPER_LANDING_OVERLAPS_FLIGHT',

@@ -6,7 +6,7 @@
  */
 
 import { PARKING_CONFIG } from './config/floorBhkConfig.js';
-import { uvToWorldRect } from './directionMapper.js';
+import { uvToWorldRect, worldToUvRect } from './directionMapper.js';
 import { roundFt, rectsOverlapArea, EPS } from './config/units.js';
 
 /**
@@ -14,7 +14,7 @@ import { roundFt, rectsOverlapArea, EPS } from './config/units.js';
  * Returns { ok, layout?, reason? }.
  *
  * @param {object} plotGeom Built by buildPlotGeometry
- * @param {string} parkingType 'bike' | 'single_car' | 'two_car'
+ * @param {string} parkingType 'bike' | 'single_car'
  * @param {string} [preferSide='u0'] 'u0' | 'u1' | 'auto' — side of frontage for parking bay
  * @param {number} [entranceCenterU] Optional frontage u-coordinate of main entrance door
  */
@@ -113,17 +113,14 @@ export function buildParkingLayout(plotGeom, parkingType, preferSide = 'u0', ent
       const entPenalty = (o) => {
         const ov = Math.max(0, Math.min(o.u + o.w, entHi) - Math.max(o.u, entLo));
         // If bay spans past entrance, check whether compacting/shifting vehicles inside o can clear entLo..entHi
-        const freeW = o.w - (parkingType === 'two_car' ? 2 * spec.vehicleWidth : parkingType === 'single_car' ? spec.vehicleWidth : 5.6);
+        const freeW = o.w - (parkingType === 'single_car' ? spec.vehicleWidth : 5.6);
         const shiftPad = Math.max(0.8, freeW - 2.05);
         const canShiftClear = (
           (entranceCenterU < o.u + o.w / 2 && o.u + shiftPad >= entHi) ||
           (entranceCenterU >= o.u + o.w / 2 && o.u + o.w - shiftPad <= entLo)
         );
-        const canSplitClear = parkingType === 'two_car'
-          && o.u + 0.55 + spec.vehicleWidth <= entLo
-          && o.u + o.w - 0.55 - spec.vehicleWidth >= entHi;
         if (ov <= 0.05) return 0;
-        return (canShiftClear || canSplitClear) ? 1 + ov * 0.1 : 100 + ov * 10;
+        return canShiftClear ? 1 + ov * 0.1 : 100 + ov * 10;
       };
       opts.sort((a, b) => entPenalty(a) - entPenalty(b) || b.w - a.w);
     } else {
@@ -169,7 +166,23 @@ export function buildParkingLayout(plotGeom, parkingType, preferSide = 'u0', ent
     };
   }
 
-  // Place individual vehicle footprints inside bay, shifting away from main entrance when needed
+  // Place individual vehicle footprints inside bay, avoiding porch columns and main entrance
+  const columnsUv = (plotGeom.frontCeilingSlab?.columns || []).map((c) =>
+    c.uv || worldToUvRect(c, plotWidth, plotLength, facing)
+  );
+  const colOverlapArea1D = (u0, u1, v0, v1, includeDriveway = true) => {
+    if (columnsUv.length === 0) return 0;
+    const checkV0 = includeDriveway ? 0 : Math.max(0, v0 - 0.1);
+    const checkV1 = v1 + 0.1;
+    let ov = 0;
+    for (const c of columnsUv) {
+      const ou = Math.min(u1 + 0.1, c.u + c.du) - Math.max(u0 - 0.1, c.u);
+      const ovV = Math.min(checkV1, c.v + c.dv) - Math.max(checkV0, c.v);
+      if (ou > 0.01 && ovV > 0.01) ov += ou * ovV;
+    }
+    return ov;
+  };
+
   const entLo = entranceCenterU !== null ? entranceCenterU - 2.05 : null;
   const entHi = entranceCenterU !== null ? entranceCenterU + 2.05 : null;
   const entOverlap1D = (u0, u1) => (entLo === null ? 0 : Math.max(0, Math.min(u1, entHi) - Math.max(u0, entLo)));
@@ -179,30 +192,54 @@ export function buildParkingLayout(plotGeom, parkingType, preferSide = 'u0', ent
     const bikeLen = spec.vehicleLength; // 6.5 ft
     const bikeWid = spec.vehicleWidth;  // 2.3 ft
     if (bayUv.dv >= bikeLen + 0.5) {
-      // Park perpendicularly side-by-side; shift away from main entrance if needed
+      // Park perpendicularly side-by-side; avoid columns & shift away from main entrance if needed
       const gap = 1.0;
       const pairW = 2 * bikeWid + gap;
       const centerStart = bayUv.u + Math.max(0.5, (bayUv.du - pairW) / 2);
       const minStart = bayUv.u + 0.4;
       const maxStart = Math.max(minStart, bayUv.u + bayUv.du - pairW - 0.4);
+      const vBike = bayUv.v + 0.4;
       const candidates = [centerStart, minStart, maxStart];
-      candidates.sort((a, b) => entOverlap1D(a, a + pairW) - entOverlap1D(b, b + pairW));
+      for (const c of columnsUv) {
+        for (const shift of [c.u + c.du + 0.15, c.u - pairW - 0.15]) {
+          if (shift >= bayUv.u + 0.25 && shift + pairW <= bayUv.u + bayUv.du - 0.25) candidates.push(shift);
+        }
+      }
+      candidates.sort((a, b) =>
+        (colOverlapArea1D(a, a + pairW, vBike, vBike + bikeLen) - colOverlapArea1D(b, b + pairW, vBike, vBike + bikeLen))
+        || (entOverlap1D(a, a + pairW) - entOverlap1D(b, b + pairW))
+      );
       const startU = candidates[0];
-      vehiclesUv.push({ kind: 'bike', u: roundFt(startU, 3), v: bayUv.v + 0.4, du: bikeWid, dv: bikeLen });
-      vehiclesUv.push({ kind: 'bike', u: roundFt(startU + bikeWid + gap, 3), v: bayUv.v + 0.4, du: bikeWid, dv: bikeLen });
+      vehiclesUv.push({ kind: 'bike', u: roundFt(startU, 3), v: vBike, du: bikeWid, dv: bikeLen });
+      vehiclesUv.push({ kind: 'bike', u: roundFt(startU + bikeWid + gap, 3), v: vBike, du: bikeWid, dv: bikeLen });
     } else {
-      // Park parallel to compound wall inside 4.5–6 ft shallow front strip; shift slightly toward
-      // the outer edge away from entranceCenterU so bikes don't clip tight main-door approaches.
+      // Park parallel to compound wall inside 4.5–6 ft shallow front strip; avoid columns & entrance
       const shiftRight = entranceCenterU !== null && entranceCenterU < bayUv.u + bayUv.du / 2;
-      const startU = shiftRight
-        ? bayUv.u + Math.max(0.5, bayUv.du - bikeLen - 0.5)
-        : bayUv.u + 0.5;
-      vehiclesUv.push({ kind: 'bike', u: roundFt(startU, 3), v: bayUv.v + 0.5, du: bikeLen, dv: bikeWid });
-      if (bayUv.dv >= 2 * bikeWid + 0.8) {
+      const leftStart = bayUv.u + 0.5;
+      const rightStart = bayUv.u + Math.max(0.5, bayUv.du - bikeLen - 0.5);
+      const vPar = bayUv.v + 0.5;
+      const parChoices = shiftRight ? [rightStart, leftStart] : [leftStart, rightStart];
+      for (const c of columnsUv) {
+        for (const shift of [c.u + c.du + 0.15, c.u - bikeLen - 0.15]) {
+          if (shift >= bayUv.u + 0.25 && shift + bikeLen <= bayUv.u + bayUv.du - 0.25) parChoices.push(shift);
+        }
+      }
+      parChoices.sort((a, b) =>
+        (colOverlapArea1D(a, a + bikeLen, vPar, vPar + bikeWid, false) - colOverlapArea1D(b, b + bikeLen, vPar, vPar + bikeWid, false))
+        || (entOverlap1D(a, a + bikeLen) - entOverlap1D(b, b + bikeLen))
+      );
+      const startU = parChoices[0];
+      vehiclesUv.push({ kind: 'bike', u: roundFt(startU, 3), v: vPar, du: bikeLen, dv: bikeWid });
+      if (bayUv.dv >= 2 * bikeWid + 0.8 && colOverlapArea1D(startU, startU + bikeLen, bayUv.v + bikeWid + 1.0, bayUv.v + 2 * bikeWid + 1.0, false) <= 0.01) {
         vehiclesUv.push({ kind: 'bike', u: roundFt(startU, 3), v: bayUv.v + bikeWid + 1.0, du: bikeLen, dv: bikeWid });
       } else if (bayUv.du >= 2 * bikeLen + 1.5) {
-        vehiclesUv.push({ kind: 'bike', u: roundFt(bayUv.u + 0.5, 3), v: bayUv.v + 0.75, du: bikeLen, dv: bikeWid });
-        vehiclesUv.push({ kind: 'bike', u: roundFt(bayUv.u + bikeLen + 1.25, 3), v: bayUv.v + 0.75, du: bikeLen, dv: bikeWid });
+        const b1U = roundFt(bayUv.u + 0.5, 3);
+        const b2U = roundFt(bayUv.u + bikeLen + 1.25, 3);
+        if (colOverlapArea1D(b2U, b2U + bikeLen, bayUv.v + 0.75, bayUv.v + 0.75 + bikeWid, false) <= 0.01) {
+          vehiclesUv.pop();
+          vehiclesUv.push({ kind: 'bike', u: b1U, v: bayUv.v + 0.75, du: bikeLen, dv: bikeWid });
+          vehiclesUv.push({ kind: 'bike', u: b2U, v: bayUv.v + 0.75, du: bikeLen, dv: bikeWid });
+        }
       }
     }
   } else if (parkingType === 'single_car') {
@@ -211,11 +248,29 @@ export function buildParkingLayout(plotGeom, parkingType, preferSide = 'u0', ent
     const leftU = bayUv.u + minPad;
     const rightU = bayUv.u + bayUv.du - spec.vehicleWidth - minPad;
     const carV = bayUv.v + Math.max(0.5, (bayUv.dv - spec.vehicleLength) / 2);
+    const choices = [centerU, leftU, rightU];
+    for (const c of columnsUv) {
+      for (const shift of [c.u + c.du + 0.15, c.u - spec.vehicleWidth - 0.15]) {
+        if (shift >= bayUv.u + 0.25 && shift + spec.vehicleWidth <= bayUv.u + bayUv.du - 0.25) {
+          choices.push(shift);
+        }
+      }
+    }
+    const needSearch = columnsUv.length > 0
+      || (entranceCenterU !== null && entOverlap1D(centerU, centerU + spec.vehicleWidth) > 0.05);
     let carU = centerU;
-    if (entranceCenterU !== null && entOverlap1D(centerU, centerU + spec.vehicleWidth) > 0.05) {
-      const choices = [centerU, leftU, rightU];
-      choices.sort((a, b) => entOverlap1D(a, a + spec.vehicleWidth) - entOverlap1D(b, b + spec.vehicleWidth)
-        || Math.abs((b + spec.vehicleWidth / 2) - entranceCenterU) - Math.abs((a + spec.vehicleWidth / 2) - entranceCenterU));
+    if (needSearch) {
+      choices.sort((a, b) => {
+        const colDiff = colOverlapArea1D(a, a + spec.vehicleWidth, carV, carV + spec.vehicleLength)
+          - colOverlapArea1D(b, b + spec.vehicleWidth, carV, carV + spec.vehicleLength);
+        if (Math.abs(colDiff) > 0.01) return colDiff;
+        const entDiff = entOverlap1D(a, a + spec.vehicleWidth) - entOverlap1D(b, b + spec.vehicleWidth);
+        if (Math.abs(entDiff) > 0.05) return entDiff;
+        if (entranceCenterU !== null) {
+          return Math.abs((b + spec.vehicleWidth / 2) - entranceCenterU) - Math.abs((a + spec.vehicleWidth / 2) - entranceCenterU);
+        }
+        return 0;
+      });
       carU = choices[0];
     }
     vehiclesUv.push({
@@ -223,68 +278,6 @@ export function buildParkingLayout(plotGeom, parkingType, preferSide = 'u0', ent
       u: roundFt(carU, 3),
       v: roundFt(carV, 3),
       du: spec.vehicleWidth,
-      dv: spec.vehicleLength,
-    });
-  } else if (parkingType === 'two_car') {
-    // Strictly side-by-side so each car enters/exits independently (§11.3, §11.7)
-    const carW = spec.vehicleWidth;
-    const totalCarsW = 2 * carW;
-    const freeW = bayUv.du - totalCarsW;
-    if (freeW < 3.5) {
-      // Need door-opening clearance between & around both vehicles
-      return {
-        ok: false,
-        reason: `Two-car bay (${roundFt(bayUv.du, 2)} ft) lacks door-opening clearance for two ${carW} ft wide cars.`,
-      };
-    }
-    const sideGap = freeW / 3;
-    let c0U = bayUv.u + sideGap;
-    let c1U = bayUv.u + sideGap * 2 + carW;
-    if (entranceCenterU !== null) {
-      const c0Ov = entOverlap1D(c0U, c0U + carW);
-      const c1Ov = entOverlap1D(c1U, c1U + carW);
-      if (c0Ov > 0.05 || c1Ov > 0.05) {
-        const makeShifted = (edgeCap, midCap) => {
-          const edgeGap = Math.min(sideGap, edgeCap);
-          const midGap = Math.min(midCap, Math.max(Math.min(1.4, midCap), (freeW - edgeGap) * 0.35));
-          const shiftRightC1 = bayUv.u + bayUv.du - edgeGap - carW;
-          const shiftRightC0 = shiftRightC1 - midGap - carW;
-          const shiftLeftC0 = bayUv.u + edgeGap;
-          const shiftLeftC1 = shiftLeftC0 + carW + midGap;
-          return [
-            [shiftRightC0, shiftRightC1],
-            [shiftLeftC0, shiftLeftC1],
-          ];
-        };
-        const splitMargin = Math.min(sideGap, 0.85);
-        const layouts = [
-          [c0U, c1U],
-          ...makeShifted(0.9, 1.65),
-          ...makeShifted(0.65, 1.4),
-          [bayUv.u + splitMargin, bayUv.u + bayUv.du - splitMargin - carW],
-          [bayUv.u + 0.55, bayUv.u + bayUv.du - 0.55 - carW],
-        ].filter(([a, b]) => a >= bayUv.u + 0.3 - 1e-4 && b + carW <= bayUv.u + bayUv.du - 0.3 + 1e-4 && b - (a + carW) >= 1.35);
-        layouts.sort((a, b) => {
-          const ovA = entOverlap1D(a[0], a[0] + carW) + entOverlap1D(a[1], a[1] + carW);
-          const ovB = entOverlap1D(b[0], b[0] + carW) + entOverlap1D(b[1], b[1] + carW);
-          return ovA - ovB;
-        });
-        if (layouts.length > 0) [c0U, c1U] = layouts[0];
-      }
-    }
-    const carV = bayUv.v + Math.max(0.5, (bayUv.dv - spec.vehicleLength) / 2);
-    vehiclesUv.push({
-      kind: 'car',
-      u: roundFt(c0U, 3),
-      v: roundFt(carV, 3),
-      du: carW,
-      dv: spec.vehicleLength,
-    });
-    vehiclesUv.push({
-      kind: 'car',
-      u: roundFt(c1U, 3),
-      v: roundFt(carV, 3),
-      du: carW,
       dv: spec.vehicleLength,
     });
   }
@@ -300,33 +293,32 @@ export function buildParkingLayout(plotGeom, parkingType, preferSide = 'u0', ent
   if ((plotWidth - wallMargin) - rightStart >= spec.pedestrianMinWidth - 0.05) {
     freeSpans.push({ u0: rightStart, u1: plotWidth - wallMargin });
   }
-  if (parkingType === 'two_car' && vehiclesUv.length === 2) {
-    const midGap = vehiclesUv[1].u - (vehiclesUv[0].u + vehiclesUv[0].du);
-    if (midGap >= spec.pedestrianMinWidth + 0.45) {
-      freeSpans.push({
-        u0: vehiclesUv[0].u + vehiclesUv[0].du + 0.25,
-        u1: vehiclesUv[1].u - 0.25,
-      });
+  // Subtract avoidRectUv (external front stair) and porch columns so pedestrian path stays unobstructed
+  const subtractSpanObs = (spans, obsList) => {
+    let cur = spans;
+    for (const obs of obsList) {
+      const next = [];
+      for (const sp of cur) {
+        if (obs.u + obs.du <= sp.u0 + 0.05 || obs.u >= sp.u1 - 0.05) {
+          next.push(sp);
+        } else {
+          if (obs.u > sp.u0 + 0.1) next.push({ u0: sp.u0, u1: roundFt(obs.u, 3) });
+          if (obs.u + obs.du < sp.u1 - 0.1) next.push({ u0: roundFt(obs.u + obs.du, 3), u1: sp.u1 });
+        }
+      }
+      cur = next;
+    }
+    return cur;
+  };
+  const pedObstacles = [];
+  if (avoidRectUv && avoidRectUv.v < frontDepth - 0.2) pedObstacles.push(avoidRectUv);
+  for (const c of columnsUv) {
+    if (c.v < frontDepth - 0.2) {
+      pedObstacles.push({ u: c.u - 0.05, du: c.du + 0.1 });
     }
   }
-  // Subtract avoidRectUv (external front stair) footprint if it sits in the front yard
-  const clearSpans = [];
-  for (const sp of freeSpans) {
-    if (avoidRectUv && avoidRectUv.v < frontDepth - 0.2) {
-      if (avoidRectUv.u > sp.u0 + 0.1 && avoidRectUv.u < sp.u1) {
-        clearSpans.push({ u0: sp.u0, u1: avoidRectUv.u });
-      }
-      if (avoidRectUv.u + avoidRectUv.du > sp.u0 && avoidRectUv.u + avoidRectUv.du < sp.u1 - 0.1) {
-        clearSpans.push({ u0: avoidRectUv.u + avoidRectUv.du, u1: sp.u1 });
-      }
-      if (avoidRectUv.u + avoidRectUv.du <= sp.u0 + 0.1 || avoidRectUv.u >= sp.u1 - 0.1) {
-        clearSpans.push(sp);
-      }
-    } else {
-      clearSpans.push(sp);
-    }
-  }
-  const usablePed = (clearSpans.length > 0 ? clearSpans : freeSpans)
+  const clearSpans = subtractSpanObs(freeSpans, pedObstacles);
+  const usablePed = clearSpans
     .filter((sp) => (sp.u1 - sp.u0) >= spec.pedestrianMinWidth - 0.05);
   usablePed.sort((a, b) => {
     if (entranceCenterU !== null) {
@@ -351,7 +343,7 @@ export function buildParkingLayout(plotGeom, parkingType, preferSide = 'u0', ent
     };
   }
 
-  // Main gate position along road boundary (v = 0)
+  // Main gate position along road boundary (v = 0), framing actual parked vehicles cleanly
   const bayRect = uvToWorldRect(bayUv.u, bayUv.v, bayUv.du, bayUv.dv, plotWidth, plotLength, facing);
   const vehicles = vehiclesUv.map((v) => ({
     kind: v.kind,
@@ -361,7 +353,16 @@ export function buildParkingLayout(plotGeom, parkingType, preferSide = 'u0', ent
     ? uvToWorldRect(pedPathUv.u, pedPathUv.v, pedPathUv.du, pedPathUv.dv, plotWidth, plotLength, facing)
     : null;
 
-  const gateUv = { u: bayUv.u, v: 0, du: Math.min(bayUv.du, parkingType === 'two_car' ? 18 : parkingType === 'single_car' ? 10 : 8), dv: 0.5 };
+  const baseGateW = parkingType === 'single_car' ? 10 : 8;
+  let gateU = bayUv.u;
+  let gateDu = Math.min(bayUv.du, baseGateW);
+  if (vehiclesUv.length > 0) {
+    const vMinU = Math.min(...vehiclesUv.map((v) => v.u));
+    const vMaxU = Math.max(...vehiclesUv.map((v) => v.u + v.du));
+    gateDu = Math.min(bayUv.du, Math.max(gateDu, roundFt(vMaxU - vMinU + 0.5, 3)));
+    gateU = Math.max(bayUv.u, Math.min(bayUv.u + bayUv.du - gateDu, roundFt((vMinU + vMaxU - gateDu) / 2, 3)));
+  }
+  const gateUv = { u: roundFt(gateU, 3), v: 0, du: roundFt(gateDu, 3), dv: 0.5 };
   const gateRect = uvToWorldRect(gateUv.u, gateUv.v, gateUv.du, gateUv.dv, plotWidth, plotLength, facing);
 
   const pedGateUv = pedPathUv ? { u: pedPathUv.u, v: 0, du: Math.min(pedPathUv.du, 4.0), dv: 0.5 } : null;
@@ -426,11 +427,6 @@ export function validateParkingLayout(parking, plotGeom, mainEntranceDoor) {
     });
   }
 
-  // Vehicle count check
-  if (parking.type === 'two_car' && parking.vehicles.length < 2) {
-    issues.push({ code: 'TWO_CAR_FIT_FAILED', message: 'Two-car porch does not fit two vehicles with door clearance.' });
-  }
-
   // Main entrance door must NOT be directly blocked by a parked vehicle
   if (mainEntranceDoor) {
     const swing = mainEntranceDoor.exteriorApproachRect || mainEntranceDoor.swingRect;
@@ -443,6 +439,60 @@ export function validateParkingLayout(parking, plotGeom, mainEntranceDoor) {
           });
           break;
         }
+      }
+    }
+  }
+
+  // Porch ceiling columns must NOT collide with vehicles, driveways, pedestrian gate/walkway, or main entrance
+  const slabCols = plotGeom.frontCeilingSlab?.columns || [];
+  const { plotWidth, plotLength, facing, setbacks } = plotGeom;
+  for (const col of slabCols) {
+    const cUv = col.uv || worldToUvRect(col, plotWidth, plotLength, facing);
+    for (const v of parking.vehicles || []) {
+      if (rectsOverlapArea(col, v) > 0.02) {
+        issues.push({
+          code: 'PARKING_COLUMN_COLLISION',
+          message: `Porch column ${col.id || ''} collides with a parked vehicle.`,
+        });
+        break;
+      }
+      const vUv = worldToUvRect(v, plotWidth, plotLength, facing);
+      const isPerp = parking.type !== 'bike' || vUv.dv > vUv.du + 0.5;
+      if (isPerp) {
+        const ovU = Math.min(cUv.u + cUv.du, vUv.u + vUv.du) - Math.max(cUv.u, vUv.u);
+        if (ovU > 0.02 && cUv.v < vUv.v + vUv.dv) {
+          issues.push({
+            code: 'PARKING_COLUMN_COLLISION',
+            message: `Porch column ${col.id || ''} blocks a vehicle driveway lane.`,
+          });
+          break;
+        }
+      }
+    }
+    if (parking.pedestrianPath && rectsOverlapArea(col, parking.pedestrianPath) > 0.05) {
+      issues.push({
+        code: 'PARKING_COLUMN_COLLISION',
+        message: `Porch column ${col.id || ''} collides with the pedestrian entry path.`,
+      });
+    }
+    if (parking.pedGateRect) {
+      const pgUv = worldToUvRect(parking.pedGateRect, plotWidth, plotLength, facing);
+      const ovU = Math.min(cUv.u + cUv.du, pgUv.u + pgUv.du) - Math.max(cUv.u, pgUv.u);
+      if (ovU > 0.02 && cUv.v < setbacks.front) {
+        issues.push({
+          code: 'PARKING_COLUMN_COLLISION',
+          message: `Porch column ${col.id || ''} obstructs the pedestrian gate opening.`,
+        });
+      }
+    }
+    if (mainEntranceDoor) {
+      const app = mainEntranceDoor.exteriorApproachRect;
+      const sw = mainEntranceDoor.swingRect;
+      if ((app && rectsOverlapArea(col, app) > 0.02) || (sw && rectsOverlapArea(col, sw) > 0.02)) {
+        issues.push({
+          code: 'ENTRANCE_COLUMN_COLLISION',
+          message: `Porch column ${col.id || ''} obstructs the main entrance approach/swing.`,
+        });
       }
     }
   }
