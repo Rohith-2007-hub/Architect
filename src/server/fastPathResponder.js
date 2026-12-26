@@ -17,22 +17,32 @@ const ROOM_LIST_QUERY_RE =
 const VIEW_3D_HOWTO_RE =
   /^(?:how\s+(?:do\s+i|to|can\s+i)\s+(?:explore|view|open|use)\s+(?:rooms?\s+in\s+|my\s+house\s+in\s+)?3\s*d(?:\s+studio|\s+view)?)[?.\s]*$/i;
 
+import { formatLength } from '../engine/config/units.js';
+
+function formatArea(areaSqFt, unit = 'ft') {
+  if (!Number.isFinite(areaSqFt) || areaSqFt <= 0) return '';
+  if (unit === 'm') return `, ${(areaSqFt * 0.092903).toFixed(1)} sq m`;
+  if (unit === 'yd') return `, ${(areaSqFt / 9).toFixed(1)} sq yd`;
+  return `, ${Math.round(areaSqFt)} sq ft`;
+}
+
 function formatDimensionList(planContext) {
   const rooms = planContext.rooms || [];
   if (rooms.length === 0) {
     return 'Generate a floor plan first to view the exact dimensions of every room.';
   }
+  const unit = planContext.input?.unit || 'ft';
   const byFloor = new Map();
   for (const r of rooms) {
     const fl = Number(r.floor) || 0;
     if (!byFloor.has(fl)) byFloor.set(fl, []);
     byFloor.get(fl).push(r);
   }
-  const floorLabel = (fl) => (fl === 0 ? 'Ground Floor' : fl === 1 ? 'First Floor' : `Floor ${fl}`);
+  const floorLabel = (fl) => (fl === 0 ? 'Ground Floor' : fl === 1 ? 'First Floor' : fl === 2 ? 'Second Floor' : `Floor ${fl}`);
   const lines = [];
   if (planContext.input) {
     lines.push(
-      `Here are the exact dimensions for your **${planContext.input.plotWidth}×${planContext.input.plotLength} ${planContext.input.unit} ${planContext.input.facing}-facing ${planContext.input.floors} ${planContext.input.bhk}BHK** plan:`
+      `Here are the exact dimensions for your **${planContext.input.plotWidth}×${planContext.input.plotLength} ${unit} ${planContext.input.facing}-facing ${planContext.input.floors} ${planContext.input.bhk}BHK** plan:`
     );
   } else {
     lines.push('Here are the exact dimensions in your current floor plan:');
@@ -42,21 +52,27 @@ function formatDimensionList(planContext) {
     for (const r of list) {
       const w = r.frontageWidthFt ?? r.wFt;
       const d = r.plotDepthFt ?? r.hFt;
-      const area = r.areaSqFt ? `, ${Math.round(r.areaSqFt)} sq ft` : '';
+      const dims = `${formatLength(w, unit)} × ${formatLength(d, unit)}`;
+      const area = formatArea(r.areaSqFt, unit);
       const zone = r.zone ? ` [${r.zone}]` : '';
-      lines.push(`- **${r.name}**: ${w}' × ${d}'${area}${zone}`);
+      lines.push(`- **${r.name}**: ${dims}${area}${zone}`);
     }
   }
   if (planContext.rearCornerBath) {
     const rb = planContext.rearCornerBath;
-    lines.push(`- **${rb.name} (${rb.corner} Corner)**: ${rb.widthFt}' × ${rb.depthFt}' (${Math.round(rb.areaSqFt || 0)} sq ft)`);
+    lines.push(`- **${rb.name} (${rb.corner} Corner)**: ${formatLength(rb.widthFt, unit)} × ${formatLength(rb.depthFt, unit)}${formatArea(rb.areaSqFt, unit).replace(/^, /, ' (')})`);
   }
   if (planContext.stairInfo) {
     const st = planContext.stairInfo;
-    lines.push(`- **External Staircase**: ${st.stairWidthFt}' × ${st.stairDepthFt}' (${st.attachSide} outer wall, Gap ${st.stairToCompoundGapFt}')`);
+    lines.push(`- **External Staircase**: ${formatLength(st.stairWidthFt, unit)} × ${formatLength(st.stairDepthFt, unit)} (${st.attachSide} outer wall, Gap ${formatLength(st.stairToCompoundGapFt, unit)})`);
   }
   if (planContext.builtUpSqFt) {
-    lines.push(`\nTotal Built-up Area: ~**${Math.round(planContext.builtUpSqFt)} sq ft**.`);
+    const totalArea = unit === 'm'
+      ? `${(planContext.builtUpSqFt * 0.092903).toFixed(1)} sq m`
+      : unit === 'yd'
+        ? `${(planContext.builtUpSqFt / 9).toFixed(1)} sq yd`
+        : `${Math.round(planContext.builtUpSqFt)} sq ft`;
+    lines.push(`\nTotal Built-up Area: ~**${totalArea}**.`);
   }
   return lines.join('\n');
 }

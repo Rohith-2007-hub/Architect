@@ -23,6 +23,7 @@ import {
   safeLogError,
 } from './src/server/securityGuard.js';
 import { AI_TOOL_DECLARATIONS, buildAssistantSystemPrompt, buildAssistantUserPrompt } from './src/server/aiPromptBuilder.js';
+import { buildStubCandidateFromContext } from './src/server/aiResponseValidator.js';
 import { tryFastPathResponse } from './src/server/fastPathResponder.js';
 import { createProviderManager } from './src/server/providerManager.js';
 import {
@@ -52,6 +53,9 @@ function isAllowedStaticPath(urlPath) {
   if (ALLOWED_STATIC_ROOT_FILES.has(urlPath)) return true;
   return ALLOWED_STATIC_PREFIXES.some((pfx) => urlPath.startsWith(pfx));
 }
+
+const EDIT_INTENT_HINT_RE =
+  /\b(change|move|shift|flip|swap|switch|rotate|resize|widen|narrow|shrink|expand|enlarge|bigger|larger|smaller|reduce|increase|decrease|add|remove|delete|attach|detach|setback|rear\s+gap|side\s+gap|ventilat|option\s*[1-4]|door|window|furniture|equaliz|modify|adjust|replace|relocate|ok|yes|confirm)\b/i;
 
 function constantTimeTokenMatch(provided, expected) {
   if (!provided || !expected) return false;
@@ -243,11 +247,7 @@ export function createAppServer({
           };
 
           if (aiRes.data.intent === 'modify_floor_plan') {
-            const stubCandidate = {
-              strategyId: planContext.strategyId,
-              plotGeom: { setbacks: planContext.setbacks || { rear: 4 }, innerRect: { x: 0, y: 0, w: 10, h: 10 } },
-              floors: [{ rooms: (planContext.rooms || []).map((r) => ({ id: r.id, name: r.name, type: r.type })) }],
-            };
+            const stubCandidate = buildStubCandidateFromContext(planContext);
             const evalRes = evaluateModificationProposal({
               currentInput: planContext.input,
               currentCandidate: stubCandidate,
@@ -266,6 +266,11 @@ export function createAppServer({
                 clarification_question: null,
               };
             } else {
+              const reqList = (evalRes.preview.requestedChanges || []).filter(Boolean);
+              const detSummary = reqList.length > 0
+                ? `I can apply these changes once you confirm: ${reqList.join('; ')}. Review the preview below and click Confirm Changes or Cancel.`
+                : 'I can apply the proposed changes shown in the preview below once you click Confirm Changes.';
+              responsePayload.reply = detSummary;
               responsePayload.modifications = evalRes.preview.validatedModifications;
               responsePayload.preview = evalRes.preview;
             }
@@ -275,6 +280,7 @@ export function createAppServer({
 
         const wantStream = Boolean(body?.stream) || String(req.headers.accept || '').includes('text/event-stream');
         const userPrompt = buildAssistantUserPrompt(planContext, classification.cleanMessage, history);
+        const thinkingLevel = EDIT_INTENT_HINT_RE.test(classification.cleanMessage) ? 'medium' : 'low';
 
         if (wantStream) {
           res.writeHead(200, {
@@ -297,9 +303,11 @@ export function createAppServer({
           const aiRes = await providerManager.completeWithFallback({
             systemPrompt,
             userPrompt,
+            userMessage: classification.cleanMessage,
             history,
             planContext,
             tools: AI_TOOL_DECLARATIONS,
+            thinkingLevel,
             onDelta: (chunk) => {
               const safeChunk = scrubSecrets(chunk, secretEnv);
               if (safeChunk) sendEvent('delta', { text: safeChunk });
@@ -329,9 +337,11 @@ export function createAppServer({
             .completeWithFallback({
               systemPrompt,
               userPrompt,
+              userMessage: classification.cleanMessage,
               history,
               planContext,
               tools: AI_TOOL_DECLARATIONS,
+              thinkingLevel,
             })
             .finally(() => {
               duplicateGuard.clearInFlight(dedupeKey);
@@ -382,29 +392,7 @@ export function createAppServer({
           return;
         }
 
-        const stubCandidate = planContext.hasPlan
-          ? {
-              strategyId: planContext.strategyId,
-              plotGeom: {
-                setbacks: planContext.setbacks || { rear: 4 },
-                innerRect: { x: 0, y: 0, w: 10, h: 10 },
-              },
-              floors: [
-                {
-                  rooms: (planContext.rooms || []).map((r) => ({
-                    id: r.id,
-                    name: r.name,
-                    type: r.type,
-                    x: 1,
-                    y: 1,
-                    w: r.wFt || 8,
-                    h: r.hFt || 8,
-                    areaSqFt: r.areaSqFt || (r.wFt || 8) * (r.hFt || 8),
-                  })),
-                },
-              ],
-            }
-          : null;
+        const stubCandidate = planContext.hasPlan ? buildStubCandidateFromContext(planContext) : null;
 
         const appliedRes = applyModificationProposal({
           currentInput,

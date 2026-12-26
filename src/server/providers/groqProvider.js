@@ -61,8 +61,9 @@ function createThinkStreamFilter(onVisibleText) {
     if (!chunk) return;
     pending += chunk;
     while (pending.length > 0) {
+      const lower = pending.toLowerCase();
       if (insideThink) {
-        const endIdx = pending.indexOf('</think>');
+        const endIdx = lower.indexOf('</think>');
         if (endIdx < 0) {
           if (pending.length > 12) pending = pending.slice(-8);
           break;
@@ -70,7 +71,7 @@ function createThinkStreamFilter(onVisibleText) {
         pending = pending.slice(endIdx + 8);
         insideThink = false;
       } else {
-        const startIdx = pending.indexOf('<think>');
+        const startIdx = lower.indexOf('<think>');
         if (startIdx >= 0) {
           const before = pending.slice(0, startIdx);
           if (before) onVisibleText(before);
@@ -78,8 +79,8 @@ function createThinkStreamFilter(onVisibleText) {
           insideThink = true;
         } else {
           // Hold only up to 6 chars if buffer ends with a partial '<think' prefix
-          const lastLt = pending.lastIndexOf('<');
-          if (lastLt >= 0 && lastLt >= pending.length - 7 && '<think>'.startsWith(pending.slice(lastLt))) {
+          const lastLt = lower.lastIndexOf('<');
+          if (lastLt >= 0 && lastLt >= lower.length - 7 && '<think>'.startsWith(lower.slice(lastLt))) {
             const safe = pending.slice(0, lastLt);
             if (safe) onVisibleText(safe);
             pending = pending.slice(lastLt);
@@ -129,8 +130,15 @@ export function createGroqProvider({ fetchImpl = fetch } = {}) {
       const tcRaw = Array.isArray(msg?.tool_calls) ? msg.tool_calls[0] : null;
       let toolCall = null;
       if (tcRaw?.function?.name) {
-        let args = {};
-        try { args = JSON.parse(tcRaw.function.arguments || '{}'); } catch { args = {}; }
+        let args;
+        try {
+          args = JSON.parse(tcRaw.function.arguments || '{}');
+        } catch {
+          return { ok: false, errorCode: 'MALFORMED_RESPONSE' };
+        }
+        if (!args || typeof args !== 'object' || Array.isArray(args)) {
+          return { ok: false, errorCode: 'MALFORMED_RESPONSE' };
+        }
         toolCall = { name: String(tcRaw.function.name).trim(), args };
       }
       const text = String(msg?.content || '').trim();
@@ -170,12 +178,29 @@ export function createGroqProvider({ fetchImpl = fetch } = {}) {
 
       if (!resp.body || typeof resp.body.getReader !== 'function') {
         const payload = await resp.json();
-        const text = String(payload?.choices?.[0]?.message?.content || '').trim();
-        if (text && onDelta) {
+        const msg = payload?.choices?.[0]?.message;
+        const tcRaw = Array.isArray(msg?.tool_calls) ? msg.tool_calls[0] : null;
+        let toolCall = null;
+        if (tcRaw?.function?.name) {
+          let args;
+          try {
+            args = JSON.parse(tcRaw.function.arguments || '{}');
+          } catch {
+            return { ok: false, errorCode: 'MALFORMED_RESPONSE', emitted };
+          }
+          if (!args || typeof args !== 'object' || Array.isArray(args)) {
+            return { ok: false, errorCode: 'MALFORMED_RESPONSE', emitted };
+          }
+          toolCall = { name: String(tcRaw.function.name).trim(), args };
+        }
+        const text = String(msg?.content || '').trim();
+        if (text && !toolCall && onDelta) {
           emitted = true;
           onDelta(text);
         }
-        return text ? { ok: true, text, toolCall: null, emitted } : { ok: false, errorCode: 'MALFORMED_RESPONSE', emitted };
+        return toolCall || text
+          ? { ok: true, text, toolCall, emitted }
+          : { ok: false, errorCode: 'MALFORMED_RESPONSE', emitted };
       }
 
       const reader = resp.body.getReader();
@@ -234,8 +259,15 @@ export function createGroqProvider({ fetchImpl = fetch } = {}) {
       if (toolAccum.size > 0) {
         const first = toolAccum.values().next().value;
         if (first?.name) {
-          let args = {};
-          try { args = JSON.parse(first.argsStr || '{}'); } catch { args = {}; }
+          let args;
+          try {
+            args = JSON.parse(first.argsStr || '{}');
+          } catch {
+            return { ok: false, errorCode: 'MALFORMED_RESPONSE', emitted };
+          }
+          if (!args || typeof args !== 'object' || Array.isArray(args)) {
+            return { ok: false, errorCode: 'MALFORMED_RESPONSE', emitted };
+          }
           toolCall = { name: String(first.name).trim(), args };
         }
       }

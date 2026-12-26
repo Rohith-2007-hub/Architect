@@ -36,7 +36,7 @@ export function createProviderManager({
     providerFailures: 0,
   };
 
-  async function completeWithFallback({ systemPrompt, userPrompt, history, planContext, tools = AI_TOOL_DECLARATIONS, onDelta = null }) {
+  async function completeWithFallback({ systemPrompt, userPrompt, userMessage = '', history, planContext, tools = AI_TOOL_DECLARATIONS, thinkingLevel = 'low', onDelta = null }) {
     const cfg = getConfig();
     const order = [cfg.primaryProvider, cfg.secondaryProvider].filter(
       (name, idx, arr) => name && providers[name] && arr.indexOf(name) === idx
@@ -76,6 +76,7 @@ export function createProviderManager({
             tools,
             timeoutMs: cfg.timeoutMs,
             maxResponseTokens: cfg.maxResponseTokens,
+            thinkingLevel,
             onDelta: safeOnDelta,
           })
         : await prov.generate({
@@ -88,6 +89,7 @@ export function createProviderManager({
             tools,
             timeoutMs: cfg.timeoutMs,
             maxResponseTokens: cfg.maxResponseTokens,
+            thinkingLevel,
           });
 
       if (!rawRes.ok) {
@@ -100,6 +102,7 @@ export function createProviderManager({
         { text: rawRes.text, toolCall: rawRes.toolCall || null },
         {
           planContext,
+          userMessage,
           env: {
             GEMINI_API_KEY: cfg.keys.gemini,
             GROQ_API_KEY: cfg.keys.groq,

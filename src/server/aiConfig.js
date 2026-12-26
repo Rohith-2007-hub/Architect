@@ -11,7 +11,7 @@ export const DEFAULT_MODELS = Object.freeze({
 });
 
 export const DEFAULT_FALLBACK_MODELS = Object.freeze({
-  gemini: Object.freeze(['gemini-flash-lite-latest', 'gemini-flash-latest']),
+  gemini: Object.freeze(['gemini-flash-latest', 'gemini-flash-lite-latest']),
   groq: Object.freeze(['openai/gpt-oss-20b', 'qwen/qwen3.8-27b']),
 });
 
@@ -63,10 +63,10 @@ export function getAiConfig(env = process.env) {
     }),
     timeoutMs: parseBoundedInt(env.AI_REQUEST_TIMEOUT_MS, 15000, 1500, 30000),
     maxInputChars: parseBoundedInt(env.AI_MAX_INPUT_CHARS, 1200, 200, 3000),
-    maxResponseTokens: parseBoundedInt(env.AI_MAX_RESPONSE_TOKENS, 900, 200, 2048),
+    maxResponseTokens: parseBoundedInt(env.AI_MAX_RESPONSE_TOKENS, 1400, 200, 2048),
     rateLimitWindowMs: parseBoundedInt(env.AI_RATE_LIMIT_WINDOW_MS, 60000, 5000, 300000),
     rateLimitMaxRequests: parseBoundedInt(env.AI_RATE_LIMIT_MAX_REQUESTS, 20, 3, 120),
-    maxHistoryTurns: 6,
+    maxHistoryTurns: 8,
     maxBodyBytes: 64 * 1024,
   });
 }

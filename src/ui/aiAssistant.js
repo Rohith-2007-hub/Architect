@@ -124,21 +124,57 @@ export function initAiAssistant({
     activePreviewCard = null;
   }
 
+  function appendInlineFormatted(parent, text) {
+    const tokens = String(text ?? '').split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g);
+    for (const tok of tokens) {
+      if (!tok) continue;
+      if (tok.startsWith('`') && tok.endsWith('`') && tok.length > 2) {
+        const code = document.createElement('code');
+        code.textContent = tok.slice(1, -1);
+        parent.appendChild(code);
+      } else if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
+        const strong = document.createElement('strong');
+        strong.textContent = tok.slice(2, -2);
+        parent.appendChild(strong);
+      } else {
+        parent.appendChild(document.createTextNode(tok));
+      }
+    }
+  }
+
   function renderSafeFormattedText(el, text) {
     el.innerHTML = '';
     const src = String(text ?? '');
-    const parts = src.split(/(\*\*[^*\n]+\*\*)/g);
-    for (const part of parts) {
-      if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-        const strong = document.createElement('strong');
-        strong.textContent = part.slice(2, -2);
-        el.appendChild(strong);
-      } else {
-        const lines = part.split('\n');
-        for (let i = 0; i < lines.length; i++) {
-          if (i > 0) el.appendChild(document.createElement('br'));
-          if (lines[i]) el.appendChild(document.createTextNode(lines[i]));
+    const blocks = src.split(/(```[\s\S]*?```)/g);
+    for (const block of blocks) {
+      if (!block) continue;
+      if (block.startsWith('```') && block.endsWith('```') && block.length >= 6) {
+        const inner = block.slice(3, -3).replace(/^[a-zA-Z0-9_+-]*\r?\n/, '');
+        const pre = document.createElement('pre');
+        const code = document.createElement('code');
+        code.textContent = inner.replace(/\r?\n$/, '');
+        pre.appendChild(code);
+        el.appendChild(pre);
+        continue;
+      }
+      const lines = block.split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        if (i > 0) el.appendChild(document.createElement('br'));
+        const line = lines[i];
+        const headingMatch = line.match(/^\s{0,3}#{1,4}\s+(.+)$/);
+        if (headingMatch) {
+          const strong = document.createElement('strong');
+          appendInlineFormatted(strong, headingMatch[1]);
+          el.appendChild(strong);
+          continue;
         }
+        const bulletMatch = line.match(/^\s*[-*]\s+(.+)$/);
+        if (bulletMatch) {
+          el.appendChild(document.createTextNode('• '));
+          appendInlineFormatted(el, bulletMatch[1]);
+          continue;
+        }
+        if (line) appendInlineFormatted(el, line);
       }
     }
   }
@@ -230,7 +266,11 @@ export function initAiAssistant({
     cancelBtn.addEventListener('click', () => {
       if (card.dataset.resolved === 'true' || inFlight) return;
       dismissPendingPreview('Cancelled — No changes applied');
-      appendMessage('assistant', 'Modification cancelled. Your existing floor plan remains unchanged.');
+      const cancelMsg = 'Modification cancelled. Your existing floor plan remains unchanged.';
+      appendMessage('assistant', cancelMsg);
+      history.push({ role: 'user', content: 'Cancel' });
+      history.push({ role: 'assistant', content: `[Cancelled — No floor-plan edit applied] ${cancelMsg}` });
+      if (history.length > 16) history = history.slice(-16);
     });
 
     confirmBtn.addEventListener('click', async () => {
@@ -254,11 +294,15 @@ export function initAiAssistant({
         });
         const data = await resp.json();
         if (!resp.ok || !data?.applied) {
+          const failReason = data?.reason || 'Could not apply modification while keeping all constraints valid. Previous valid plan retained.';
           statusEl.textContent = 'Blocked by constraint checks — Previous plan kept';
           statusEl.className = 'ai-preview-status ai-preview-err';
           card.dataset.resolved = 'true';
           activePreviewCard = null;
-          appendMessage('assistant', data?.reason || 'Could not apply modification while keeping all constraints valid. Previous valid plan retained.');
+          appendMessage('assistant', failReason);
+          history.push({ role: 'user', content: 'Confirm Changes' });
+          history.push({ role: 'assistant', content: `[Apply blocked — Previous plan kept] ${failReason}` });
+          if (history.length > 16) history = history.slice(-16);
           return;
         }
 
@@ -275,7 +319,8 @@ export function initAiAssistant({
           'assistant',
           `Confirmed and applied via the 2D engine${details}. Both your 2D floor plan and 3D model have been updated. Use Undo anytime to restore the previous plan.`
         );
-        history.push({ role: 'assistant', content: `Applied modification${details}.` });
+        history.push({ role: 'assistant', content: `[Applied via 2D engine]${details}` });
+        if (history.length > 16) history = history.slice(-16);
       } catch {
         statusEl.textContent = 'Application error — Previous plan kept';
         statusEl.className = 'ai-preview-status ai-preview-err';
@@ -297,6 +342,29 @@ export function initAiAssistant({
     const message = String(rawText ?? '').trim();
     if (!message || inFlight) return;
 
+    if (activePreviewCard && activePreviewCard.card?.dataset?.resolved !== 'true') {
+      if (/^(?:confirm|yes|ok(?:ay)?\s*confirm|apply(?:\s+changes?)?|go\s*ahead|proceed)[!.\s]*$/i.test(message)) {
+        appendMessage('user', message);
+        els.input.value = '';
+        els.charCount.textContent = '0 / 1200';
+        activePreviewCard.confirmBtn.click();
+        return;
+      }
+      if (/^(?:cancel|no|abort|stop|never\s*mind)[!.\s]*$/i.test(message)) {
+        appendMessage('user', message);
+        els.input.value = '';
+        els.charCount.textContent = '0 / 1200';
+        activePreviewCard.cancelBtn.click();
+        return;
+      }
+    } else if (/^(?:confirm(?:\s+changes?)?|apply(?:\s+changes?)?)[!.\s]*$/i.test(message)) {
+      appendMessage('user', message);
+      els.input.value = '';
+      els.charCount.textContent = '0 / 1200';
+      appendMessage('assistant', 'There is no pending floor-plan change to confirm right now.');
+      return;
+    }
+
     inFlight = true;
     els.btnSend.disabled = true;
     els.input.disabled = true;
@@ -314,7 +382,7 @@ export function initAiAssistant({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message,
-          history: history.slice(-6),
+          history: history.slice(-8),
           planContext: ctx,
           stream: true,
         }),
@@ -371,9 +439,14 @@ export function initAiAssistant({
         els.messages.scrollTop = els.messages.scrollHeight;
 
         if (finalPayload?.ok !== false) {
+          const histEntry = finalPayload?.intent === 'modify_floor_plan' && finalPayload?.preview
+            ? `[Preview pending user confirmation: ${(finalPayload.preview.requestedChanges || []).join('; ')}] ${replyText}`
+            : finalPayload?.intent === 'reject_constraint'
+              ? `[No floor-plan edit applied] ${replyText}`
+              : replyText;
           history.push({ role: 'user', content: message });
-          history.push({ role: 'assistant', content: replyText });
-          if (history.length > 14) history = history.slice(-14);
+          history.push({ role: 'assistant', content: histEntry });
+          if (history.length > 16) history = history.slice(-16);
         }
         return;
       }
@@ -388,9 +461,14 @@ export function initAiAssistant({
       const preview = data?.intent === 'modify_floor_plan' && data?.preview ? data.preview : null;
       appendMessage('assistant', replyText, preview);
 
+      const histEntry = preview
+        ? `[Preview pending user confirmation: ${(preview.requestedChanges || []).join('; ')}] ${replyText}`
+        : data?.intent === 'reject_constraint'
+          ? `[No floor-plan edit applied] ${replyText}`
+          : replyText;
       history.push({ role: 'user', content: message });
-      history.push({ role: 'assistant', content: replyText });
-      if (history.length > 14) history = history.slice(-14);
+      history.push({ role: 'assistant', content: histEntry });
+      if (history.length > 16) history = history.slice(-16);
     } catch {
       if (streamHolder) {
         renderSafeFormattedText(streamHolder.bubble, 'Our AI assistant is temporarily unavailable. Please try again later.');

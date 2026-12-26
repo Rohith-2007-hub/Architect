@@ -6,7 +6,7 @@
 
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 
-function buildRequestBody({ model, systemPrompt, userPrompt, history = [], tools = [], maxResponseTokens = 900 }) {
+function buildRequestBody({ model, systemPrompt, userPrompt, history = [], tools = [], maxResponseTokens = 1400, thinkingLevel = 'low' }) {
   const contents = [
     ...history.map((h) => ({
       role: h.role === 'assistant' ? 'model' : 'user',
@@ -19,9 +19,12 @@ function buildRequestBody({ model, systemPrompt, userPrompt, history = [], tools
     temperature: 0.25,
     maxOutputTokens: maxResponseTokens,
   };
-  // Gemini 3.x uses dynamic thinking by default; minimal thinking avoids multi-second timeouts.
+  // Gemini 3.x: use low/medium thinking on constraint & tool-calling turns for stronger accuracy.
   if (/^gemini-3/i.test(model)) {
-    generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
+    const allowedLevels = new Set(['minimal', 'low', 'medium', 'high']);
+    generationConfig.thinkingConfig = {
+      thinkingLevel: allowedLevels.has(thinkingLevel) ? thinkingLevel : 'low',
+    };
   }
 
   const body = {
@@ -66,7 +69,7 @@ function extractPartsOutcome(parts) {
 }
 
 export function createGeminiProvider({ fetchImpl = fetch } = {}) {
-  async function generateOnce({ apiKey, model, systemPrompt, userPrompt, history = [], tools = [], timeoutMs = 15000, maxResponseTokens = 900 }) {
+  async function generateOnce({ apiKey, model, systemPrompt, userPrompt, history = [], tools = [], timeoutMs = 15000, maxResponseTokens = 1400, thinkingLevel = 'low' }) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const endpoint = `${GEMINI_BASE_URL}/models/${encodeURIComponent(model)}:generateContent`;
@@ -78,7 +81,7 @@ export function createGeminiProvider({ fetchImpl = fetch } = {}) {
           'Content-Type': 'application/json',
           'x-goog-api-key': apiKey,
         },
-        body: JSON.stringify(buildRequestBody({ model, systemPrompt, userPrompt, history, tools, maxResponseTokens })),
+        body: JSON.stringify(buildRequestBody({ model, systemPrompt, userPrompt, history, tools, maxResponseTokens, thinkingLevel })),
         signal: controller.signal,
       });
 
@@ -102,7 +105,7 @@ export function createGeminiProvider({ fetchImpl = fetch } = {}) {
     }
   }
 
-  async function generateStreamOnce({ apiKey, model, systemPrompt, userPrompt, history = [], tools = [], timeoutMs = 15000, maxResponseTokens = 900, onDelta }) {
+  async function generateStreamOnce({ apiKey, model, systemPrompt, userPrompt, history = [], tools = [], timeoutMs = 15000, maxResponseTokens = 1400, thinkingLevel = 'low', onDelta }) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const endpoint = `${GEMINI_BASE_URL}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
@@ -115,7 +118,7 @@ export function createGeminiProvider({ fetchImpl = fetch } = {}) {
           'Content-Type': 'application/json',
           'x-goog-api-key': apiKey,
         },
-        body: JSON.stringify(buildRequestBody({ model, systemPrompt, userPrompt, history, tools, maxResponseTokens })),
+        body: JSON.stringify(buildRequestBody({ model, systemPrompt, userPrompt, history, tools, maxResponseTokens, thinkingLevel })),
         signal: controller.signal,
       });
 

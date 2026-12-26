@@ -65,7 +65,123 @@ function sanitizeReplyText(text, env, fallback = 'How can I help you today?') {
   return reply;
 }
 
-function validateModificationResult(rawMods, reply, explanation, planContext, env) {
+export function buildStubCandidateFromContext(planContext) {
+  const ctx = planContext && typeof planContext === 'object' ? planContext : {};
+  const facing = ctx.input?.facing || 'east';
+  const plotWidth = Number(ctx.input?.plotWidth) || 30;
+  const plotLength = Number(ctx.input?.plotLength) || 50;
+  const byFloor = new Map();
+  for (const r of ctx.rooms || []) {
+    const fIdx = Number.isFinite(r?.floor) ? r.floor : 0;
+    if (!byFloor.has(fIdx)) byFloor.set(fIdx, []);
+    const w = Number(r.wFt) || 8;
+    const h = Number(r.hFt) || 8;
+    byFloor.get(fIdx).push({
+      id: r.id,
+      name: r.name,
+      type: r.type,
+      floor: fIdx,
+      zone: r.zone || '',
+      ...(Number.isFinite(r.bedroomNumber) ? { bedroomNumber: r.bedroomNumber } : {}),
+      frontageWidthFt: Number.isFinite(r.frontageWidthFt) ? r.frontageWidthFt : undefined,
+      plotDepthFt: Number.isFinite(r.plotDepthFt) ? r.plotDepthFt : undefined,
+      wFt: w,
+      hFt: h,
+      x: 1,
+      y: 1,
+      w,
+      h,
+      areaSqFt: Number.isFinite(r.areaSqFt) ? r.areaSqFt : w * h,
+    });
+  }
+  const floors = [...byFloor.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([floorIndex, rooms]) => ({ floorIndex, rooms }));
+  if (floors.length === 0) floors.push({ floorIndex: 0, rooms: [] });
+
+  return {
+    strategyId: ctx.strategyId || '',
+    optionTag: ctx.optionTag || '',
+    plotGeom: {
+      facing,
+      plotWidth,
+      plotLength,
+      setbacks: ctx.setbacks || { rear: 4 },
+      innerRect: { x: 0, y: 0, w: plotWidth, h: plotLength },
+    },
+    floors,
+  };
+}
+
+/**
+ * Detect explicit requests for fine-grained geometric edits that the 2D engine does NOT
+ * expose (doors, hinges/swings, individual windows, furniture placement, wall equalization).
+ * Deliberately excludes informational questions ("where is the door?"), "back door" presets,
+ * and ventilation requests ("improve ventilation").
+ */
+export function detectUnsupportedEditRequest(userMessage = '') {
+  const s = String(userMessage || '').trim();
+  if (!s) return null;
+  if (/^\s*(?:where|which|what|why|how|is|does|are|can\s+you\s+explain|explain|show|tell|list)\b/i.test(s)) {
+    return null;
+  }
+  const hasBackDoorPreset = /\b(?:back|rear)\s*door\b/i.test(s) && !/\b(?:hinge|swing|flip|opposite|other\s+side)\b/i.test(s);
+  const editVerb = /\b(?:change|move|shift|flip|swap|switch|rotate|turn|relocate|reposition|put|place|open|make|reverse|mirror|align|equaliz\w*|match)\b/i.test(s);
+  const addRemoveVerb = /\b(?:add|remove|delete|hide|close|block)\b/i.test(s);
+
+  if (!hasBackDoorPreset && /\b(?:doors?|doorway|hinge|door\s*swing|swing\s*(?:direction|side|in|out))\b/i.test(s)) {
+    if (editVerb || addRemoveVerb || /\b(?:other\s*side|opposite\s*(?:side|wall)|left\s*side|right\s*side|beside)\b/i.test(s)) {
+      return {
+        category: 'door',
+        reason:
+          'I cannot move, flip, or re-hang individual doors (or change door swing direction) in the current 2D engine. I will not substitute a room-zone change for a door edit. Supported alternatives include resizing rooms, toggling optional rooms (Pooja/Drawing/Utility), or switching layout options (Option 1–4).',
+      };
+    }
+  }
+  if (/\b(?:furniture|bed|sofa|couch|tv(?:\s*unit)?|wardrobe|cupboard|stove|hob|sink|fridge|refrigerator|dining\s*table|chair|table|commode|wc|shower|washbasin)\b/i.test(s)) {
+    if (editVerb || addRemoveVerb) {
+      return {
+        category: 'furniture',
+        reason:
+          'I cannot directly move, rotate, add, or remove individual furniture items or fixtures (bed, sofa, TV unit, wardrobe, stove, sink, or table) inside a room — the 2D engine places them automatically based on room geometry and clearances.',
+      };
+    }
+  }
+  if (/\bwindows?\b/i.test(s) && (/\b(?:move|shift|flip|relocate|reposition|opposite|other\s*side|delete|remove|close|block|wall)\b/i.test(s))) {
+    return {
+      category: 'window',
+      reason:
+        'I cannot move, flip, or remove individual windows on specific walls. To increase natural light and window sizes automatically, ask to "improve ventilation" or adjust side/rear setbacks (2–9 ft).',
+    };
+  }
+  if (/\b(?:equaliz\w*|same\s+(?:length|size|width|dimension)|exact\s+equal|make\s+.*\s+equal\s+(?:to|with)|match\s+(?:the\s+)?(?:length|wall|width)\s+(?:of|with))\b/i.test(s)) {
+    return {
+      category: 'equalize',
+      reason:
+        'The 2D engine does not have an exact wall-equalization constraint to lock two rooms to identical dimensions. You can ask to resize a specific room to a target dimension within valid bounds (for example, single bathrooms stay 4.0–8.5 ft and ≤ 52 sq ft).',
+      };
+  }
+  return null;
+}
+
+const FAKE_PROMISE_RE =
+  /\b(?:i\s*(?:will|'ll|have|'ve|am\s+going\s+to)\s+(?:now\s+|go\s+ahead\s+and\s+)?(?:adjust|move|flip|change|shift|relocate|modify|update|resize|widen|narrow|shrink|expand|swap|rotate|reposition|rearrange|re-?hang|reverse|equaliz\w*)|i\s+have\s+(?:updated|moved|flipped|changed|resized|adjusted)|the\s+(?:door|room|window|furniture|layout)\s+has\s+been\s+(?:moved|flipped|changed|updated|resized))\b/i;
+
+function guardPlainTextReply(reply, userMessage) {
+  const unsupported = detectUnsupportedEditRequest(userMessage);
+  if (unsupported && FAKE_PROMISE_RE.test(reply)) {
+    return { reply: unsupported.reason, intent: 'reject_constraint' };
+  }
+  if (FAKE_PROMISE_RE.test(reply) && !/\bno\s+(?:floor-?plan\s+)?edit\s+(?:was|has\s+been)\s+(?:queued|applied)/i.test(reply) && !/\bcannot|can't|unable|not\s+supported|don't\s+have|do\s+not\s+support/i.test(reply)) {
+    return {
+      reply: `${reply}\n\n*(Note: No floor-plan edit was queued or applied — only requests that show a "Confirm Changes" preview card modify the plan.)*`,
+      intent: 'answer_question',
+    };
+  }
+  return { reply, intent: 'answer_question' };
+}
+
+function validateModificationResult(rawMods, reply, explanation, planContext, env, userMessage = '') {
   if (!planContext?.hasPlan) {
     return {
       ok: true,
@@ -80,14 +196,7 @@ function validateModificationResult(rawMods, reply, explanation, planContext, en
     };
   }
 
-  const contextStubCandidate = {
-    floors: [
-      {
-        rooms: (planContext.rooms || []).map((r) => ({ id: r.id, name: r.name, type: r.type })),
-      },
-    ],
-  };
-
+  const contextStubCandidate = buildStubCandidateFromContext(planContext);
   const schemaRes = validateModificationSchema(rawMods, contextStubCandidate);
   if (!schemaRes.ok) {
     return {
@@ -98,6 +207,42 @@ function validateModificationResult(rawMods, reply, explanation, planContext, en
         modifications: [],
         requires_clarification: true,
         clarification_question: 'Could you clarify which room and adjustment you\'d like?',
+        explanation: '',
+      },
+    };
+  }
+
+  // Block substituting room-zone / layout / resize actions for unsupported edits (e.g., moving a door)
+  const unsupported = detectUnsupportedEditRequest(userMessage);
+  if (unsupported) {
+    const allowedVentOnly = unsupported.category === 'window' && schemaRes.validated.every((m) => m.action === 'improve_ventilation' || m.action === 'adjust_setbacks');
+    if (!allowedVentOnly) {
+      return {
+        ok: true,
+        data: {
+          intent: 'reject_constraint',
+          reply: unsupported.reason,
+          modifications: [],
+          requires_clarification: false,
+          clarification_question: null,
+          explanation: '',
+        },
+      };
+    }
+  }
+
+  // Also guard if the model's OWN reply promises a door/window/furniture/equalize edit while calling prefer_room_zone or resize_room
+  const hasDoorOrFurnPromise = /\b(?:flip|move|re-?hang|relocate|rotate|opposite\s*side|other\s*side|swing)\b[\s\S]{0,40}\b(?:door|window|hinge|furniture|bed|sofa|tv|wardrobe|stove|sink)\b|\b(?:door|window|hinge|furniture|bed|sofa|tv|wardrobe|stove|sink)\b[\s\S]{0,40}\b(?:flip|move|re-?hang|relocate|rotate|opposite\s*side|other\s*side|swing)\b/i.test(reply);
+  if (hasDoorOrFurnPromise && schemaRes.validated.some((m) => ['prefer_room_zone', 'resize_room', 'select_layout_variant'].includes(m.action))) {
+    return {
+      ok: true,
+      data: {
+        intent: 'reject_constraint',
+        reply:
+          'I cannot move or flip individual doors, windows, or furniture items in the current 2D engine, so I blocked substituting a room-zone or layout change. Use the preview options for supported edits like resizing rooms, toggling optional rooms, or switching layout options (Option 1–4).',
+        modifications: [],
+        requires_clarification: false,
+        clarification_question: null,
         explanation: '',
       },
     };
@@ -121,7 +266,7 @@ function validateModificationResult(rawMods, reply, explanation, planContext, en
  *   - `{ text, toolCall }` object (native tool calling + natural text)
  *   - raw string (structured JSON or plain text)
  */
-export function validateAiModelResponse(rawOrResult, { planContext, env = process.env } = {}) {
+export function validateAiModelResponse(rawOrResult, { planContext, env = process.env, userMessage = '' } = {}) {
   const inputObj = (rawOrResult && typeof rawOrResult === 'object' && !Array.isArray(rawOrResult))
     ? rawOrResult
     : { text: rawOrResult, toolCall: null };
@@ -170,7 +315,7 @@ export function validateAiModelResponse(rawOrResult, { planContext, env = proces
           data: { intent: 'answer_question', reply: CREDENTIAL_REFUSAL_REPLY, modifications: [], requires_clarification: false, clarification_question: null, explanation: '' },
         };
       }
-      return validateModificationResult(args.modifications, reply, args.explanation, planContext, env);
+      return validateModificationResult(args.modifications, reply, args.explanation, planContext, env, userMessage);
     }
   }
 
@@ -229,7 +374,7 @@ export function validateAiModelResponse(rawOrResult, { planContext, env = proces
       };
     }
     if (intent === 'modify_floor_plan') {
-      return validateModificationResult(parsed.modifications, reply, parsed.explanation, planContext, env);
+      return validateModificationResult(parsed.modifications, reply, parsed.explanation, planContext, env, userMessage);
     }
     return {
       ok: true,
@@ -266,11 +411,12 @@ export function validateAiModelResponse(rawOrResult, { planContext, env = proces
     };
   }
 
+  const guarded = guardPlainTextReply(reply, userMessage);
   return {
     ok: true,
     data: {
-      intent: 'answer_question',
-      reply,
+      intent: guarded.intent,
+      reply: guarded.reply,
       modifications: [],
       requires_clarification: false,
       clarification_question: null,
