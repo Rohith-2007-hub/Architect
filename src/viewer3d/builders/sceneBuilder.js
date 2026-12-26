@@ -12,12 +12,15 @@ import {
   buildParkingArea,
   buildRearCornerBath,
   buildPlinth,
+  buildPorticoColumns,
   buildFloorSlabsAndSurfaces,
   buildFloorCeilingAndRoof,
   scaleFloorTileUVs,
 } from './floorBuilder.js';
 import { buildExternalStaircase3D } from './staircaseBuilder.js';
-import { buildRoomFurnitureGroup } from './furnitureBuilder.js';
+import { buildRoomFurnitureGroup, buildCeilingFan } from './furnitureBuilder.js';
+
+const FAN_ROOM_TYPES = new Set(['living', 'family_lounge', 'drawing', 'dining', 'master_bedroom', 'other_bedroom']);
 
 /**
  * Build the complete multi-floor 3D house from validated normalized `sceneData`.
@@ -27,6 +30,10 @@ export function buildHouseScene(sceneData, mats) {
   root.name = 'vastu_house_root';
 
   const allColliders = [];
+  const doorInteractables = [];
+  const windowInteractables = [];
+  const curtainMeshes = [];
+  const fanRotors = [];
 
   // 1. Site, lawn, asphalt road & plot perimeter compound wall
   const siteGroup = buildSiteAndPlot(sceneData, mats);
@@ -60,8 +67,9 @@ export function buildHouseScene(sceneData, mats) {
     fg.name = `floor_${floorData.floorIndex}`;
     fg.userData = { floorIndex: floorData.floorIndex, baseOffsetY: 0 };
 
-    const { slabGroup, surfaceGroup } = buildFloorSlabsAndSurfaces(floorData, sceneData.envelope, mats);
-    const { ceilingGroup, roofGroup } = buildFloorCeilingAndRoof(floorData, mats);
+    const { slabGroup, surfaceGroup } = buildFloorSlabsAndSurfaces(floorData, sceneData.envelope, mats, sceneData.plot?.bounds || null);
+    const { ceilingGroup, roofGroup, colliders: roofColliders } = buildFloorCeilingAndRoof(floorData, mats, sceneData.envelope, sceneData.externalStair, sceneData.plot?.bounds || null);
+    if (roofColliders?.length) allColliders.push(...roofColliders);
     const wallsGroup = new THREE.Group();
     wallsGroup.name = `walls_f${floorData.floorIndex}`;
     const openingsGroup = new THREE.Group();
@@ -75,20 +83,48 @@ export function buildHouseScene(sceneData, mats) {
       wallsGroup.add(built.group);
       allColliders.push(...built.colliders);
       if (w.openings.length > 0) {
-        openingsGroup.add(buildWallOpenings(w, floorData.baseElevM, mats));
+        const opGroup = buildWallOpenings(w, floorData.baseElevM, mats, { floorIndex: floorData.floorIndex });
+        openingsGroup.add(opGroup);
+        if (opGroup.userData.doorInteractables?.length) doorInteractables.push(...opGroup.userData.doorInteractables);
+        if (opGroup.userData.windowInteractables?.length) windowInteractables.push(...opGroup.userData.windowInteractables);
+        if (opGroup.userData.curtainMeshes?.length) curtainMeshes.push(...opGroup.userData.curtainMeshes);
       }
     }
 
-    // Solid corner pillars sealing perpendicular exterior wall joins
+    // Solid corner pillars sealing perpendicular exterior wall joins (and low parapet corners on open terraces!)
     const pillars = buildCornerPillars(floorData.cornerPillars, floorData.baseElevM, floorData.clearWallHeightM, mats, false);
     wallsGroup.add(pillars);
+    if (floorData.parapetCornerPillars?.length) {
+      wallsGroup.add(buildCornerPillars(floorData.parapetCornerPillars, floorData.baseElevM, floorData.parapetHeightM, mats, true));
+    }
 
-    // Room-by-room furniture (keyed by room.id!)
+    // Ground Floor 9"×9" architectural RCC porch columns under extended ceiling slab
+    if (floorData.floorIndex === 0 && sceneData.envelope.frontCeilingSlab?.columns?.length) {
+      const porticoCols = buildPorticoColumns(
+        sceneData.envelope.frontCeilingSlab,
+        floorData.baseElevM + floorData.clearWallHeightM,
+        mats
+      );
+      wallsGroup.add(porticoCols.group);
+      allColliders.push(...porticoCols.colliders);
+    }
+
+    // Room-by-room furniture (keyed by room.id!) + ceiling fans mounted directly to ceilingGroup
     const roomFurnitureMap = new Map();
     for (const rm of floorData.rooms) {
       const rf = buildRoomFurnitureGroup(rm, floorData.baseElevM, mats);
       furnitureGroup.add(rf);
       roomFurnitureMap.set(rm.id, rf);
+
+      if (rm.hasCeiling && FAN_ROOM_TYPES.has(rm.type)) {
+        const p = rm.parts.find((x) => !x.isExtension) || rm.parts[0];
+        const minSpan = Math.min(p.bounds.wM, p.bounds.dM);
+        if (minSpan >= 2.05) {
+          const fan = buildCeilingFan(p.bounds.cxM, floorData.baseElevM + rm.wallHeightM - 0.015, p.bounds.czM, minSpan, mats);
+          ceilingGroup.add(fan.group);
+          fanRotors.push(fan.rotor);
+        }
+      }
     }
 
     fg.add(slabGroup, surfaceGroup, wallsGroup, openingsGroup, furnitureGroup, ceilingGroup, roofGroup);
@@ -143,6 +179,10 @@ export function buildHouseScene(sceneData, mats) {
     stairWalkZones: stairBuilt.walkZones,
     floorHandles,
     colliders: allColliders,
+    doorInteractables,
+    windowInteractables,
+    curtainMeshes,
+    fanRotors,
     buildingBox,
     plotBox,
     northMarker,
@@ -204,12 +244,20 @@ export function buildRoomIsolatedModel(sceneData, roomId, mats) {
   const wallsGroup = new THREE.Group();
   wallsGroup.name = 'room_walls';
   const wallEntries = [];
+  const doorInteractables = [];
+  const windowInteractables = [];
+  const curtainMeshes = [];
+  const fanRotors = [];
   for (const w of room.walls) {
     const wg = new THREE.Group();
     const built = buildWallSegment(w, room.baseElevM, mats, { floorIndex: room.floorIndex });
     wg.add(built.group);
     if (w.openings.length > 0) {
-      wg.add(buildWallOpenings(w, room.baseElevM, mats));
+      const opGroup = buildWallOpenings(w, room.baseElevM, mats, { floorIndex: room.floorIndex });
+      wg.add(opGroup);
+      if (opGroup.userData.doorInteractables?.length) doorInteractables.push(...opGroup.userData.doorInteractables);
+      if (opGroup.userData.windowInteractables?.length) windowInteractables.push(...opGroup.userData.windowInteractables);
+      if (opGroup.userData.curtainMeshes?.length) curtainMeshes.push(...opGroup.userData.curtainMeshes);
     }
     wallsGroup.add(wg);
     wallEntries.push({
@@ -240,8 +288,26 @@ export function buildRoomIsolatedModel(sceneData, roomId, mats) {
       cap.position.set(b.cxM, yCeil + 0.04, b.czM);
       ceilingGroup.add(cap);
     }
+    if (FAN_ROOM_TYPES.has(room.type)) {
+      const primaryF = room.parts.find((x) => !x.isExtension) || room.parts[0];
+      const minSpan = Math.min(primaryF.bounds.wM, primaryF.bounds.dM);
+      if (minSpan >= 2.05) {
+        const fan = buildCeilingFan(primaryF.bounds.cxM, yCeil - 0.015, primaryF.bounds.czM, minSpan, mats);
+        ceilingGroup.add(fan.group);
+        fanRotors.push(fan.rotor);
+      }
+    }
   }
   content.add(ceilingGroup);
+
+  // Subtle architectural base plinth pad under isolated room so small rooms read richly framed
+  const basePad = new THREE.Mesh(
+    new THREE.BoxGeometry(room.bbox.wM + 0.65, 0.06, room.bbox.dM + 0.65),
+    mats.get('plinth')
+  );
+  basePad.position.set(0, -0.17, 0);
+  basePad.receiveShadow = true;
+  root.add(basePad);
 
   // Exact furniture items from the same room data
   const furnitureGroup = buildRoomFurnitureGroup(room, room.baseElevM, mats);
@@ -249,8 +315,8 @@ export function buildRoomIsolatedModel(sceneData, roomId, mats) {
 
   // Local bounding box for camera fitting & eye-level placement
   const roomBox = new THREE.Box3(
-    new THREE.Vector3(-room.bbox.wM / 2 - 0.25, 0, -room.bbox.dM / 2 - 0.25),
-    new THREE.Vector3(room.bbox.wM / 2 + 0.25, room.wallHeightM + 0.1, room.bbox.dM / 2 + 0.25)
+    new THREE.Vector3(-room.bbox.wM / 2 - 0.22, 0, -room.bbox.dM / 2 - 0.22),
+    new THREE.Vector3(room.bbox.wM / 2 + 0.22, room.wallHeightM + 0.08, room.bbox.dM / 2 + 0.22)
   );
 
   // Safe human eye-level position inside the primary part of the room (never inside furniture!)
@@ -270,6 +336,10 @@ export function buildRoomIsolatedModel(sceneData, roomId, mats) {
     wallEntries,
     ceilingGroup,
     furnitureGroup,
+    doorInteractables,
+    windowInteractables,
+    curtainMeshes,
+    fanRotors,
     roomBox,
     interiorAnchor,
     offset: { x: offX, y: offY, z: offZ },

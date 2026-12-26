@@ -70,8 +70,18 @@ function buildItemGroup(item, baseElevM, mats) {
     }
 
     case 'side_table': {
-      box(g, w, 0.48, d, 0, 0.24, 0, mats.get('furnWoodLight'));
-      box(g, w * 0.92, 0.04, d * 0.92, 0, 0.5, 0, mats.get('furnWood'));
+      box(g, w, 0.44, d, 0, 0.24, 0, mats.get('furnWoodLight'));
+      box(g, w * 0.96, 0.035, d * 0.96, 0, 0.48, 0, mats.get('furnWood'));
+      // Warm bedside lamp (emissive responds to Daylight/Evening/Night presets)
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.075, 0.05, 10), mats.get('brass'));
+      base.position.set(0, 0.525, 0);
+      g.add(base);
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.16, 8), mats.get('brass'));
+      stem.position.set(0, 0.62, 0);
+      g.add(stem);
+      const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.115, 0.16, 12), mats.get('lampGlow'));
+      shade.position.set(0, 0.74, 0);
+      g.add(shade);
       break;
     }
 
@@ -121,10 +131,14 @@ function buildItemGroup(item, baseElevM, mats) {
     }
 
     case 'coffee_table': {
-      box(g, w * 0.94, 0.05, d * 0.94, 0, 0.4, 0, mats.get('furnWoodLight'));
+      // Soft woven area rug beneath coffee table (kept strictly compact)
+      box(g, w * 1.48, 0.012, d * 1.65, 0, 0.006, 0, mats.get('rugFabric'), false, true);
+      box(g, w * 0.96, 0.045, d * 0.96, 0, 0.4, 0, mats.get('furnWoodLight'));
+      // Minimal decorative ceramic tray + coaster accent
+      box(g, Math.min(0.28, w * 0.34), 0.02, Math.min(0.2, d * 0.32), 0, 0.435, 0, mats.get('ceramicWhite'), false, false);
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
-          box(g, 0.05, 0.38, 0.05, sx * (w * 0.4), 0.19, sz * (d * 0.4), mats.get('furnWood'));
+          box(g, 0.045, 0.38, 0.045, sx * (w * 0.41), 0.19, sz * (d * 0.41), mats.get('furnWood'));
         }
       }
       break;
@@ -179,26 +193,30 @@ function buildItemGroup(item, baseElevM, mats) {
 
     case 'dining_table': {
       const topH = 0.75;
-      box(g, w, 0.06, d, 0, topH, 0, mats.get('furnWoodLight'));
+      box(g, w, 0.055, d, 0, topH, 0, mats.get('furnWoodLight'));
+      // Minimal ceramic centerpiece bowl
+      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.065, 0.06, 12), mats.get('ceramicWhite'));
+      bowl.position.set(0, topH + 0.058, 0);
+      g.add(bowl);
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
-          box(g, 0.06, topH - 0.02, 0.06, sx * (w * 0.42), (topH - 0.02) / 2, sz * (d * 0.42), mats.get('furnWood'));
+          box(g, 0.055, topH - 0.02, 0.055, sx * (w * 0.42), (topH - 0.02) / 2, sz * (d * 0.42), mats.get('furnWood'));
         }
       }
-      // 4 tucked dining chairs (2 each long side)
+      // Dynamic chair count scaled to actual dining table length (4 for compact, 6 for larger tables)
       const isH = w >= d;
       const chMat = mats.get('furnWood');
-      const count = 2;
+      const count = Math.max(w, d) > 1.55 ? 3 : 2;
       for (let i = 0; i < count; i++) {
-        const off = ((i + 0.5) / count - 0.5) * (isH ? w * 0.82 : d * 0.82);
+        const off = ((i + 0.5) / count - 0.5) * (isH ? w * 0.84 : d * 0.84);
         for (const sgn of [-1, 1]) {
           const cx = isH ? off : sgn * (w / 2 + 0.16);
           const cz = isH ? sgn * (d / 2 + 0.16) : off;
           box(g, 0.36, 0.04, 0.36, cx, 0.44, cz, mats.get('sofaCushion'));
-          box(g, 0.04, 0.44, 0.04, cx - 0.14, 0.22, cz - 0.14, chMat);
-          box(g, 0.04, 0.44, 0.04, cx + 0.14, 0.22, cz + 0.14, chMat);
-          if (isH) box(g, 0.36, 0.38, 0.04, cx, 0.66, cz + sgn * 0.16, chMat);
-          else box(g, 0.04, 0.38, 0.36, cx + sgn * 0.16, 0.66, cz, chMat);
+          box(g, 0.036, 0.44, 0.036, cx - 0.14, 0.22, cz - 0.14, chMat);
+          box(g, 0.036, 0.44, 0.036, cx + 0.14, 0.22, cz + 0.14, chMat);
+          if (isH) box(g, 0.36, 0.38, 0.038, cx, 0.66, cz + sgn * 0.16, chMat);
+          else box(g, 0.038, 0.38, 0.36, cx + sgn * 0.16, 0.66, cz, chMat);
         }
       }
       break;
@@ -207,26 +225,41 @@ function buildItemGroup(item, baseElevM, mats) {
     case 'counter': {
       const ch = 0.84;
       box(g, w, ch, d, 0, ch / 2, 0, mats.get('kitchenCabinet'));
+      // Plinth toe-kick + granite countertop + quartz backsplash strip
+      box(g, w * 0.99, 0.09, d * 0.92, 0, 0.045, -d * 0.02, mats.get('wallTrim'), false, true);
       box(g, w + 0.02, 0.05, d + 0.02, 0, ch + 0.025, 0, mats.get('kitchenCounter'));
-      // Overhead modular wall cabinet strip along edge
-      if (w >= d && w > 1.0) {
-        box(g, w * 0.88, 0.55, Math.min(d, 0.34), 0, 1.85, -d / 2 + Math.min(d, 0.34) / 2, mats.get('kitchenCabinet'));
+      if (w >= d && w > 0.8) {
+        // Subtle shutter dividers
+        const bays = Math.max(2, Math.min(6, Math.round(w / 0.58)));
+        for (let bIdx = 1; bIdx < bays; bIdx++) {
+          const sx = -w / 2 + (w * bIdx) / bays;
+          box(g, 0.014, ch * 0.82, 0.018, sx, ch * 0.5, d / 2 + 0.008, mats.get('windowFrame'), false, false);
+        }
+        // Overhead modular cabinets + warm under-cabinet LED strip
+        if (w > 1.0) {
+          box(g, w * 0.9, 0.56, Math.min(d, 0.34), 0, 1.88, -d / 2 + Math.min(d, 0.34) / 2, mats.get('kitchenCabinet'));
+          box(g, w * 0.86, 0.018, 0.04, 0, 1.59, -d / 2 + Math.min(d, 0.34) * 0.5, mats.get('ledStrip'), false, false);
+        }
+        box(g, w, 0.62, 0.02, 0, ch + 0.36, -d / 2 + 0.015, mats.get('backsplashTile'), false, true);
       }
       break;
     }
 
     case 'stove': {
-      // Raised 4-burner glass hob seated right on top of the kitchen counter!
+      // Raised 4-burner glass hob seated right on top of the kitchen counter + sleek chimney hood!
       const yTop = 0.895;
       box(g, w * 0.88, 0.04, d * 0.82, 0, yTop + 0.02, 0, mats.get('stoveGlass'), false, false);
       const bGeo = new THREE.CylinderGeometry(0.065, 0.065, 0.02, 12);
       for (const sx of [-0.22, 0.22]) {
         for (const sz of [-0.18, 0.18]) {
-          const bMesh = new THREE.Mesh(bGeo, mats.get('metalRailing'));
+          const bMesh = new THREE.Mesh(bGeo, mats.get('chrome'));
           bMesh.position.set(sx * w, yTop + 0.05, sz * d);
           g.add(bMesh);
         }
       }
+      // Minimalist charcoal steel chimney hood above hob
+      box(g, Math.min(0.75, w * 1.15), 0.1, Math.min(0.48, d * 0.92), 0, 1.66, 0, mats.get('windowFrame'), false, false);
+      box(g, 0.22, 0.72, 0.2, 0, 2.06, -d * 0.14, mats.get('applianceSteel'), false, false);
       break;
     }
 
@@ -293,16 +326,22 @@ function buildItemGroup(item, baseElevM, mats) {
     }
 
     case 'altar': {
-      // Traditional modern wooden pooja mandir unit with stepped base & brass accents
+      // Modern Indian wooden pooja mandir unit with stepped base, side pillars & warm diya glow
       const wood = mats.get('furnWood');
       const gold = mats.get('poojaGold');
       box(g, w, 0.72, d, 0, 0.36, 0, wood);
-      box(g, w * 0.9, 0.95, d * 0.45, 0, 1.18, -d * 0.22, mats.get('furnWoodLight'));
-      box(g, w * 0.96, 0.1, d * 0.88, 0, 1.7, 0, wood);
-      // Small brass kalash / diya accent on altar platform
-      const diya = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.24, 12), gold);
-      diya.position.set(0, 0.84, 0.02);
+      box(g, w * 0.9, 0.95, d * 0.42, 0, 1.18, -d * 0.24, mats.get('furnWoodLight'));
+      // Side pillars framing shrine alcove
+      box(g, 0.055, 0.92, 0.055, -w * 0.42, 1.18, d * 0.32, wood);
+      box(g, 0.055, 0.92, 0.055, w * 0.42, 1.18, d * 0.32, wood);
+      box(g, w * 0.98, 0.1, d * 0.9, 0, 1.7, 0, wood);
+      // Warm soft diya flame + brass bell
+      const diya = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.22, 12), gold);
+      diya.position.set(0, 0.83, 0.02);
       g.add(diya);
+      const flame = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 8), mats.get('poojaGlow'));
+      flame.position.set(0, 0.96, 0.02);
+      g.add(flame);
       const bell = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.1, 10), gold);
       bell.position.set(w * 0.24, 1.56, 0.05);
       g.add(bell);
@@ -311,9 +350,10 @@ function buildItemGroup(item, baseElevM, mats) {
 
     case 'washer': {
       box(g, w * 0.92, 0.85, d * 0.9, 0, 0.425, 0, mats.get('applianceWhite'));
+      box(g, w * 0.88, 0.12, 0.02, 0, 0.76, d * 0.45, mats.get('windowFrame'), false, false);
       const drum = new THREE.Mesh(new THREE.CylinderGeometry(Math.min(w, d) * 0.3, Math.min(w, d) * 0.3, 0.04, 16), mats.get('tvScreen'));
       drum.rotation.x = Math.PI / 2;
-      drum.position.set(0, 0.44, d * 0.46);
+      drum.position.set(0, 0.42, d * 0.46);
       g.add(drum);
       break;
     }
@@ -323,6 +363,47 @@ function buildItemGroup(item, baseElevM, mats) {
   }
 
   return g;
+}
+
+/**
+ * Sleek modern Indian 3-blade ceiling fan + recessed warm LED downlight canopy.
+ * Mounted inside `ceilingGroup` so hiding Roof/Ceiling hides the fan automatically.
+ */
+export function buildCeilingFan(cx, yCeil, cz, roomSpanM, mats) {
+  const g = new THREE.Group();
+  g.name = 'ceiling_fan';
+  g.position.set(cx, yCeil, cz);
+
+  const bodyMat = mats.get('fanBody');
+  const bladeMat = mats.get('fanBlade');
+  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.28, 8), bodyMat);
+  rod.position.set(0, -0.14, 0);
+  g.add(rod);
+
+  const canopy = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.05, 0.05, 12), bodyMat);
+  canopy.position.set(0, -0.025, 0);
+  g.add(canopy);
+
+  const rotor = new THREE.Group();
+  rotor.position.set(0, -0.29, 0);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.06, 16), bodyMat);
+  rotor.add(hub);
+  const lightDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.016, 14), mats.get('downlightDisc'));
+  lightDisc.position.set(0, -0.036, 0);
+  rotor.add(lightDisc);
+
+  const bladeLen = Math.min(0.62, Math.max(0.38, roomSpanM * 0.18));
+  for (let i = 0; i < 3; i++) {
+    const bPivot = new THREE.Group();
+    bPivot.rotation.y = (i * Math.PI * 2) / 3;
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(bladeLen, 0.012, 0.1), bladeMat);
+    blade.position.set(0.1 + bladeLen / 2, 0, 0);
+    blade.rotation.x = 0.08;
+    bPivot.add(blade);
+    rotor.add(bPivot);
+  }
+  g.add(rotor);
+  return { group: g, rotor };
 }
 
 /**
