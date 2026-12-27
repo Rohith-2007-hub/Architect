@@ -308,7 +308,7 @@ test('SVG renderer draws wall-free unified Open Terrace with thin parapet, flat 
   assert.ok(svg.includes('Parapet: 6"'), 'Upper-floor footer must note 6" parapet');
 });
 
-test('Geometry validator enforces Ground ceiling slab 1 ft front clearance, portico column clearance, and F1-only Front Open Terrace', () => {
+test('Geometry validator enforces Ground ceiling slab 1 ft front clearance, portico column clearance, and Front Open Terrace on upper floors only', () => {
   for (const facing of ['north', 'south', 'east', 'west']) {
     const geom = buildPlotGeometry(
       { plotWidth: 35, plotLength: 55, facing },
@@ -355,20 +355,25 @@ test('Geometry validator enforces Ground ceiling slab 1 ft front clearance, port
     assert.ok(vBadCol.hardFailures.some((f) => f.code === 'FRONT_SLAB_COLUMN_COLLISION'), `${facing} failed to catch column collision`);
   }
 
-  // 3. isFrontSlabTerrace is rejected on F0 and F2 (only valid on F1)
+  // 3. The front slab terrace is valid on every upper floor (F1 and F2) but never on the ground floor
   const gN = buildPlotGeometry({ plotWidth: 35, plotLength: 55, facing: 'north' }, { front: 15, rear: 3, sideU0: 2, sideU1: 2 });
   attachGroundCeilingSlab(gN, { type: 'bike', bayUv: { u: 2, v: 0.25, du: 8, dv: 6 }, bayRect: uvToWorldRect(2, 0.25, 8, 6, 35, 55, 'north'), vehicles: [] }, null);
-  const f2TerraceBad = validatePlanGeometry({
+  const withTerraceOn = (floorIdx) => validatePlanGeometry({
     plotGeom: gN,
     parking: { type: 'bike', bayUv: { u: 2, v: 0.25, du: 8, dv: 6 }, bayRect: uvToWorldRect(2, 0.25, 8, 6, 35, 55, 'north'), vehicles: [] },
     floors: [
       { floorIndex: 0, rooms: [{ id: 'r0', name: 'Living', type: 'living', ...gN.innerRect }], connectivity: { internalWalls: [], doors: [] } },
       { floorIndex: 1, rooms: [{ id: 'r1', name: 'Lounge', type: 'family_lounge', ...gN.innerRect }], connectivity: { internalWalls: [], doors: [] } },
-      { floorIndex: 2, rooms: [{ id: 'r2', name: 'Lounge', type: 'family_lounge', ...gN.innerRect }, { id: 'r2t', name: 'Open Terrace', type: 'open_terrace', isFrontSlabTerrace: true, ...gN.frontCeilingSlab.clearTerraceRects[0] }], connectivity: { internalWalls: [], doors: [] } },
-    ],
+      { floorIndex: 2, rooms: [{ id: 'r2', name: 'Lounge', type: 'family_lounge', ...gN.innerRect }], connectivity: { internalWalls: [], doors: [] } },
+    ].map((f) => (f.floorIndex !== floorIdx ? f : {
+      ...f,
+      rooms: [...f.rooms, { id: `r${floorIdx}t`, name: 'Open Terrace', type: 'open_terrace', isFrontSlabTerrace: true, ...gN.frontCeilingSlab.clearTerraceRects[0] }],
+    })),
   });
-  assert.equal(f2TerraceBad.hardPassed, false);
-  assert.ok(f2TerraceBad.hardFailures.some((f) => f.code === 'ROOM_OUTSIDE_ENVELOPE'));
+  const outside = (res) => res.hardFailures.some((f) => f.code === 'ROOM_OUTSIDE_ENVELOPE');
+  assert.equal(outside(withTerraceOn(0)), true);
+  assert.equal(outside(withTerraceOn(1)), false);
+  assert.equal(outside(withTerraceOn(2)), false);
 });
 
 test('Geometry and multi-floor validators enforce single-bath area/width caps and F1/F2 stair-landing door alignment', () => {
@@ -431,7 +436,7 @@ test('Geometry and multi-floor validators enforce single-bath area/width caps an
   delete badEntrySide.floors[1].connectivity.upperHouseEntryDoor.side;
   const mfEntryRes = validateMultiFloor(badEntrySide, { floorCount: 2, floors: 'G+1', bhk: 4 });
   assert.equal(mfEntryRes.hardPassed, false);
-  assert.ok(mfEntryRes.hardFailures.some((f) => f.code === 'F1_ENTRY_CONTINUITY_BROKEN'));
+  assert.ok(mfEntryRes.hardFailures.some((f) => f.code === 'UPPER_ENTRY_CONTINUITY_BROKEN'));
 });
 
 test('SVG annotations (CEILING SLAB OVERHANG, Setback, Parking, ENTRY, Room pills) never collide across N/S/E/W x G/G+1/G+2', () => {

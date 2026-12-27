@@ -578,11 +578,15 @@ test('Natural-language plurals, floor-scoped resize, dining/kitchen trade-off, b
   assert.equal(bathMod1.applied, true);
   const nextBath1 = bathMod1.result.candidates[0].floors[0].rooms.find((r) => r.id === 'f0_bath_common');
   assert.ok(nextBath1.w > prevBath.w, 'Expected Common Bath depth (w) to increase cleanly from 5.0 ft');
-  const bathMod2 = applyModificationProposal({
-    currentInput: bathMod1.updatedInput,
-    currentCandidate: bathMod1.result.candidates[0],
-    modifications: [{ action: 'resize_room', room_id: 'f0_bath_common', room_type: 'common_bath', property: 'depth', operation: 'increase', amount_ft: 2 }],
-  });
+  // Keep asking until the 9.5 ft limit is reached
+  let bathMod2 = bathMod1;
+  for (let i = 0; i < 4 && bathMod2.applied; i++) {
+    bathMod2 = applyModificationProposal({
+      currentInput: bathMod2.updatedInput,
+      currentCandidate: bathMod2.result.candidates[0],
+      modifications: [{ action: 'resize_room', room_id: 'f0_bath_common', room_type: 'common_bath', property: 'depth', operation: 'increase', amount_ft: 2 }],
+    });
+  }
   assert.equal(bathMod2.applied, false, 'Expected no-op resize at max cap to report applied:false rather than false confirmation');
   assert.match(bathMod2.reason, /previous valid plan has been preserved/i);
 
@@ -794,16 +798,16 @@ test('Regression: 7 audited AI House Assistant issues remain fixed', async () =>
   const setStep = applyModificationProposal({
     currentInput: g1Input,
     currentCandidate: g1Res.candidates[0],
-    modifications: [{ action: 'resize_room', room_id: 'f0_bed_master', room_type: 'master_bedroom', property: 'width', operation: 'set', target_ft: 12 }],
+    modifications: [{ action: 'resize_room', room_id: 'f0_bed_2', room_type: 'other_bedroom', property: 'width', operation: 'set', target_ft: 13 }],
   });
   assert.equal(setStep.applied, true);
   const incStep = applyModificationProposal({
     currentInput: setStep.updatedInput,
     currentCandidate: setStep.result.candidates[0],
-    modifications: [{ action: 'resize_room', room_id: 'f0_bed_master', room_type: 'master_bedroom', property: 'width', operation: 'increase', amount_ft: 1 }],
+    modifications: [{ action: 'resize_room', room_id: 'f0_bed_2', room_type: 'other_bedroom', property: 'width', operation: 'increase', amount_ft: 1 }],
   });
   assert.equal(incStep.applied, true);
-  const afterPref = incStep.updatedInput.aiPreferences.roomSizeBias.f0_bed_master;
+  const afterPref = incStep.updatedInput.aiPreferences.roomSizeBias.f0_bed_2;
   assert.equal(afterPref.targetWidthFt, undefined);
   assert.ok(afterPref.widthDelta > 0);
 
@@ -850,7 +854,7 @@ test('Regression: 7 audited AI House Assistant issues remain fixed', async () =>
         name: 'propose_floor_plan_edit',
         args: {
           reply: 'I can widen Bedroom 3 once you confirm.',
-          modifications: [{ action: 'resize_room', room_id: 'f1_bed_3', room_type: 'other_bedroom', property: 'width', operation: 'set', target_ft: 12 }],
+          modifications: [{ action: 'resize_room', room_id: 'f1_bed_3', room_type: 'other_bedroom', property: 'width', operation: 'set', target_ft: 13 }],
         },
       },
     }),
@@ -862,7 +866,7 @@ test('Regression: 7 audited AI House Assistant issues remain fixed', async () =>
     const chatRes = await (await fetch(`${baseUrl}/api/ai/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: 'Set bedroom 3 width to 12 ft', planContext: multiFloorCtx }),
+      body: JSON.stringify({ message: 'Set bedroom 3 width to 13 ft', planContext: multiFloorCtx }),
     })).json();
     assert.equal(chatRes.intent, 'modify_floor_plan');
     assert.equal(chatRes.preview.validatedModifications[0].room_id, 'f1_bed_3');
@@ -872,7 +876,7 @@ test('Regression: 7 audited AI House Assistant issues remain fixed', async () =>
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ currentInput: g1Input, planContext: multiFloorCtx, modifications: chatRes.preview.validatedModifications }),
     })).json();
-    assert.equal(appliedBody.applied, true);
+    assert.equal(appliedBody.applied, true, appliedBody.reason);
     const f1Baseline = appliedBody.updatedInput.aiPreferences.baselineRooms.find((r) => r.id === 'f1_bed_3');
     assert.ok(f1Baseline);
     assert.equal(f1Baseline.floor, 1);
@@ -1076,9 +1080,9 @@ test('Regression: LLM guardrails block fake door substitutions, fake promises, c
     checkKey: async () => 'Connected',
   };
   const cfg = () => getAiConfig({ GEMINI_API_KEY: 'AIzaTestMockKey000000000000000' });
-  assert.equal(cfg().maxResponseTokens, 1400);
+  assert.equal(cfg().maxResponseTokens, 3000);
   assert.equal(cfg().maxHistoryTurns, 8);
-  assert.equal(cfg().fallbackModels.gemini[0], 'gemini-flash-latest');
+  assert.equal(cfg().fallbackModels.gemini[0], 'gemini-3.5-flash-lite');
 
   const pm = createProviderManager({ getConfig: cfg, providersOverride: { gemini: mockProv, groq: mockProv } });
   await withServer({ getConfig: cfg, providerManager: pm }, async (baseUrl) => {
