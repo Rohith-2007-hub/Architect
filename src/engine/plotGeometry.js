@@ -667,15 +667,16 @@ export function computeUpperFloorSetbackMeta(plotGeom, extStair = null) {
     wingExtended = true;
   }
 
-  // Extend F1 front ceiling terrace slab rects on zeroLotSide when clear of extStair
-  const extendSlabRectList = (list) => (list || []).map((r) => {
-    if (edgeAlignsOnSide(r, plotGeom.outerRect, zeroLotSide, 0.18) && canExtendStrip(r, zeroLotShiftFt)) {
+  // Extend the front terrace slab rects on zeroLotSide when clear of extStair, so the side parapet
+  // stands exactly over the compound wall. Clear rects sit one 0.5 ft parapet inside the slab.
+  const extendSlabRectList = (list, tol) => (list || []).map((r) => {
+    if (edgeAlignsOnSide(r, plotGeom.outerRect, zeroLotSide, tol) && canExtendStrip(r, zeroLotShiftFt)) {
       return { ...clampRectToPlot(extendRectOnSide(r, zeroLotSide, zeroLotShiftFt), plotGeom.plotRect), uv: r.uv ? { ...r.uv } : null };
     }
     return { ...r, uv: r.uv ? { ...r.uv } : null };
   });
-  const upperFrontSlabOuterRects = frontCeilingSlab?.outerRects ? extendSlabRectList(frontCeilingSlab.outerRects) : [];
-  const upperFrontSlabClearRects = frontCeilingSlab?.clearTerraceRects ? extendSlabRectList(frontCeilingSlab.clearTerraceRects) : [];
+  const upperFrontSlabOuterRects = frontCeilingSlab?.outerRects ? extendSlabRectList(frontCeilingSlab.outerRects, 0.18) : [];
+  const upperFrontSlabClearRects = frontCeilingSlab?.clearTerraceRects ? extendSlabRectList(frontCeilingSlab.clearTerraceRects, 0.6) : [];
 
   // Keep the wider Vastu setback side clean and open (matching Ground Floor — no double-line cantilevered wall).
   return {
@@ -716,7 +717,7 @@ export function extendUpperFloorRoomsToZeroLot(floorPlan, meta, extStair = null)
   for (const r of floorPlan.rooms) {
     if (r.type === 'staircase') continue;
     const refMatches = r.isFrontSlabTerrace
-      ? edgeAlignsOnSide(r, meta._groundOuterRect || innerRef, zeroLotSide, 0.25)
+      ? edgeAlignsOnSide(r, meta._groundOuterRect || innerRef, zeroLotSide, 0.6)
       : (edgeAlignsOnSide(r, meta._groundInnerRect || innerRef, zeroLotSide, 0.12) ||
          (meta.wingExtended && edgeAlignsOnSide(r, meta._groundWingInnerRect, zeroLotSide, 0.12)));
     if (!refMatches) continue;

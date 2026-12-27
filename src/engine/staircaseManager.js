@@ -117,7 +117,8 @@ export function buildExternalStaircase(plotGeom, attachSide, startAlongWall, sta
   const terraceOnEast = (attachSide === 'north' || attachSide === 'south')
     ? Math.abs(rect.x - mainOuter.x) <= Math.abs((mainOuter.x + mainOuter.w) - (rect.x + rect.w))
     : false;
-  const tiers = floorCount > 1 ? floorCount - 1 : 1;
+  // One flight pair per storey: the last one reaches the roof, where the water tanks are.
+  const tiers = Math.max(1, floorCount);
   const stairOpts = { runNS, terraceOnEast, rect, floorCount, tiers };
   const stairGeom = buildDoglegInside(inner, runNS, entrySide, attachSide, stairOpts);
 

@@ -70,6 +70,17 @@ export function formatDims(wFt, hFt, unit = 'ft') {
   return `${formatLength(wFt, 'ft')} × ${formatLength(hFt, 'ft')}`;
 }
 
+/** Land area in cents (1 cent = 1/100 acre = 435.6 sq ft), as quoted on South Indian sale deeds. */
+export const SQFT_PER_CENT = 435.6;
+
+export function toCents(sqFt) {
+  return Number(sqFt) / SQFT_PER_CENT;
+}
+
+export function formatCents(sqFt) {
+  return `${toCents(sqFt).toFixed(2)} cents`;
+}
+
 /** Format area in sq ft or sq m / sq yd. */
 export function formatArea(sqFt, unit = 'ft') {
   if (unit === 'm') {
