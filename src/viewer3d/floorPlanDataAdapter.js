@@ -163,9 +163,14 @@ function buildCornerPillarsFt(envRect, wingRect, extT, fpRooms, wallsFt) {
  * Return logical room key so seamlessly merged wings (`mergeGroup`) group into one
  * human-facing room ("Living Hall", "Family Lounge", "Open Terrace", etc.).
  */
-function logicalKeyForRoom(r) {
+function logicalKeyForRoom(r, floorRooms = []) {
   if (r.type === 'open_terrace') {
     return r.mergeGroup || (r.name === 'Entry Balcony' ? 'entry_balcony' : r.name === 'Balcony' ? 'balcony' : 'open_terrace');
+  }
+  if (r.isExtension && r.mergeGroup) {
+    // Some layouts tag only the wing (e.g. a 3' dining strip): fold it into its parent room.
+    const parent = floorRooms.find((o) => o.id === r.id.replace(/_wing_\d+$/, '') && !o.mergeGroup);
+    if (parent) return parent.id;
   }
   if (r.mergeGroup) return r.mergeGroup;
   return r.id;
@@ -277,16 +282,16 @@ function rectFtTo3D(rect, originX, originZ) {
 }
 
 /**
- * Build 0.5 ft perimeter parapet walls for Ground Ceiling Slab's F1 Front Open Terrace,
+ * Build 0.5 ft perimeter parapet walls for the front terrace of an upper floor,
  * strictly along exposed exterior boundaries (never on house wall, terrace bridge, or stair threshold!).
  */
 function buildFrontSlabParapetWalls(floorPlan, geom, extStair, originX, originZ, parapetHeightFt) {
   const slab = geom?.frontCeilingSlab;
-  const upperMeta = floorPlan.floorIndex === 1 ? (geom?.upperFloorMeta || null) : null;
+  const upperMeta = geom?.upperFloorMeta || null;
   const slabRects = (upperMeta?.upperFrontSlabOuterRects?.length)
     ? upperMeta.upperFrontSlabOuterRects
     : (slab?.outerRects || []);
-  if (floorPlan.floorIndex !== 1 || !slabRects.length) return [];
+  if (floorPlan.floorIndex < 1 || !slabRects.length) return [];
   const frontRooms = floorPlan.rooms.filter((r) => r.isFrontSlabTerrace);
   if (frontRooms.length === 0) return [];
 
@@ -342,7 +347,8 @@ function buildFrontSlabParapetWalls(floorPlan, geom, extStair, originX, originZ,
     };
     check(slabRects, 0.08);
     check(houseRects, 0.14);
-    if (stairRect) check([stairRect], 0.14);
+    // Beside the stair only the gate stays open; the rest needs a guard wall.
+    if (stairRect && !gateDoor) check([stairRect], 0.14);
     if (gateDoor) {
       const gIsH = gateDoor.orientation === 'h';
       if (gIsH && side === 'north' && (Math.abs(gateDoor.yEnd - edgePos) <= 0.25 || Math.abs(gateDoor.y - edgePos) <= 0.25)) {
@@ -505,8 +511,10 @@ function extractNormalizedWalls(floorPlan, roomsById, originX, originZ, clearHei
       const oy = Math.min(rectFt.y + rectFt.h + pad, tr.y + tr.h) - Math.max(rectFt.y - pad, tr.y);
       return ox > 0.1 && oy > 0.1;
     }).length;
+    // Only short stubs can be interior leftovers. A longer parapet guards a real edge and must stay.
+    if (Math.max(rectFt.w, rectFt.h) > 1.25) return false;
     if (hitCount >= 3) return true;
-    if (hitCount >= 2 && Math.max(rectFt.w, rectFt.h) <= 1.25) {
+    if (hitCount >= 2) {
       const cx = rectFt.x + rectFt.w / 2;
       const cy = rectFt.y + rectFt.h / 2;
       // Check outward face probe OR whether this stub bridges directly into Front Open Terrace / adjacent deck
@@ -581,7 +589,7 @@ function extractNormalizedWalls(floorPlan, roomsById, originX, originZ, clearHei
     });
   }
 
-  // 1b. Exposed exterior parapet walls around F1 Front Open Terrace slab
+  // 1b. Exposed exterior parapet walls around the front terrace slab
   if (geom) {
     walls.push(...buildFrontSlabParapetWalls(floorPlan, geom, extStair, originX, originZ, parapetHeightFt));
   }
@@ -1021,6 +1029,11 @@ function relocateFloatingTvUnits(logicalRooms) {
 /**
  * Normalize furniture items belonging to a room part.
  */
+// The 2D plan's `facing` on these is the way the *person* faces (cooking or praying towards
+// the east); 3D needs the way the front of the unit faces, which is back at the person.
+const PERSON_FACING_KINDS = new Set(['stove', 'altar', 'pooja_altar']);
+const OPPOSITE_SIDE = { north: 'south', south: 'north', east: 'west', west: 'east' };
+
 function extractRoomFurniture(room, originX, originZ) {
   const items = [];
   for (const f of room.furniture || []) {
@@ -1032,7 +1045,7 @@ function extractRoomFurniture(room, originX, originZ) {
       kind: f.kind,
       label: f.label || f.kind,
       side: f.side || null,
-      facing: f.facing || null,
+      facing: (PERSON_FACING_KINDS.has(f.kind) ? OPPOSITE_SIDE[f.facing] : f.facing) || null,
       opp: f.opp || null,
       bounds,
     });
@@ -1079,7 +1092,7 @@ function extractExternalStair(extStair, floorCount, originX, originZ, baseElevFt
     baseElevFt,
     baseElevM: round(ftToM(baseElevFt), 4),
     floorCount,
-    tiers: Number(extStair.tiers || si.tiers) || (floorCount > 1 ? floorCount - 1 : 1),
+    tiers: Number(extStair.tiers || si.tiers) || Math.max(1, floorCount),
     principalAscentDir: si.principalAscentDir || 'south',
     flights: (si.flights || []).map(mapFlight),
     landings: (si.landings || []).map((l) => rectFtTo3D(l, originX, originZ)),
@@ -1093,7 +1106,51 @@ function extractExternalStair(extStair, floorCount, originX, originZ, baseElevFt
       endM: round(ftToM(si.upperTerraceEdge.end - (si.upperTerraceEdge.orientation === 'v' ? originZ : originX)), 4),
     } : null,
     stairTerraceGate: null,
+    roofGate: null,
     tierTerraceGates: [],
+  };
+}
+
+/**
+ * When the top floor steps back behind an open terrace, its roof and the front slab at the head of
+ * the stairs are two islands. Returns a 5 ft wide slab joining them (lined up with the entry door,
+ * so it also shelters the way in), or null when they already touch.
+ */
+function roofBridgeBounds(houseRects, frontRects, stairBounds, entry) {
+  const TOUCH = 0.24;
+  const overlap = (a, b, lo, hi) => Math.min(a[hi], b[hi]) - Math.max(a[lo], b[lo]);
+  let best = null;
+  for (const h of houseRects) {
+    for (const f of frontRects) {
+      const ox = overlap(h, f, 'minXM', 'maxXM');
+      const oz = overlap(h, f, 'minZM', 'maxZM');
+      if (ox > -TOUCH && oz > -TOUCH && Math.max(ox, oz) > 0.7) return null;
+      const alongX = ox < 0;
+      if ((alongX ? oz : ox) < 1 || (!alongX && oz >= 0)) continue;
+      const gap = alongX ? -ox : -oz;
+      const [lo, hi] = alongX ? ['minZM', 'maxZM'] : ['minXM', 'maxXM'];
+      const from = Math.max(h[lo], f[lo]);
+      const to = Math.min(h[hi], f[hi]);
+      const width = Math.min(1.524, to - from);
+      const want = entry ? (alongX ? entry.z : entry.x) : (from + to) / 2;
+      const mid = Math.max(from + width / 2, Math.min(to - width / 2, want));
+      const [glo, ghi] = alongX ? ['minXM', 'maxXM'] : ['minZM', 'maxZM'];
+      const g0 = Math.min(h[ghi], f[ghi]) - 0.3;
+      const g1 = Math.max(h[glo], f[glo]) + 0.3;
+      const x0 = alongX ? g0 : mid - width / 2;
+      const x1 = alongX ? g1 : mid + width / 2;
+      const z0 = alongX ? mid - width / 2 : g0;
+      const z1 = alongX ? mid + width / 2 : g1;
+      const s = stairBounds;
+      if (s && x0 < s.maxXM && x1 > s.minXM && z0 < s.maxZM && z1 > s.minZM) continue;
+      if (!best || gap < best.gap - 0.01) best = { gap, x0, x1, z0, z1 };
+    }
+  }
+  if (!best) return null;
+  const { x0, x1, z0, z1 } = best;
+  return {
+    minXM: round(x0, 4), maxXM: round(x1, 4), minZM: round(z0, 4), maxZM: round(z1, 4),
+    cxM: round((x0 + x1) / 2, 4), czM: round((z0 + z1) / 2, 4), wM: round(x1 - x0, 4), dM: round(z1 - z0, 4),
   };
 }
 
@@ -1169,7 +1226,12 @@ export function adaptFloorPlanTo3D(candidate) {
       isParapet: Boolean(w.isParapet),
       rectFt: { x: w.bounds.xFt, y: w.bounds.zFt, w: w.bounds.wFt, h: w.bounds.dFt },
     }));
-    const cleanedPillars = buildCornerPillarsFt(innerForFloor, wingInnerForFloor, extT, fp.rooms, filteredWallsFt);
+    // Where an L-shaped plan steps out, a corner pillar can land inside a window: drop those.
+    const openingsFt = [...(fp.windows || []), ...(fp.connectivity?.doors || []).filter((d) => !d.isTerraceSeam)];
+    const cleanedPillars = buildCornerPillarsFt(innerForFloor, wingInnerForFloor, extT, fp.rooms, filteredWallsFt)
+      .filter((p) => !openingsFt.some((o) =>
+        Math.min(p.x + p.w, o.xEnd) - Math.max(p.x, o.x) > 0.05
+        && Math.min(p.y + p.h, o.yEnd) - Math.max(p.y, o.y) > 0.05));
     const cornerPillars = cleanedPillars
       .filter((p) => !p.isParapet)
       .map((p) => rectFtTo3D(p, originX, originZ));
@@ -1187,7 +1249,7 @@ export function adaptFloorPlanTo3D(candidate) {
       isExtension: Boolean(rm.isExtension),
       isFrontSlabTerrace: Boolean(rm.isFrontSlabTerrace),
       mergeGroup: rm.mergeGroup || null,
-      logicalKey: logicalKeyForRoom(rm),
+      logicalKey: logicalKeyForRoom(rm, fp.rooms),
       bounds: rectFtTo3D(rm, originX, originZ),
       areaSqFt: round(rm.w * rm.h, 2),
       zone: getVastuZoneForPoint(rm.x + rm.w / 2, rm.y + rm.h / 2, innerForFloor),
@@ -1201,7 +1263,7 @@ export function adaptFloorPlanTo3D(candidate) {
       const k = p.logicalKey;
       if (!logicalMap.has(k)) {
         logicalMap.set(k, {
-          id: p.isExtension ? k : p.id,
+          id: p.isExtension ? `f${i}_${k}` : p.id,
           logicalKey: k,
           name: p.name,
           type: p.type,
@@ -1430,6 +1492,8 @@ export function adaptFloorPlanTo3D(candidate) {
     externalStair.tierTerraceGates = [f1Gate, f2Gate];
     if (f1Gate) {
       externalStair.stairTerraceGate = f1Gate;
+      // Same landing, one or two storeys higher: the last flight opens onto the roof here.
+      externalStair.roofGate = { ...f1Gate, id: 'roof_stair_gate', roomId: null };
     } else if (candidate.floors.length === 1 && frontCeilingSlab && externalStair.upperTerraceEdge) {
       const ute = externalStair.upperTerraceEdge;
       const pad = externalStair.wallThicknessFt || 0.5;
@@ -1457,7 +1521,19 @@ export function adaptFloorPlanTo3D(candidate) {
         },
       };
       externalStair.tierTerraceGates[0] = externalStair.stairTerraceGate;
+      externalStair.roofGate = externalStair.stairTerraceGate;
     }
+  }
+
+  const topFloor = floors[floors.length - 1];
+  if (floors.length > 1 && frontCeilingSlab && topFloor) {
+    const frontRects = frontCeilingSlab.upperOuterBoundsList?.length ? frontCeilingSlab.upperOuterBoundsList : frontCeilingSlab.outerBoundsList;
+    const entry = candidate.floors[floors.length - 1].connectivity?.upperHouseEntryDoor;
+    const bridge = roofBridgeBounds(topFloor.enclosedSlabs, frontRects || [], externalStair?.outerBounds, entry ? {
+      x: ftToM((entry.x + entry.xEnd) / 2 - originX),
+      z: ftToM((entry.y + entry.yEnd) / 2 - originZ),
+    } : null);
+    if (bridge) topFloor.roofBridges = [bridge];
   }
 
   return {

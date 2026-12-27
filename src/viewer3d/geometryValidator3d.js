@@ -146,8 +146,8 @@ export function validate3DSceneData(sceneData, sourceCandidate = null) {
 
     for (const p of fl.parts || []) {
       if (p.isFrontSlabTerrace) {
-        if (fl.floorIndex !== 1) {
-          errors.push(`Front slab terrace part ${p.id} is only valid on First Floor.`);
+        if (fl.floorIndex < 1) {
+          errors.push(`Front slab terrace part ${p.id} is only valid on upper floors.`);
         } else if (!frontSlab || (!boundsInsideAny(p.bounds, validFrontClears, 0.06) && !boundsInsideAny(p.bounds, validFrontOuters, 0.06))) {
           errors.push(`Front Open Terrace part ${p.id} falls outside Ground ceiling slab bounds.`);
         }
