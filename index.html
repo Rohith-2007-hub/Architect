@@ -1,195 +1,170 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en-IN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#1e3a8a" />
-  <title>Vastu Floor Plan Studio — Constraint-Based Residential Engine</title>
+  <meta name="theme-color" content="#1d4a40" />
+  <title>Vastu Floor Plan Studio</title>
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="src/viewer3d/viewer3d.css" />
 </head>
 <body>
   <header class="app-header">
     <div class="brand">
-      <div class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
-          <rect x="3" y="3" width="18" height="18" rx="2"/>
-          <line x1="3" y1="11" x2="21" y2="11"/>
-          <line x1="12" y1="3" x2="12" y2="21"/>
-        </svg>
-      </div>
-      <div>
-        <h1>Vastu Floor Plan Studio</h1>
-        <p class="subtitle">Constraint-based residential layout &amp; validation engine</p>
-      </div>
+      <svg class="brand-mark" viewBox="0 0 30 30" width="30" height="30" aria-hidden="true">
+        <rect width="30" height="30" fill="#1d4a40"/>
+        <path d="M15 0h15v15H15z" fill="#f0b429"/>
+        <path d="M4.5 4.5h21v21h-21zM15 4.5v21M4.5 15h21" fill="none" stroke="#fff" stroke-width="2"/>
+      </svg>
+      <h1>Vastu Floor Plan Studio</h1>
     </div>
-    <div class="header-actions">
-      <button id="btnOpenAiAssistant" class="btn btn-ai-header" type="button" aria-expanded="false" aria-controls="aiAssistantDrawer">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-        </svg>
-        <span>AI House Assistant</span>
-      </button>
-    </div>
+    <button id="btnOpenAiAssistant" class="btn btn-quiet" type="button" aria-expanded="false" aria-controls="aiAssistantDrawer"><span>Ask<span class="wide-only"> the assistant</span></span></button>
   </header>
 
-  <main class="workspace">
-    <!-- Left Input Sidebar -->
-    <aside class="panel sidebar" aria-label="Plot and House Requirements">
-      <form id="planForm" novalidate>
-        <section class="form-section">
-          <h2>Plot &amp; Units</h2>
-          <label class="field">
-            <span>Measurement Unit</span>
+  <main class="workspace" data-view="plot">
+    <form id="planForm" class="plot-panel" aria-label="Your plot and house" novalidate>
+      <fieldset class="ask">
+        <legend>Plot size</legend>
+        <div class="size-row">
+          <label class="size-field">
+            <span>Road side</span>
+            <input id="plotWidth" name="plotWidth" type="number" inputmode="decimal" step="any" value="30" aria-describedby="widthHint" required />
+          </label>
+          <span class="size-times" aria-hidden="true">×</span>
+          <label class="size-field">
+            <span>Front to back</span>
+            <input id="plotLength" name="plotLength" type="number" inputmode="decimal" step="any" value="50" aria-describedby="lengthHint" required />
+          </label>
+          <label class="size-field">
+            <span>Unit</span>
             <select id="unitSelect" name="unit">
-              <option value="ft" selected>Feet (ft)</option>
-              <option value="m">Meters (m)</option>
-              <option value="yd">Yards (yd)</option>
+              <option value="ft" selected>feet</option>
+              <option value="m">metres</option>
+              <option value="yd">yards</option>
             </select>
           </label>
-          <div class="field-row">
-            <label class="field">
-              <span>Plot Width <small id="widthHint">(25–55 ft)</small></span>
-              <input id="plotWidth" name="plotWidth" type="number" step="0.5" value="35" required />
-            </label>
-            <label class="field">
-              <span>Plot Length <small id="lengthHint">(40–70 ft)</small></span>
-              <input id="plotLength" name="plotLength" type="number" step="0.5" value="55" required />
-            </label>
-          </div>
-        </section>
-
-        <section class="form-section">
-          <h2>Road-Facing Direction</h2>
-          <div class="compass-picker" role="radiogroup" aria-label="Road-facing direction">
-            <label class="dir-btn"><input type="radio" name="facing" value="north" /><span>North</span></label>
-            <label class="dir-btn"><input type="radio" name="facing" value="east" checked /><span>East</span></label>
-            <label class="dir-btn"><input type="radio" name="facing" value="south" /><span>South</span></label>
-            <label class="dir-btn"><input type="radio" name="facing" value="west" /><span>West</span></label>
-          </div>
-        </section>
-
-        <section class="form-section">
-          <h2>Building Program</h2>
-          <label class="field">
-            <span>Building Type</span>
-            <select id="buildingType" name="buildingType">
-              <option value="individual" selected>Individual House</option>
-              <option value="duplex">Duplex House (Not Available Yet)</option>
-              <option value="rental">Rental Building (Not Available Yet)</option>
-            </select>
-          </label>
-          <div class="field-row">
-            <label class="field">
-              <span>Floors</span>
-              <select id="floorsSelect" name="floors">
-                <option value="G" selected>G (Ground)</option>
-                <option value="G+1">G+1 (Two)</option>
-                <option value="G+2">G+2 (Three)</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Total BHK</span>
-              <select id="bhkSelect" name="bhk"></select>
-            </label>
-          </div>
-          <label class="field">
-            <span>Parking Requirement</span>
-            <select id="parkingSelect" name="parking">
-              <option value="bike">Bike Parking</option>
-              <option value="single_car" selected>Single-Car Parking</option>
-            </select>
-          </label>
-        </section>
-
-        <section class="form-section">
-          <h2>Optional Rooms</h2>
-          <label class="toggle-field">
-            <input id="hasPooja" type="checkbox" checked />
-            <span>Separate Pooja Room (Northeast)</span>
-          </label>
-          <label class="toggle-field">
-            <input id="hasDrawing" type="checkbox" />
-            <span>Separate Drawing Room (Near Entry)</span>
-          </label>
-        </section>
-
-        <button id="btnGenerate" type="submit" class="btn btn-primary btn-block">Generate Floor Plans</button>
-        <p class="form-note">Side &amp; rear setbacks default to a minimum of 2 ft. All rooms are validated geometrically before display.</p>
-      </form>
-    </aside>
-
-    <!-- Center Blueprint Stage -->
-    <section class="stage" aria-label="Floor Plan Viewer">
-      <div class="stage-toolbar">
-        <div id="candidateTabs" class="tab-group" aria-label="Candidate layouts"></div>
-        <div id="floorTabs" class="tab-group" aria-label="Floors"></div>
-        <div class="toolbar-controls">
-          <label class="chip-toggle"><input id="chkFurniture" type="checkbox" checked /><span>Furniture</span></label>
-          <label class="chip-toggle"><input id="chkDimensions" type="checkbox" checked /><span>Dims</span></label>
-          <label class="chip-toggle"><input id="chkVastuGrid" type="checkbox" /><span>Vastu Grid</span></label>
-          <div class="zoom-controls">
-            <button id="btnZoomOut" class="icon-btn" type="button" title="Zoom out">−</button>
-            <span id="zoomLabel">100%</span>
-            <button id="btnZoomIn" class="icon-btn" type="button" title="Zoom in">+</button>
-            <button id="btnZoomReset" class="icon-btn" type="button" title="Fit view">Fit</button>
-          </div>
         </div>
+        <p id="widthHint" class="size-error" role="alert" hidden></p>
+        <p id="lengthHint" class="size-error" role="alert" hidden></p>
+      </fieldset>
+
+      <fieldset class="ask">
+        <legend>Which side is the road?</legend>
+        <div class="segments">
+          <label><input type="radio" name="facing" value="north" /><span>North</span></label>
+          <label><input type="radio" name="facing" value="east" checked /><span>East</span></label>
+          <label><input type="radio" name="facing" value="south" /><span>South</span></label>
+          <label><input type="radio" name="facing" value="west" /><span>West</span></label>
+        </div>
+      </fieldset>
+
+      <div class="plot-summary">
+        <svg id="plotBoard" aria-hidden="true"></svg>
+        <div id="plotArea" aria-live="polite"></div>
       </div>
 
-      <div id="planPrimaryActions" class="plan-primary-actions" hidden>
-        <button id="btnView3d" class="btn btn-3d btn-spotlight" type="button" disabled>
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <div class="ask"><span>How many floors?</span>
+        <select id="floorsSelect" name="floors" aria-label="How many floors?">
+          <option value="G" selected>1 floor</option>
+          <option value="G+1">2 (G+1)</option>
+          <option value="G+2">3 (G+2)</option>
+        </select>
+      </div>
+      <div class="ask"><span>Bedrooms in the whole house (BHK)</span>
+        <select id="bhkSelect" name="bhk" aria-label="Bedrooms in the whole house"></select>
+      </div>
+      <div class="ask"><span>Parking</span>
+        <select id="parkingSelect" name="parking" aria-label="Parking">
+          <option value="bike">Bikes only</option>
+          <option value="single_car" selected>One car</option>
+        </select>
+      </div>
+      <fieldset class="ask">
+        <legend>Extra rooms</legend>
+        <div class="checks">
+          <label><input id="hasPooja" type="checkbox" checked /><span>Pooja room</span></label>
+          <label><input id="hasDrawing" type="checkbox" /><span>Drawing room</span></label>
+        </div>
+      </fieldset>
+      <!-- Only individual houses can be drawn today, so this is not asked. -->
+      <select id="buildingType" name="buildingType" hidden>
+        <option value="individual" selected>Individual house</option>
+        <option value="duplex">Duplex</option>
+        <option value="rental">Rental building</option>
+      </select>
+
+      <div class="draw-bar">
+        <button id="btnGenerate" type="submit" class="btn btn-main">Show my plans</button>
+      </div>
+    </form>
+
+    <section class="stage" aria-label="Floor plan">
+      <div class="stage-bar">
+        <div id="candidateTabs" class="option-tabs" role="group" aria-label="Plan options"></div>
+        <div id="planPrimaryActions" class="plan-actions" hidden>
+          <button id="btnView3d" class="btn btn-3d" type="button" disabled>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/>
             <path d="M3 7l9 5 9-5"/>
             <path d="M12 12v10"/>
           </svg>
-          <span>View in 3D</span>
-        </button>
-        <button id="btnDownloadImage" class="btn btn-download btn-spotlight" type="button" hidden>
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <span>View in 3D</span>
+          </button>
+          <button id="btnDownloadImage" class="btn btn-quiet" type="button" hidden>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
             <polyline points="7 10 12 15 17 10"/>
             <line x1="12" y1="15" x2="12" y2="3"/>
           </svg>
-          <span>Download Image</span>
-        </button>
-        <button id="btnDownloadPdf" class="btn btn-download btn-spotlight" type="button" hidden>
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <span>Download image</span>
+          </button>
+          <button id="btnDownloadPdf" class="btn btn-quiet" type="button" hidden>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
             <polyline points="14 2 14 8 20 8"/>
             <path d="M12 18v-6"/>
             <polyline points="9 15 12 18 15 15"/>
           </svg>
-          <span>Download PDF</span>
-        </button>
-      </div>
-
-      <div id="canvasViewport" class="canvas-viewport">
-        <div id="canvasContainer" class="canvas-container">
-          <div class="empty-state">
-            <h2>Ready to design</h2>
-            <p>Configure your plot dimensions, facing direction, floors, BHK, and parking, then generate validated Vastu-based floor plans.</p>
-          </div>
+            <span>Download PDF</span>
+          </button>
         </div>
+      </div>
+      <div class="stage-tools">
+        <div id="floorTabs" class="segments floor-tabs" role="group" aria-label="Floors"></div>
+        <div class="layer-toggles">
+          <label><input id="chkFurniture" type="checkbox" checked /><span>Furniture</span></label>
+          <label><input id="chkDimensions" type="checkbox" checked /><span>Sizes</span></label>
+          <label><input id="chkVastuGrid" type="checkbox" /><span>Vastu grid</span></label>
+        </div>
+        <div class="zoom-controls">
+          <button id="btnZoomOut" class="icon-btn" type="button" aria-label="Zoom out">−</button>
+          <span id="zoomLabel">100%</span>
+          <button id="btnZoomIn" class="icon-btn" type="button" aria-label="Zoom in">+</button>
+          <button id="btnZoomReset" class="icon-btn" type="button">Fit</button>
+        </div>
+      </div>
+      <div id="staleNote" class="stale-note" role="status" hidden>
+        <span>You changed your details.</span>
+        <button id="btnRedraw" class="btn btn-main" type="button">Show my plans</button>
+      </div>
+      <div id="canvasViewport" class="canvas-viewport">
+        <div id="canvasContainer" class="canvas-container"></div>
       </div>
     </section>
 
-    <!-- Right Validation & Schedule Panel -->
-    <aside class="panel inspector" aria-label="Validation and Room Schedule">
-      <div id="inspectorContent">
-        <div class="empty-inspector">
-          <p>Validation scores, Vastu rule checks, soft-rule deviations, and room dimensions will appear here after generation.</p>
-        </div>
-      </div>
+    <aside class="inspector" aria-label="Rooms and details">
+      <div id="inspectorContent"></div>
+      <p class="legal-note">Plans follow Vastu and room-size rules only. Check setbacks, fire safety and structure with your local authority and engineer before you build.</p>
     </aside>
   </main>
 
-  <aside id="aiAssistantDrawer" class="ai-drawer" aria-label="AI House Planning Assistant" hidden></aside>
+  <nav id="viewTabs" class="view-tabs" aria-label="Sections">
+    <button type="button" data-view="plot" aria-pressed="true">Plot</button>
+    <button type="button" data-view="plan" aria-pressed="false">Plan</button>
+    <button type="button" data-view="rooms" aria-pressed="false">Rooms</button>
+  </nav>
 
-  <footer class="app-footer">
-    <span><strong>Note:</strong> Generated layouts follow the project's defined Vastu and geometric rules. Local municipal regulations, statutory setbacks, fire safety, and structural engineering must be verified separately prior to construction.</span>
-  </footer>
+  <aside id="aiAssistantDrawer" class="ai-drawer" aria-label="AI House Planning Assistant" hidden></aside>
 
   <script type="module" src="./src/ui/app.js"></script>
 </body>

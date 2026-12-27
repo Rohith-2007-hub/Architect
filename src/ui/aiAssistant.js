@@ -9,6 +9,9 @@
 
 const SUGGESTED_PROMPTS = Object.freeze([
   'Estimate construction cost',
+  'Material list with quantities and cost',
+  'Labour cost',
+  'Stage-wise cost',
   'Explain my room arrangement',
   'Check the Vastu placement',
   'Improve ventilation in the kitchen',
@@ -32,8 +35,8 @@ export function initAiAssistant({
       <div class="ai-title-wrap">
         <div class="ai-badge-dot" aria-hidden="true">AI</div>
         <div>
-          <h2>AI House Planning Assistant</h2>
-          <p id="aiPlanContextBadge" class="ai-ctx-badge">Synced with current plan</p>
+          <h2>House assistant</h2>
+          <p id="aiPlanContextBadge" class="ai-ctx-badge"></p>
         </div>
       </div>
       <div class="ai-header-controls">
@@ -96,10 +99,10 @@ export function initAiAssistant({
     const ctx = getPlanContext();
     if (ctx?.feasible && ctx.input) {
       els.ctxBadge.textContent =
-        `Synced (v${ctx.planVersion}): ${ctx.input.plotWidth}×${ctx.input.plotLength} ${ctx.input.unit} · ` +
-        `${String(ctx.input.facing).toUpperCase()} · ${ctx.input.floors} ${ctx.input.bhk}BHK`;
+        `${ctx.input.plotWidth} × ${ctx.input.plotLength} ${ctx.input.unit}, ` +
+        `${ctx.input.facing} facing, ${ctx.input.floors}, ${ctx.input.bhk} BHK`;
     } else {
-      els.ctxBadge.textContent = `Synced (v${ctx?.planVersion ?? 0}): No valid plan generated`;
+      els.ctxBadge.textContent = 'No plan drawn yet';
     }
     els.btnUndo.disabled = !canUndo();
   }
@@ -107,7 +110,7 @@ export function initAiAssistant({
   function renderWelcome() {
     if (els.messages.children.length > 0) return;
     appendMessage('assistant',
-      'Hello! I am your AI Assistant for Vastu Floor Plan Studio. Ask me anything — from quick greetings and estimated construction costs to Vastu rules, room dimensions, 3D views, or floor-plan modifications.'
+      'Namaste! I can work out the cost of the house you have drawn: full estimate, material quantities, labour, and stage-wise or floor-wise split. Add your city for local rates, for example "cost in Hyderabad, premium finish".\n\nI can also check the Vastu, change room sizes, or answer any question about building your house.'
     );
   }
 
@@ -157,25 +160,86 @@ export function initAiAssistant({
         el.appendChild(pre);
         continue;
       }
-      const lines = block.split(/\r?\n/);
-      for (let i = 0; i < lines.length; i++) {
-        if (i > 0) el.appendChild(document.createElement('br'));
-        const line = lines[i];
-        const headingMatch = line.match(/^\s{0,3}#{1,4}\s+(.+)$/);
-        if (headingMatch) {
-          const strong = document.createElement('strong');
-          appendInlineFormatted(strong, headingMatch[1]);
-          el.appendChild(strong);
-          continue;
+      renderTextBlock(el, block.split(/\r?\n/));
+    }
+  }
+
+  const isTableRow = (line) => /^\s*\|.*\|\s*$/.test(line || '');
+  const isTableRule = (line) => /^\s*\|[\s:|-]+\|\s*$/.test(line || '') && line.includes('-');
+  const cellsOf = (line) => line.trim().slice(1, -1).split('|').map((c) => c.trim());
+
+  function renderTable(el, lines) {
+    const rule = cellsOf(lines[1]);
+    const wrap = document.createElement('div');
+    wrap.className = 'ai-table-wrap';
+    const tbl = document.createElement('table');
+    lines.forEach((line, i) => {
+      if (i === 1) return;
+      const tr = document.createElement('tr');
+      cellsOf(line).forEach((text, c) => {
+        const cell = document.createElement(i === 0 ? 'th' : 'td');
+        if (/-:$/.test(rule[c] || '')) cell.className = 'num';
+        appendInlineFormatted(cell, text);
+        tr.appendChild(cell);
+      });
+      tbl.appendChild(tr);
+    });
+    wrap.appendChild(tbl);
+    el.appendChild(wrap);
+  }
+
+  /** Paragraphs, headings, lists and tables, built with text nodes only. */
+  function renderTextBlock(el, lines) {
+    let list = null;
+    let para = null;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const bullet = line.match(/^\s*[-*•]\s+(.+)$/);
+      const numbered = line.match(/^\s*(\d+)[.)]\s+(.+)$/);
+      if (bullet || numbered) {
+        const tag = bullet ? 'UL' : 'OL';
+        if (list?.tagName !== tag) {
+          list = document.createElement(tag);
+          if (numbered) list.start = Number(numbered[1]);
+          el.appendChild(list);
         }
-        const bulletMatch = line.match(/^\s*[-*]\s+(.+)$/);
-        if (bulletMatch) {
-          el.appendChild(document.createTextNode('• '));
-          appendInlineFormatted(el, bulletMatch[1]);
-          continue;
-        }
-        if (line) appendInlineFormatted(el, line);
+        const li = document.createElement('li');
+        appendInlineFormatted(li, bullet ? bullet[1] : numbered[2]);
+        list.appendChild(li);
+        para = null;
+        continue;
       }
+      if (!line.trim()) {
+        // A blank line between numbered points does not restart the list.
+        const next = lines.slice(i + 1).find((l) => l.trim()) || '';
+        if (!(list?.tagName === 'OL' && /^\s*\d+[.)]\s+/.test(next))) list = null;
+        para = null;
+        continue;
+      }
+      list = null;
+      if (isTableRow(line) && isTableRule(lines[i + 1])) {
+        let end = i + 2;
+        while (isTableRow(lines[end])) end += 1;
+        renderTable(el, lines.slice(i, end));
+        i = end - 1;
+        para = null;
+        continue;
+      }
+      const heading = line.match(/^\s{0,3}#{1,4}\s+(.+)$/);
+      if (heading) {
+        const h = document.createElement('p');
+        h.className = 'ai-msg-heading';
+        appendInlineFormatted(h, heading[1].replace(/\*\*/g, ''));
+        el.appendChild(h);
+        para = null;
+        continue;
+      }
+      if (para) para.appendChild(document.createElement('br'));
+      else {
+        para = document.createElement('p');
+        el.appendChild(para);
+      }
+      appendInlineFormatted(para, line);
     }
   }
 

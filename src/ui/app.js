@@ -2,21 +2,22 @@
  * Studio UI Controller — strictly separated from generation engine & SVG renderer.
  */
 
+import { measurePlan } from '../engine/costEstimator.js';
 import {
   generateFloorPlans,
   getAllowedBhks,
   toFeet,
-  fromFeet,
   formatDims,
   formatArea,
+  formatCents,
   formatLength,
-  PLOT_LIMITS,
 } from '../engine/floorPlanEngine.js';
 import { getVastuZoneForPoint } from '../engine/directionMapper.js';
 import { renderFloorPlanSvg } from '../renderer/svgPlanRenderer.js';
 import { Viewer3DModal } from '../viewer3d/viewerUI.js';
 import { downloadFloorImagePng, downloadMultiFloorPdf } from './exportUtils.js';
 import { initAiAssistant } from './aiAssistant.js';
+import { initPlotBoard, readPlotFeet, segmentSelect, toUnitInput } from './plotBoard.js';
 
 const viewer3d = new Viewer3DModal();
 
@@ -29,6 +30,8 @@ const state = {
   planVersion: 0,
   activeAiPreferences: null,
   aiUndoStack: [],
+  drawnInput: '',
+  pickedRoom: null,
 };
 
 const els = {
@@ -59,7 +62,16 @@ const els = {
   btnZoomOut: document.getElementById('btnZoomOut'),
   btnZoomReset: document.getElementById('btnZoomReset'),
   zoomLabel: document.getElementById('zoomLabel'),
+  workspace: document.querySelector('.workspace'),
+  viewTabs: document.getElementById('viewTabs'),
+  staleNote: document.getElementById('staleNote'),
 };
+
+const plotBoard = initPlotBoard({
+  svg: document.getElementById('plotBoard'),
+  els,
+  areaOut: document.getElementById('plotArea'),
+});
 
 function populateBhkDropdown(floorKey, keepValue = null) {
   const allowed = getAllowedBhks(floorKey);
@@ -80,16 +92,8 @@ function populateBhkDropdown(floorKey, keepValue = null) {
 function updateUnitHints(prevUnit, nextUnit) {
   const wFt = toFeet(Number(els.plotWidth.value) || 35, prevUnit);
   const lFt = toFeet(Number(els.plotLength.value) || 55, prevUnit);
-  els.plotWidth.value = fromFeet(wFt, nextUnit).toFixed(nextUnit === 'ft' ? 0 : 2);
-  els.plotLength.value = fromFeet(lFt, nextUnit).toFixed(nextUnit === 'ft' ? 0 : 2);
-
-  const uLabel = nextUnit === 'm' ? 'm' : nextUnit === 'yd' ? 'yd' : 'ft';
-  const minW = fromFeet(PLOT_LIMITS.minWidth, nextUnit).toFixed(nextUnit === 'ft' ? 0 : 1);
-  const maxW = fromFeet(PLOT_LIMITS.maxWidth, nextUnit).toFixed(nextUnit === 'ft' ? 0 : 1);
-  const minL = fromFeet(PLOT_LIMITS.minLength, nextUnit).toFixed(nextUnit === 'ft' ? 0 : 1);
-  const maxL = fromFeet(PLOT_LIMITS.maxLength, nextUnit).toFixed(nextUnit === 'ft' ? 0 : 1);
-  els.widthHint.textContent = `(${minW}–${maxW} ${uLabel})`;
-  els.lengthHint.textContent = `(${minL}–${maxL} ${uLabel})`;
+  els.plotWidth.value = toUnitInput(wFt, nextUnit);
+  els.plotLength.value = toUnitInput(lFt, nextUnit);
 }
 
 function readRawInput() {
@@ -132,6 +136,9 @@ function syncFormFromInput(inp) {
   if (inp.parking) els.parking.value = inp.parking;
   if (typeof inp.hasPooja === 'boolean') els.hasPooja.checked = inp.hasPooja;
   if (typeof inp.hasDrawing === 'boolean') els.hasDrawing.checked = inp.hasDrawing;
+  refreshControls();
+  state.drawnInput = inputKey();
+  showStale(false);
 }
 
 function buildCompactPlanContext() {
@@ -283,17 +290,9 @@ function buildCompactPlanContext() {
 
   const meCur = cand.floors[0]?.connectivity?.mainEntrance;
   const entryRoom = meCur?.roomA ? cand.floors[0].rooms.find((r) => r.id === meCur.roomA) : null;
-  const envRect = cand.plotGeom?.outerRect;
-  const plinthSqFt = envRect ? Math.round(envRect.w * envRect.h) : null;
-  const roomAreaSum = cand.floors.reduce(
-    (sum, fl) => sum + fl.rooms.filter((r) => !r.isExtension && r.type !== 'open_terrace').reduce((rs, r) => rs + r.w * r.h, 0),
-    0
-  );
-  const builtUpSqFt = Math.round(
-    plinthSqFt
-      ? Math.max(roomAreaSum * 1.15, plinthSqFt * (cand.floors.length === 1 ? 1.0 : cand.floors.length * 0.72))
-      : roomAreaSum * 1.15
-  );
+  const measure = measurePlan(cand);
+  const plinthSqFt = measure.floors[0].enclosedSqFt;
+  const builtUpSqFt = measure.floors.reduce((sum, f) => sum + f.enclosedSqFt, 0);
 
   return {
     feasible: true,
@@ -305,6 +304,7 @@ function buildCompactPlanContext() {
     strategyLabel: cand.strategyLabel,
     plinthSqFt,
     builtUpSqFt,
+    measure,
     input: { ...raw, unit: els.unit.value },
     scores: cand.scores,
     setbacks: {
@@ -370,12 +370,55 @@ function buildCompactPlanContext() {
 function runGeneration({ clearAiPrefs = false } = {}) {
   if (clearAiPrefs) state.activeAiPreferences = null;
   const res = generateFloorPlans(readRawInput());
+  state.drawnInput = inputKey();
   state.lastResult = res;
   state.selectedCandidateIdx = 0;
   state.selectedFloorIdx = 0;
+  state.pickedRoom = null;
   state.planVersion += 1;
+  showStale(false);
   renderAll();
   aiAssistant?.notifyContextUpdated(state.planVersion);
+}
+
+/** What the drawn plans depend on, for noticing that the form has moved on since. */
+function inputKey() {
+  const { aiPreferences, ...raw } = readRawInput();
+  const { w, l } = readPlotFeet(els);
+  return JSON.stringify({ ...raw, unit: '', plotWidth: w.toFixed(1), plotLength: l.toFixed(1) });
+}
+
+function showStale(on) {
+  els.staleNote.hidden = !on;
+}
+
+const isPhone = () => window.matchMedia('(max-width: 800px)').matches;
+
+/** Plans change only when asked for; until then, say that they are for the earlier details. */
+function onPlotEdited() {
+  plotBoard.render();
+  showStale(Boolean(state.lastResult) && inputKey() !== state.drawnInput);
+}
+
+function setView(view) {
+  els.workspace.dataset.view = view;
+  for (const b of els.viewTabs.querySelectorAll('button')) {
+    b.setAttribute('aria-pressed', String(b.dataset.view === view));
+  }
+  if (view === 'plan' && state.lastResult?.feasible) fitToViewport();
+  if (isPhone()) window.scrollTo(0, 0);
+}
+
+/** Highlight one room in both the drawing and the room list. */
+function pickRoom(key) {
+  state.pickedRoom = key && key !== state.pickedRoom ? key : null;
+  paintPickedRoom();
+}
+
+function paintPickedRoom() {
+  for (const n of document.querySelectorAll('.room-hit, .room-table tr[data-room]')) {
+    n.classList.toggle('is-picked', Boolean(state.pickedRoom) && n.dataset.room === state.pickedRoom);
+  }
 }
 
 function renderAll() {
@@ -395,11 +438,11 @@ function renderAll() {
     const isUnimpl = res.validationErrors.some((e) => e.code.includes('NOT_IMPLEMENTED'));
     els.canvasContainer.innerHTML = `
       <div class="callout ${isUnimpl ? 'callout-warn' : 'callout-err'}">
-        <strong>${isUnimpl ? 'Building Type Pending Implementation' : 'Invalid Input Parameters'}</strong>
+        <strong>${isUnimpl ? 'This house type is not ready yet' : 'Check the plot details'}</strong>
         <ul>${res.validationErrors.map((e) => `<li>${escHtml(e.message)}</li>`).join('')}</ul>
       </div>`;
-    els.inspector.innerHTML = `<span class="badge ${isUnimpl ? 'badge-warn' : 'badge-err'}">${isUnimpl ? 'Not Implemented' : 'Input Error'}</span>
-      <p class="form-note">Adjust inputs on the left and regenerate.</p>`;
+    els.inspector.innerHTML = `<h2>No plan yet</h2>
+      <p class="muted">Correct the plot details, then draw the plans again.</p>`;
     return;
   }
 
@@ -413,23 +456,22 @@ function renderAll() {
     const inf = res.infeasibility;
     els.canvasContainer.innerHTML = `
       <div class="callout callout-err">
-        <strong>Layout Infeasible Under Current Constraints</strong>
+        <strong>This house does not fit on this plot</strong>
         <p>${escHtml(inf.summary)}</p>
-        <p><strong>Identified Conflicts:</strong></p>
+        <p>What gets in the way:</p>
         <ul>${inf.conflicts.map((c) => `<li>${escHtml(c)}</li>`).join('')}</ul>
-        <p><strong>Suggested Practical Relaxations:</strong></p>
+        <p>What you can change:</p>
         <ul>${inf.suggestions.map((s) => `<li>${escHtml(s)}</li>`).join('')}</ul>
       </div>`;
     els.inspector.innerHTML = `
-      <span class="badge badge-err">No Valid Plan Produced</span>
-      <div class="section-title">Diagnostics</div>
-      <div class="kv-grid">
-        <div class="kv-card"><small>Usable Width</small><strong>${inf.diagnostics.maxInnerWidthFt} ft</strong></div>
-        <div class="kv-card"><small>Usable Depth</small><strong>${inf.diagnostics.maxInnerDepthWithParkingFt} ft</strong></div>
-        <div class="kv-card"><small>Usable Area</small><strong>${inf.diagnostics.usableGroundAreaSqFt} sq ft</strong></div>
-        <div class="kv-card"><small>Est. Minimum</small><strong>${inf.diagnostics.estimatedMinGroundAreaSqFt} sq ft</strong></div>
-      </div>
-      <p class="form-note">The engine refuses to display an invalid or cramped plan that breaks hard rules.</p>`;
+      <h2>Space on this plot</h2>
+      <dl class="facts">
+        <div><dt>Usable width</dt><dd>${inf.diagnostics.maxInnerWidthFt} ft</dd></div>
+        <div><dt>Usable depth</dt><dd>${inf.diagnostics.maxInnerDepthWithParkingFt} ft</dd></div>
+        <div><dt>Usable area</dt><dd>${inf.diagnostics.usableGroundAreaSqFt} sq ft</dd></div>
+        <div><dt>Area needed</dt><dd>about ${inf.diagnostics.estimatedMinGroundAreaSqFt} sq ft</dd></div>
+      </dl>
+      <p class="muted">Cramped plans that break the Vastu or size rules are never shown.</p>`;
     return;
   }
 
@@ -450,9 +492,8 @@ function renderAll() {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = `tab-btn${idx === state.selectedCandidateIdx ? ' active' : ''}`;
-    b.textContent = c.optionTag
-      ? `Option ${idx + 1} · ${c.optionTag} (${c.scores.overall})`
-      : `Option ${idx + 1} (${c.scores.overall})`;
+    b.setAttribute('aria-pressed', String(idx === state.selectedCandidateIdx));
+    b.innerHTML = `<span>${escHtml(c.optionTag || `Option ${idx + 1}`)}</span><small title="Plan score out of 100">${c.scores.overall}</small>`;
     b.addEventListener('click', () => {
       state.selectedCandidateIdx = idx;
       state.selectedFloorIdx = Math.min(state.selectedFloorIdx, c.floors.length - 1);
@@ -468,7 +509,8 @@ function renderAll() {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = `tab-btn${idx === state.selectedFloorIdx ? ' active' : ''}`;
-    b.textContent = fp.floorName;
+    b.setAttribute('aria-pressed', String(idx === state.selectedFloorIdx));
+    b.textContent = fp.floorName.replace(/ Floor$/, '');
     b.addEventListener('click', () => {
       state.selectedFloorIdx = idx;
       renderAll();
@@ -482,6 +524,7 @@ function renderAll() {
     showFurniture: els.chkFurniture.checked,
     showDimensions: els.chkDimensions.checked,
     showVastuGrid: els.chkVastuGrid.checked,
+    interactive: true,
   });
   els.canvasContainer.innerHTML = svg;
   fitToViewport();
@@ -490,20 +533,20 @@ function renderAll() {
   const sc = cand.scores;
   const geom = cand.plotGeom;
   const rows = [
-    ['Vastu Rules', sc.vastu],
-    ['Connectivity', sc.connectivity],
-    ['Furniture Fit', sc.furnitureFit],
-    ['Space Use', sc.spaceUtilization],
-    ['Ventilation', sc.ventilation],
+    ['Vastu', sc.vastu],
+    ['Moving between rooms', sc.connectivity],
+    ['Furniture fits', sc.furnitureFit],
+    ['Use of space', sc.spaceUtilization],
+    ['Light and air', sc.ventilation],
     ['Privacy', sc.privacy],
-    ['Multi-Floor', sc.multiFloorAlignment],
-    ['Width Profile', sc.preferredDimensions],
+    ...(isMultiFloor ? [['Floors line up', sc.multiFloorAlignment]] : []),
+    ['Room sizes', sc.preferredDimensions],
   ];
 
   const parkingRow = floor.floorIndex === 0 && cand.parking
     ? `<tr>
         <td>${escHtml(cand.parking.label)}</td>
-        <td><strong>FRONT</strong></td>
+        <td>Front</td>
         <td>${escHtml(formatDims(cand.parking.bayUv.du, cand.parking.bayUv.dv, unit))}</td>
         <td>${escHtml(formatArea(cand.parking.bayUv.du * cand.parking.bayUv.dv, unit))}</td>
       </tr>`
@@ -511,7 +554,7 @@ function renderAll() {
   const rearBathRow = floor.floorIndex === 0 && cand.rearCornerBath
     ? `<tr>
         <td>${escHtml(cand.rearCornerBath.name)}</td>
-        <td><strong>${escHtml(cand.rearCornerBath.corner)}</strong></td>
+        <td>${escHtml(cand.rearCornerBath.corner)}</td>
         <td>${escHtml(formatDims(cand.rearCornerBath.widthFt, cand.rearCornerBath.depthFt, unit))}</td>
         <td>${escHtml(formatArea(cand.rearCornerBath.areaSqFt, unit))}</td>
       </tr>`
@@ -519,8 +562,8 @@ function renderAll() {
   const stairGapFt = getStairToCompoundGapFt(cand.externalStair, geom);
   const stairRow = cand.externalStair
     ? `<tr>
-        <td>Ext. Staircase (${escHtml(cand.externalStair.positionLabel)}${Number.isFinite(stairGapFt) ? ` · Gap ${escHtml(formatLength(stairGapFt, unit))}` : ''})</td>
-        <td><strong>${escHtml(cand.externalStair.attachSide.toUpperCase())}</strong></td>
+        <td>Outside stairs</td>
+        <td>${escHtml(cand.externalStair.attachSide.charAt(0).toUpperCase() + cand.externalStair.attachSide.slice(1))}</td>
         <td>${escHtml(formatDims(cand.externalStair.stairWidthFt, cand.externalStair.stairDepthFt, unit))}</td>
         <td>${escHtml(formatArea(cand.externalStair.areaSqFt, unit))}</td>
       </tr>`
@@ -546,10 +589,10 @@ function renderAll() {
     .map(([key, list]) => {
       const label = list[0]?.name || (key === 'entry_balcony' ? 'Entry Balcony' : key === 'balcony' ? 'Balcony' : 'Open Terrace');
       const totalArea = list.reduce((s, r) => s + r.w * r.h, 0);
-      const dimsTxt = list.length === 1 ? formatDims(list[0].w, list[0].h, unit) : 'Open Deck';
-      return `<tr>
+      const dimsTxt = list.length === 1 ? formatDims(list[0].w, list[0].h, unit) : 'Open';
+      return `<tr data-room="${escHtml(list[0].mergeGroup || list[0].id)}">
         <td>${escHtml(label)}</td>
-        <td><strong>—</strong></td>
+        <td></td>
         <td>${escHtml(dimsTxt)}</td>
         <td>${escHtml(formatArea(totalArea, unit))}</td>
       </tr>`;
@@ -561,10 +604,10 @@ function renderAll() {
       const zone = getVastuZoneForPoint(r.x + r.w / 2, r.y + r.h / 2, geom.innerRect);
       const isMerged = r.mergeGroup && (mergedCounts.get(r.mergeGroup) || 0) > 1;
       const areaVal = isMerged ? mergedTotals.get(r.mergeGroup) : r.w * r.h;
-      const dimsTxt = isMerged ? 'L/Open shape' : formatDims(r.w, r.h, unit);
-      return `<tr>
+      const dimsTxt = isMerged ? 'Open shape' : formatDims(r.w, r.h, unit);
+      return `<tr data-room="${escHtml(r.mergeGroup || r.id)}">
         <td>${escHtml(r.name)}</td>
-        <td><strong>${zone}</strong></td>
+        <td>${zone}</td>
         <td>${escHtml(dimsTxt)}</td>
         <td>${escHtml(formatArea(areaVal, unit))}</td>
       </tr>`;
@@ -572,58 +615,44 @@ function renderAll() {
     .join('') + terraceRow + parkingRow + rearBathRow + stairRow;
 
   const devs = cand.deviations || [];
+  const bldgDu = geom.frontWingUv
+    ? Math.max(geom.outerUv.u + geom.outerUv.du, geom.frontWingUv.u + geom.frontWingUv.du) - Math.min(geom.outerUv.u, geom.frontWingUv.u)
+    : geom.outerUv.du;
+  const bldgDv = geom.frontWingUv
+    ? Math.max(geom.outerUv.v + geom.outerUv.dv, geom.frontWingUv.v + geom.frontWingUv.dv) - Math.min(geom.outerUv.v, geom.frontWingUv.v)
+    : (geom.frontWingRect ? geom.outerUv.dv + (geom.frontStepFt || 0) : geom.outerUv.dv);
+  const plotSqFt = geom.plotWidth * geom.plotLength;
+  const gap = geom.setbacks.cardinal;
+  const facts = [
+    ['Plot', formatDims(geom.plotWidth, geom.plotLength, unit)],
+    ['Land', `${formatCents(plotSqFt)}, ${formatArea(plotSqFt, unit)}`],
+    ['House', `${formatDims(bldgDu, bldgDv, unit)}${geom.frontWingRect ? ', L shape' : ''}`],
+    ...['north', 'east', 'south', 'west'].map((d) => [
+      `Open space, ${d}${d === geom.facing ? ' (road)' : ''}`, formatLength(gap[d], unit),
+    ]),
+    ...(Number.isFinite(stairGapFt) ? [['Stairs to compound wall', formatLength(stairGapFt, unit)]] : []),
+  ];
+
   els.inspector.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-      <span class="badge badge-ok">✓ All Hard Rules Passed</span>
-      <small style="color:#64748b">${res.totalValid} valid / ${res.totalEvaluated} tested</small>
-    </div>
-    <div class="score-hero">
-      <div>
-        <div style="font-size:11px;font-weight:700;color:#1e3a8a;text-transform:uppercase">Overall Score</div>
-        <div style="font-size:11px;color:#334155;margin-top:2px;">${escHtml(sc.explanation)}</div>
-      </div>
-      <strong>${sc.overall}</strong>
-    </div>
+    <h2>${escHtml(floor.floorName)} rooms</h2>
+    <p class="muted">Tap a room to find it on the plan.</p>
+    <table class="room-table">
+      <thead><tr><th>Room</th><th>Side</th><th>Size</th><th>Area</th></tr></thead>
+      <tbody>${scheduleRows}</tbody>
+    </table>
+
+    <h2>Plot and house</h2>
+    <dl class="facts">${facts.map(([k, v]) => `<div><dt>${escHtml(k)}</dt><dd>${escHtml(v)}</dd></div>`).join('')}</dl>
+
+    <h2>Plan score <span class="score-total">${sc.overall}<small> of 100</small></span></h2>
+    <p class="muted">${escHtml(sc.explanation)}</p>
     <div class="score-list">
       ${rows.map(([k, v]) => `<div class="score-row"><span>${k}</span><div class="bar"><span style="width:${v}%"></span></div><strong>${v}</strong></div>`).join('')}
     </div>
-    <div class="section-title">Envelope &amp; Setbacks</div>
-    <div class="kv-grid">
-      <div class="kv-card"><small>Plot Size</small><strong>${formatDims(geom.plotWidth, geom.plotLength, unit)}</strong></div>
-      ${(() => {
-        const bldgDu = geom.frontWingUv
-          ? Math.max(geom.outerUv.u + geom.outerUv.du, geom.frontWingUv.u + geom.frontWingUv.du) - Math.min(geom.outerUv.u, geom.frontWingUv.u)
-          : geom.outerUv.du;
-        const bldgDv = geom.frontWingUv
-          ? Math.max(geom.outerUv.v + geom.outerUv.dv, geom.frontWingUv.v + geom.frontWingUv.dv) - Math.min(geom.outerUv.v, geom.frontWingUv.v)
-          : (geom.frontWingRect ? geom.outerUv.dv + (geom.frontStepFt || 0) : geom.outerUv.dv);
-        return `<div class="kv-card"><small>Built Plinth</small><strong>${formatDims(bldgDu, bldgDv, unit)}${geom.frontWingRect ? ' (L)' : ''}</strong></div>`;
-      })()}
-      <div class="kv-card"><small>Front / Rear</small><strong>${formatLength(geom.setbacks.front, unit)} / ${formatLength(geom.setbacks.rear, unit)}</strong></div>
-      ${(() => {
-        // Match viewer-facing left / right order shown on the SVG canvas!
-        const lrMap = {
-          south: { l: 'west', r: 'east' },
-          north: { l: 'east', r: 'west' },
-          east:  { l: 'south', r: 'north' },
-          west:  { l: 'north', r: 'south' },
-        };
-        const { l, r } = lrMap[geom.facing] || lrMap.south;
-        const c = geom.setbacks.cardinal;
-        return `<div class="kv-card"><small>Left (${l[0].toUpperCase()}) / Right (${r[0].toUpperCase()})</small><strong>${formatLength(c[l], unit)} / ${formatLength(c[r], unit)}</strong></div>`;
-      })()}
-      ${Number.isFinite(stairGapFt) ? `<div class="kv-card"><small>Stair–Wall Gap</small><strong>${formatLength(stairGapFt, unit)}${cand.externalStair.positionLabel === 'rear' ? ' (Rear)' : ''}</strong></div>` : ''}
-      ${geom.frontCeilingSlab ? `<div class="kv-card"><small>Portico Ceiling Slab</small><strong>${formatLength(geom.frontCeilingSlab.slabFrontOffsetFt ?? 1.0, unit)} from compound</strong></div>` : ''}
-      <div class="kv-card"><small>Plinth Shape</small><strong>${geom.frontWingRect ? `L-Shape (+${formatLength(geom.frontStepFt || (geom.frontWingUv?.dv ?? 0), unit)})` : 'Rectangular'}</strong></div>
-    </div>
-    <div class="section-title">${escHtml(floor.floorName)} Schedule</div>
-    <table class="schedule-table">
-      <thead><tr><th>Room</th><th>Zone</th><th>Clear Dims</th><th>Area</th></tr></thead>
-      <tbody>${scheduleRows}</tbody>
-    </table>
-    ${devs.length > 0 ? `<div class="section-title">Soft-Rule Deviations (${devs.length})</div>
+    ${devs.length > 0 ? `<h2>Worth knowing</h2>
       <ul class="deviation-list">${devs.slice(0, 8).map((d) => `<li>${escHtml(d.message)}</li>`).join('')}</ul>` : ''}
   `;
+  paintPickedRoom();
 }
 
 function computeFitZoom() {
@@ -633,7 +662,7 @@ function computeFitZoom() {
   const vb = svgEl.viewBox?.baseVal;
   const natW = vb && vb.width > 0 ? vb.width : Number(svgEl.getAttribute('width')) || 800;
   const natH = vb && vb.height > 0 ? vb.height : Number(svgEl.getAttribute('height')) || 600;
-  const pad = window.innerWidth <= 640 ? 18 : 40;
+  const pad = window.innerWidth <= 800 ? 12 : 28;
   const availW = Math.max(200, vp.clientWidth - pad);
   const availH = Math.max(200, vp.clientHeight - pad);
   return Math.max(0.25, Math.min(1.25, Math.floor(Math.min(availW / natW, availH / natH) * 100) / 100));
@@ -663,7 +692,7 @@ async function downloadImage() {
   const labelSpan = els.btnDownloadImage.querySelector('span');
   const prevText = labelSpan ? labelSpan.textContent : '';
   els.btnDownloadImage.disabled = true;
-  if (labelSpan) labelSpan.textContent = 'Preparing Image...';
+  if (labelSpan) labelSpan.textContent = 'Preparing…';
   try {
     const svg = renderFloorPlanSvg(cand, 0, {
       unit: els.unit.value,
@@ -687,7 +716,7 @@ async function downloadPdf() {
   const labelSpan = els.btnDownloadPdf.querySelector('span');
   const prevText = labelSpan ? labelSpan.textContent : '';
   els.btnDownloadPdf.disabled = true;
-  if (labelSpan) labelSpan.textContent = 'Preparing PDF...';
+  if (labelSpan) labelSpan.textContent = 'Preparing…';
   try {
     const unit = els.unit.value;
     const svgs = cand.floors.map((_, idx) =>
@@ -735,11 +764,13 @@ els.unit.addEventListener('change', () => {
   const next = els.unit.value;
   updateUnitHints(state.unit, next);
   state.unit = next;
+  plotBoard.render();
   if (state.lastResult?.feasible) renderAll();
 });
 
 els.floors.addEventListener('change', () => {
   populateBhkDropdown(els.floors.value, els.bhk.value);
+  refreshControls();
 });
 
 els.buildingType.addEventListener('change', () => {
@@ -751,9 +782,29 @@ els.buildingType.addEventListener('change', () => {
 els.form.addEventListener('submit', (e) => {
   e.preventDefault();
   runGeneration({ clearAiPrefs: true });
-  if (window.innerWidth <= 800) {
-    document.querySelector('.stage')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
+  setView('plan');
+});
+// Registered after the handlers above, so the bedroom list is already up to date here.
+els.form.addEventListener('input', onPlotEdited);
+els.form.addEventListener('change', (e) => {
+  if (e.target !== els.unit) onPlotEdited();
+});
+document.getElementById('btnRedraw').addEventListener('click', () => els.form.requestSubmit());
+
+els.viewTabs.addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (b) setView(b.dataset.view);
+});
+
+els.canvasContainer.addEventListener('click', (e) => {
+  const hit = e.target.closest('.room-hit');
+  if (hit) pickRoom(hit.dataset.room);
+});
+els.inspector.addEventListener('click', (e) => {
+  const row = e.target.closest('tr[data-room]');
+  if (!row) return;
+  pickRoom(row.dataset.room);
+  if (state.pickedRoom && isPhone()) setView('plan');
 });
 
 for (const chk of [els.chkFurniture, els.chkDimensions, els.chkVastuGrid]) {
@@ -827,6 +878,16 @@ function undoLastAiPlan() {
   return true;
 }
 
+const refreshers = [
+  segmentSelect(els.floors, { label: 'How many floors?' }),
+  segmentSelect(els.bhk, { label: 'Bedrooms in the whole house', text: (o) => o.value }),
+  segmentSelect(els.parking, { label: 'Parking' }),
+];
+function refreshControls() {
+  for (const refresh of refreshers) refresh();
+  plotBoard.render();
+}
+
 const aiAssistant = initAiAssistant({
   getPlanContext: buildCompactPlanContext,
   getCurrentInput: readRawInput,
@@ -835,6 +896,7 @@ const aiAssistant = initAiAssistant({
   undoLastPlan: undoLastAiPlan,
 });
 
-// Initialize default dropdowns and auto-generate initial preview!
 populateBhkDropdown(els.floors.value);
+refreshControls();
+plotBoard.render();
 runGeneration({ clearAiPrefs: true });
