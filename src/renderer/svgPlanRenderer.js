@@ -6,7 +6,7 @@
  * with ALL text horizontally upright and an accurate rotated North arrow.
  */
 
-import { formatLength, formatDims, formatArea, roundFt } from '../engine/config/units.js';
+import { formatLength, formatDims, formatArea, formatCents, roundFt } from '../engine/config/units.js';
 import { getVastuZoneForPoint } from '../engine/directionMapper.js';
 
 const ROOM_FILLS = Object.freeze({
@@ -35,6 +35,9 @@ function esc(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 }
+
+/** Where the plot sits on the drawing: units per foot, and the margins before the plot's corner. */
+export const PLAN_SHEET = Object.freeze({ scale: 14, padLeft: 112, padTop: 104 });
 
 /**
  * Create pure coordinate transform from world North-up coords (+x East, +y South)
@@ -186,10 +189,10 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
   const vt = createViewTransform(geom.facing, geom.plotW, geom.plotH);
 
   // World scale: 1 ft = 14 SVG user units (crisp proportions at every zoom!)
-  const S = 14;
-  const padLeft = 112;
+  const S = PLAN_SHEET.scale;
+  const padLeft = PLAN_SHEET.padLeft;
   const padRight = 112;
-  const padTop = 104;
+  const padTop = PLAN_SHEET.padTop;
   const padBottom = 198; // Always includes bottom road strip + non-overlapping blueprint title footer
 
   const plotPxW = vt.viewW * S;
@@ -367,7 +370,7 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
 
   const terraceRooms = fp.rooms.filter((r) => r.type === 'open_terrace');
   const enclosedRooms = fp.rooms.filter((r) => r.type !== 'open_terrace');
-  const frontSlabForFloor = (fp.floorIndex === 1 && upperMeta?.upperFrontSlabOuterRects?.length)
+  const frontSlabForFloor = (fp.floorIndex >= 1 && upperMeta?.upperFrontSlabOuterRects?.length)
     ? { ...geom.frontCeilingSlab, outerRects: upperMeta.upperFrontSlabOuterRects, clearTerraceRects: upperMeta.upperFrontSlabClearRects }
     : (geom.frontCeilingSlab || null);
 
@@ -898,8 +901,8 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
   out.push(`<g>
     <rect x="${padLeft}" y="${footerY}" width="${plotPxW}" height="${footerH}" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
     <text x="${padLeft + 14}" y="${footerY + 22}" font-size="13" font-weight="800" fill="#0f172a">${esc(fp.floorName.toUpperCase())} — ${esc(candidate.input.facing.toUpperCase())}-FACING ${candidate.input.floors} ${candidate.input.bhk}BHK</text>
-    <text x="${padLeft + 14}" y="${footerY + 39}" font-size="10" fill="#475569">Plot: ${formatDims(geom.plotWidth, geom.plotLength, unit)} (${formatArea(geom.plotWidth * geom.plotLength, unit)})  ·  Plinth: ${plinthText}  ·  Score: ${candidate.scores.overall}/100</text>
-    <text x="${padLeft + 14}" y="${footerY + 54}" font-size="8.5" fill="#64748b">Strategy: ${esc(candidate.strategyLabel)}  ·  Ext wall: 9"  ·  Int wall: 4.5"${terraceRooms.length > 0 ? '  ·  Parapet: 6"' : ''}  ·  Facing viewer (Road at bottom).</text>
+    <text x="${padLeft + 14}" y="${footerY + 39}" font-size="10" fill="#475569">Plot: ${formatDims(geom.plotWidth, geom.plotLength, unit)} (${formatArea(geom.plotWidth * geom.plotLength, unit)}, ${formatCents(geom.plotWidth * geom.plotLength)})  ·  Plinth: ${plinthText}  ·  Score: ${candidate.scores.overall}/100</text>
+    <text x="${padLeft + 14}" y="${footerY + 54}" font-size="8.5" fill="#64748b">Strategy: ${esc(candidate.strategyLabel)}  ·  Ext wall: 9"  ·  Int wall: 4.5"${terraceRooms.length > 0 ? '  ·  Parapet: 6"' : ''}${compactFooter ? '' : '  ·  Facing viewer (Road at bottom).'}</text>
     <g transform="translate(${swatchX}, ${swatchY})">
       <rect x="0" y="0" width="12" height="6" fill="#1e293b"/>
       <text x="16" y="6" font-size="8" fill="#334155">Ext Wall</text>
@@ -909,6 +912,14 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
       <text x="144" y="6" font-size="8" fill="#334155">Door</text>
     </g>
   </g>`);
+
+  // On-screen only: one invisible shape per room, so a room can be picked in the plan or the list.
+  if (opts.interactive) {
+    for (const room of fp.rooms) {
+      const vr = vt.toViewRect(room);
+      out.push(`<rect class="room-hit" data-room="${esc(room.mergeGroup || room.id)}" x="${px(vr.x)}" y="${py(vr.y)}" width="${ps(vr.w)}" height="${ps(vr.h)}" fill="none" pointer-events="all"/>`);
+    }
+  }
 
   out.push(`</svg>`);
   return out.join('\n');
@@ -922,16 +933,14 @@ function drawExternalStaircase(out, ext, floorIndex, totalFloors, px, py, ps, un
     <rect x="${px(vInn.x)}" y="${py(vInn.y)}" width="${ps(vInn.w)}" height="${ps(vInn.h)}" fill="#f1f5f9"/>`);
 
   const isTop = floorIndex === totalFloors - 1 && totalFloors > 1;
-  const hasUpperTier = floorIndex < totalFloors - 1;
   const upperStairData = floorIndex >= 1
     ? {
         ...ext.stairInfo,
-        flights: (hasUpperTier ? ext.stairInfo.upperFlights : ext.stairInfo.flights) || ext.stairInfo.flights,
-        landings: (hasUpperTier ? ext.stairInfo.upperLandings : ext.stairInfo.landings) || ext.stairInfo.landings,
+        flights: ext.stairInfo.upperFlights || ext.stairInfo.flights,
+        landings: ext.stairInfo.upperLandings || ext.stairInfo.landings,
       }
     : ext.stairInfo;
   drawStaircase(out, { stairInfo: upperStairData }, px, py, ps, vt, {
-    reverseArrows: isTop,
     showStartMarker: floorIndex === 0,
   });
 
@@ -989,7 +998,7 @@ function drawExternalStaircase(out, ext, floorIndex, totalFloors, px, py, ps, un
     : floorIndex === 0
       ? `EXT. STAIR · UP ${ascTxt}`
       : isTop
-        ? `EXT. STAIR · DN`
+        ? `EXT. STAIR · UP TO ROOF`
         : `EXT. STAIR · UP/DN`;
   const dims = totalFloors === 1
     ? `TO TERRACE · ${formatLength(ext.stairWidthFt, unit)} × ${formatLength(ext.stairDepthFt, unit)}`
@@ -1344,7 +1353,7 @@ function drawUpperFloorTerraceAndShell(out, enclosedRooms, terraceRooms, vInner,
   const vFrontTer = frontSlabRooms.map((r) => vt.toViewRect(r));
   const vInnerTer = innerTerRooms.map((r) => vt.toViewRect(r));
   const vAllTer = [...vInnerTer, ...vFrontTer];
-  const vFrontOuters = (ctx.floorIndex === 1 && frontSlabRooms.length > 0 && ctx.frontCeilingSlab?.outerRects?.length)
+  const vFrontOuters = (ctx.floorIndex >= 1 && frontSlabRooms.length > 0 && ctx.frontCeilingSlab?.outerRects?.length)
     ? ctx.frontCeilingSlab.outerRects.map((r) => vt.toViewRect(r))
     : [];
 
