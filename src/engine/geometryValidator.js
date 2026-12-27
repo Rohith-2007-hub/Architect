@@ -215,7 +215,7 @@ export function validatePlanGeometry(candidate) {
       ? upperMeta.stairNotchInUpperInner.w * upperMeta.stairNotchInUpperInner.h
       : 0;
     const floorEnvBaseArea = floorEnv.w * floorEnv.h + floorWingInnerArea - stairOverlapEnv;
-    const floorClearTerraces = (fp.floorIndex === 1 && upperMeta?.upperFrontSlabClearRects?.length)
+    const floorClearTerraces = (fp.floorIndex >= 1 && upperMeta?.upperFrontSlabClearRects?.length)
       ? upperMeta.upperFrontSlabClearRects
       : clearTerraceRects;
     const zShift = (fp.floorIndex >= 1 && fp.zeroLotShiftFt) ? fp.zeroLotShiftFt : 0;
@@ -226,7 +226,7 @@ export function validatePlanGeometry(candidate) {
         hardFailures.push({ code: 'DEGENERATE_ROOM', roomId: r.id, floor: fp.floorIndex, message: `${r.name} has invalid dimensions (${r.w}'×${r.h}').` });
       }
       if (r.isFrontSlabTerrace) {
-        const onValidFloor = fp.floorIndex === 1 && r.type === 'open_terrace' && floorClearTerraces.length > 0;
+        const onValidFloor = fp.floorIndex >= 1 && r.type === 'open_terrace' && floorClearTerraces.length > 0;
         const insideFrontSlab = onValidFloor && floorClearTerraces.some((cr) => rectContains(cr, r, 0.05));
         const rUv = worldToUvRect(r, plotGeom.plotWidth, plotGeom.plotLength, plotGeom.facing);
         const stairOv = candidate.externalStair?.rect ? rectsOverlapArea(r, candidate.externalStair.rect) : 0;
@@ -235,7 +235,7 @@ export function validatePlanGeometry(candidate) {
             code: 'ROOM_OUTSIDE_ENVELOPE',
             roomId: r.id,
             floor: fp.floorIndex,
-            message: `${r.name} (${r.x},${r.y},${r.w}×${r.h}) extends outside valid First Floor front ceiling terrace slab.`,
+            message: `${r.name} (${r.x},${r.y},${r.w}×${r.h}) extends outside the front terrace slab.`,
           });
         }
       } else if (!rectInsideBuildingInner(r, floorEnv, floorWingInner, plotGeom.facing, 0.05)) {
@@ -286,7 +286,7 @@ export function validatePlanGeometry(candidate) {
         const maxBathArea = r.extendedZeroLot ? (52.0 + 6.5 * zShift) : 52.0;
         const maxBathShort = r.extendedZeroLot ? (6.25 + zShift) : 6.25;
         const maxBathLong = r.extendedZeroLot ? (9.5 + zShift) : 9.5;
-        const maxBathRatio = r.extendedZeroLot ? 2.45 : 2.2;
+        const maxBathRatio = r.extendedZeroLot ? 2.45 : 2.3;
         if (bathArea > maxBathArea) {
           hardFailures.push({
             code: 'BATH_TOO_LARGE',
@@ -338,8 +338,8 @@ export function validatePlanGeometry(candidate) {
     }
 
     // Gap / coverage check: compute internal wall area + approximate junction area
-    // Include F1 frontCeilingSlab clearTerraceRects area when Front Open Terrace bays sit on F1.
-    const hasFrontSlabTerrace = fp.floorIndex === 1 && rooms.some((r) => r.isFrontSlabTerrace);
+    // Include the front slab area on every upper floor that has front terrace bays.
+    const hasFrontSlabTerrace = fp.floorIndex >= 1 && rooms.some((r) => r.isFrontSlabTerrace);
     const frontSlabArea = hasFrontSlabTerrace
       ? floorClearTerraces.reduce((s, cr) => s + cr.w * cr.h, 0)
       : 0;

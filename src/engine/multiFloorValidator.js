@@ -65,7 +65,7 @@ export function validateMultiFloor(candidate, input) {
       }
 
       const roomsById = new Map(fp.rooms.map((r) => [r.id, r]));
-      const hasFrontSlabTerrace = i === 1 && fp.rooms.some((r) => r.isFrontSlabTerrace);
+      const hasFrontSlabTerrace = fp.rooms.some((r) => r.isFrontSlabTerrace);
       const ute = candidate.externalStair.stairInfo?.upperTerraceEdge || null;
       const ule = candidate.externalStair.stairInfo?.upperLandingEdge || null;
       const expectedArrivalEdge = (hasFrontSlabTerrace && candidate.externalStair.positionLabel === 'front' && ute)
@@ -92,9 +92,9 @@ export function validateMultiFloor(candidate, input) {
         const usdRoom = roomsById.get(usd.roomA);
         if (!usdRoom || usdRoom.type !== 'open_terrace') {
           hardFailures.push({
-            code: 'F1_STAIR_NOT_TO_FRONT_TERRACE',
+            code: 'STAIR_NOT_TO_FRONT_TERRACE',
             floor: i,
-            message: 'First Floor external staircase must open directly onto Front Open Terrace.',
+            message: `Floor ${i} external staircase must open directly onto the front terrace.`,
           });
         }
         const entryRoomA = roomsById.get(uhed.roomA);
@@ -102,9 +102,9 @@ export function validateMultiFloor(candidate, input) {
         const enclosedEntry = [entryRoomA, entryRoomB].find((rm) => rm && (rm.type === 'family_lounge' || rm.type === 'passage'));
         if (!uhed || !enclosedEntry || !uhed.side || (conn.reachable && !conn.reachable.has(enclosedEntry.id))) {
           hardFailures.push({
-            code: 'F1_ENTRY_CONTINUITY_BROKEN',
+            code: 'UPPER_ENTRY_CONTINUITY_BROKEN',
             floor: i,
-            message: 'First Floor Front Open Terrace lacks continuous F1 ENTRY access into Family Lounge / Passage.',
+            message: `Floor ${i} front terrace has no entry door into the Family Lounge / Passage.`,
           });
         }
       }
@@ -134,8 +134,7 @@ export function validateMultiFloor(candidate, input) {
     }
   }
 
-  // 4. Upper floors must NOT duplicate full kitchen, and F2+ must NEVER extend over open-sky F1 Front Open Terrace
-  const f1FrontTerraces = (floors[1]?.rooms || []).filter((r) => r.isFrontSlabTerrace);
+  // 4. Upper floors must NOT duplicate full kitchen, and no enclosed room may sit on the front terrace slab
   const frontSlabOuters = candidate.plotGeom?.frontCeilingSlab?.outerRects || [];
   for (let i = 1; i < floors.length; i++) {
     if (floors[i].rooms.some((r) => r.type === 'kitchen')) {
@@ -147,12 +146,13 @@ export function validateMultiFloor(candidate, input) {
     }
     if (i >= 2) {
       for (const r of floors[i].rooms) {
-        if (r.isFrontSlabTerrace || f1FrontTerraces.some((ft) => rectsOverlapArea(r, ft) > 0.02) || frontSlabOuters.some((or) => rectsOverlapArea(r, or) > 0.02)) {
+        if (r.isFrontSlabTerrace) continue;
+        if (frontSlabOuters.some((or) => rectsOverlapArea(r, or) > 0.02)) {
           hardFailures.push({
             code: 'F2_OVER_FRONT_TERRACE',
             floor: i,
             roomId: r.id,
-            message: `Floor ${i} (${r.name}) extends over First Floor open-sky Front Open Terrace.`,
+            message: `Floor ${i} (${r.name}) is built over the front terrace slab.`,
           });
           break;
         }
