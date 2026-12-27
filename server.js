@@ -25,12 +25,15 @@ import {
 import { AI_TOOL_DECLARATIONS, buildAssistantSystemPrompt, buildAssistantUserPrompt } from './src/server/aiPromptBuilder.js';
 import { buildStubCandidateFromContext } from './src/server/aiResponseValidator.js';
 import { tryFastPathResponse } from './src/server/fastPathResponder.js';
+import { costReply, costRequest } from './src/engine/costEstimator.js';
 import { createProviderManager } from './src/server/providerManager.js';
 import {
   evaluateModificationProposal,
   applyModificationProposal,
 } from './src/engine/modificationPlanner.js';
 import { generateFloorPlans } from './src/engine/floorPlanEngine.js';
+import { BlenderExecutableManager } from './src/server/blender/blenderExecutableManager.js';
+import { ModelGenerationJobManager } from './src/server/blender/modelGenerationJobManager.js';
 
 const MIME_TYPES = Object.freeze({
   '.html': 'text/html; charset=utf-8',
@@ -41,6 +44,7 @@ const MIME_TYPES = Object.freeze({
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.glb': 'model/gltf-binary',
 });
 
 const ALLOWED_STATIC_ROOT_FILES = new Set(['/index.html', '/styles.css', '/src/main.js']);
@@ -103,17 +107,19 @@ function readJsonBody(req, maxBytes = 64 * 1024) {
   });
 }
 
-function sendJson(res, statusCode, data, extraHeaders = {}) {
-  const body = JSON.stringify(data);
+function sendJson(res, statusCode, data, extraHeaders = {}, isHead = false) {
+  if (res.headersSent || res.writableEnded || res.destroyed) return;
+  const body = Buffer.from(JSON.stringify(data), 'utf8');
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': body.length,
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'SAMEORIGIN',
     'Referrer-Policy': 'no-referrer',
     ...extraHeaders,
   });
-  res.end(body);
+  res.end(isHead ? undefined : body);
 }
 
 export function createAppServer({
@@ -123,22 +129,160 @@ export function createAppServer({
   rateLimiter = null,
   duplicateGuard = new DuplicateRequestGuard(),
   engineFn = generateFloorPlans,
+  blenderManager = new BlenderExecutableManager(process.env),
+  blenderJobManager = null,
 } = {}) {
   const cfgInit = getConfig();
   const limiter = rateLimiter || new RateLimiter({
     windowMs: cfgInit.rateLimitWindowMs,
     maxRequests: cfgInit.rateLimitMaxRequests,
   });
+  const modelJobs = blenderJobManager || new ModelGenerationJobManager({
+    rootDir,
+    env: process.env,
+    blenderManager,
+  });
   const systemPrompt = buildAssistantSystemPrompt();
 
+  // Periodic housekeeping to prevent unbounded growth in rate-limiter & duplicate cache maps
+  const cleanupTimer = setInterval(() => {
+    const now = Date.now();
+    limiter.prune?.(now);
+    if (duplicateGuard?.cache instanceof Map) {
+      const ttl = duplicateGuard.ttlMs || 45000;
+      for (const [k, v] of duplicateGuard.cache.entries()) {
+        if (!v || now - v.ts > ttl) duplicateGuard.cache.delete(k);
+      }
+    }
+  }, 5 * 60 * 1000);
+  cleanupTimer.unref?.();
+
   const server = http.createServer(async (req, res) => {
-    const reqUrl = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
-    const pathname = decodeURIComponent(reqUrl.pathname);
+    const rawUrl = String(req.url || '/');
+    const isHead = req.method === 'HEAD';
+
+    // Raw traversal / null / backslash / protocol-relative guard BEFORE URL parsing
+    if (!rawUrl.startsWith('/') || rawUrl.startsWith('//')) {
+      sendJson(res, 400, { ok: false, error: 'Invalid request path.' }, {}, isHead);
+      return;
+    }
+    const rawPathPart = rawUrl.split('?')[0];
+    if (/(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%5c|%00|[\0\\]/i.test(rawPathPart)) {
+      sendJson(res, 400, { ok: false, error: 'Invalid request path.' }, {}, isHead);
+      return;
+    }
+
+    let pathname;
+    try {
+      const reqUrl = new URL(rawUrl, 'http://localhost');
+      pathname = decodeURIComponent(reqUrl.pathname);
+    } catch {
+      sendJson(res, 400, { ok: false, error: 'Malformed request URI.' }, {}, isHead);
+      return;
+    }
+
+    if (/(?:^|[\\/])\.\.(?:[\\/]|$)|[\0\\]/.test(pathname)) {
+      sendJson(res, 400, { ok: false, error: 'Invalid request path.' }, {}, isHead);
+      return;
+    }
 
     try {
       // Health check (contains zero secrets or internal config)
-      if (req.method === 'GET' && pathname === '/api/health') {
-        sendJson(res, 200, { ok: true });
+      if ((req.method === 'GET' || isHead) && pathname === '/api/health') {
+        sendJson(res, 200, { ok: true }, {}, isHead);
+        return;
+      }
+
+      // Blender 3D Generation Service — public capability check (no local paths exposed)
+      if ((req.method === 'GET' || isHead) && pathname === '/api/3d/status') {
+        const info = await blenderManager.detect();
+        sendJson(res, 200, { ok: true, ...blenderManager.getPublicStatus(info) }, {}, isHead);
+        return;
+      }
+
+      // Blender 3D Generation Service — submit floor plan geometry job
+      if (req.method === 'POST' && pathname === '/api/3d/generate') {
+        const body = await readJsonBody(req, 1024 * 1024);
+        const result = await modelJobs.submit(body?.sceneData);
+        if (!result.ok) {
+          const code = result.status === 'unavailable' ? 503 : 400;
+          sendJson(res, code, result);
+          return;
+        }
+        sendJson(res, result.status === 'ready' ? 200 : 202, result);
+        return;
+      }
+
+      // Blender 3D Generation Service — poll job stage & manifest
+      if ((req.method === 'GET' || isHead) && pathname.startsWith('/api/3d/jobs/')) {
+        const jobId = pathname.slice('/api/3d/jobs/'.length).trim();
+        if (!jobId || !/^[a-zA-Z0-9_-]{4,80}$/.test(jobId)) {
+          sendJson(res, 400, { ok: false, error: 'Invalid job identifier.' }, {}, isHead);
+          return;
+        }
+        const job = modelJobs.getJob(jobId);
+        if (!job) {
+          sendJson(res, 404, { ok: false, error: '3D generation job not found.' }, {}, isHead);
+          return;
+        }
+        sendJson(res, 200, job, {}, isHead);
+        return;
+      }
+
+      // Blender 3D Generation Service — strictly serve .glb / .json / .png (blocks .blend & traversal)
+      if ((req.method === 'GET' || isHead) && pathname.startsWith('/api/3d/models/')) {
+        const rest = pathname.slice('/api/3d/models/'.length);
+        const slashIdx = rest.indexOf('/');
+        if (slashIdx <= 0) {
+          sendJson(res, 400, { ok: false, error: 'Invalid model path.' }, {}, isHead);
+          return;
+        }
+        const hash = rest.slice(0, slashIdx);
+        const relFile = rest.slice(slashIdx + 1);
+        const filePath = modelJobs.resolveModelFilePath(hash, relFile);
+        let stat = null;
+        if (filePath) {
+          try {
+            const st = fs.statSync(filePath);
+            if (st.isFile()) stat = st;
+          } catch {
+            stat = null;
+          }
+        }
+        if (!filePath || !stat) {
+          const nf = Buffer.from('Not found', 'utf8');
+          res.writeHead(404, {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Content-Length': nf.length,
+            'X-Content-Type-Options': 'nosniff',
+          });
+          res.end(isHead ? undefined : nf);
+          return;
+        }
+        const ext = path.extname(filePath).toLowerCase();
+        const isManifest = path.basename(filePath).toLowerCase() === 'manifest.json'
+          && path.dirname(filePath) === path.resolve(modelJobs.modelsRoot, hash);
+        res.writeHead(200, {
+          'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+          'Content-Length': stat.size,
+          'Cache-Control': isManifest ? 'no-cache' : 'public, max-age=3600, immutable',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'SAMEORIGIN',
+          'Referrer-Policy': 'no-referrer',
+        });
+        if (isHead) {
+          res.end();
+          return;
+        }
+        const stream = fs.createReadStream(filePath);
+        stream.on('error', (err) => {
+          safeLogError('Model stream', err);
+          if (!res.writableEnded) res.destroy(err);
+        });
+        res.on('close', () => {
+          if (!stream.destroyed) stream.destroy();
+        });
+        stream.pipe(res);
         return;
       }
 
@@ -235,6 +379,25 @@ export function createAppServer({
           return;
         }
 
+        // Cost figures are calculated here, never guessed by the language model.
+        const costReq = costRequest({ message: classification.cleanMessage, history, planContext });
+        const costAnswer = () => ({
+          ok: true,
+          intent: 'answer_question',
+          reply: costReply(costReq.topic, costReq.measure, costReq.options, costReq.subject),
+          modifications: [],
+          preview: null,
+          requires_clarification: false,
+          clarification_question: null,
+        });
+        if (costReq?.direct) {
+          providerManager.usage.fastPathHits = (providerManager.usage.fastPathHits || 0) + 1;
+          const payload = costAnswer();
+          duplicateGuard.setCached(dedupeKey, payload);
+          sendJson(res, 200, payload);
+          return;
+        }
+
         const buildFinalPayload = (aiRes) => {
           let responsePayload = {
             ok: true,
@@ -279,7 +442,7 @@ export function createAppServer({
         };
 
         const wantStream = Boolean(body?.stream) || String(req.headers.accept || '').includes('text/event-stream');
-        const userPrompt = buildAssistantUserPrompt(planContext, classification.cleanMessage, history);
+        const userPrompt = buildAssistantUserPrompt(planContext, classification.cleanMessage, history, costReq);
         const thinkingLevel = EDIT_INTENT_HINT_RE.test(classification.cleanMessage) ? 'medium' : 'low';
 
         if (wantStream) {
@@ -313,6 +476,11 @@ export function createAppServer({
               if (safeChunk) sendEvent('delta', { text: safeChunk });
             },
           });
+          if (!aiRes.ok && costReq) {
+            sendEvent('done', costAnswer());
+            res.end();
+            return;
+          }
           if (!aiRes.ok) {
             sendEvent('error', {
               ok: false,
@@ -350,6 +518,10 @@ export function createAppServer({
         }
 
         const aiRes = await pending;
+        if (!aiRes.ok && costReq) {
+          sendJson(res, 200, costAnswer());
+          return;
+        }
         if (!aiRes.ok) {
           sendJson(res, 503, {
             ok: false,
@@ -435,19 +607,25 @@ export function createAppServer({
 
       fs.readFile(filePath, (err, data) => {
         if (err) {
-          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-          res.end('Not found');
+          const nf = Buffer.from('Not found', 'utf8');
+          res.writeHead(404, {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Content-Length': nf.length,
+            'X-Content-Type-Options': 'nosniff',
+          });
+          res.end(isHead ? undefined : nf);
           return;
         }
         const ext = path.extname(filePath).toLowerCase();
         res.writeHead(200, {
           'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+          'Content-Length': data.length,
           'Cache-Control': 'no-cache',
           'X-Content-Type-Options': 'nosniff',
           'X-Frame-Options': 'SAMEORIGIN',
           'Referrer-Policy': 'no-referrer',
         });
-        if (req.method === 'HEAD') {
+        if (isHead) {
           res.end();
         } else {
           res.end(data);
@@ -456,12 +634,24 @@ export function createAppServer({
     } catch (err) {
       const code = err?.statusCode || 500;
       if (code >= 500) safeLogError('HTTP handler', err);
+      if (res.headersSent || res.writableEnded || res.destroyed) {
+        res.end();
+        return;
+      }
       sendJson(res, code, {
         ok: false,
         reply: code === 413 ? 'Request payload is too large.' : code === 400 ? 'Invalid request payload.' : PUBLIC_UNAVAILABLE_REPLY,
-      });
+      }, {}, isHead);
     }
   });
+
+  server.on('close', () => {
+    clearInterval(cleanupTimer);
+  });
+  server.dispose = () => {
+    clearInterval(cleanupTimer);
+    modelJobs.dispose?.();
+  };
 
   return server;
 }
@@ -473,6 +663,23 @@ if (isDirectMain) {
   loadEnvFile(rootDir);
   const cfg = getAiConfig(process.env);
   const server = createAppServer({ rootDir });
+
+  let shuttingDown = false;
+  const shutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`Received ${signal}; shutting down gracefully...`);
+    server.dispose?.();
+    const forceExit = setTimeout(() => process.exit(0), 3000);
+    forceExit.unref?.();
+    server.close(() => {
+      clearTimeout(forceExit);
+      process.exit(0);
+    });
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+
   server.listen(cfg.port, cfg.host, () => {
     console.log(`Vastu Floor Plan Studio running at http://${cfg.host}:${cfg.port}`);
   });
