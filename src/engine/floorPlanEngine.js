@@ -68,6 +68,8 @@ export {
   formatLength,
   formatDims,
   formatArea,
+  formatCents,
+  toCents,
 } from './config/units.js';
 export {
   PLOT_LIMITS,

@@ -106,7 +106,7 @@ export function scoreCandidate(evaluated, input) {
     if (!uRooms.some((r) => r.mergeGroup === 'entry_balcony') && uRooms.some((r) => r.type === 'open_terrace')) {
       upperVastuAdj += 1.5;
     }
-    if (fi === 1 && uRooms.some((r) => r.isFrontSlabTerrace)) {
+    if (fi === 1 && uRooms.some((r) => r.isFrontSlabTerrace)) { // same slab on every upper floor: score it once
       upperVastuAdj += 1.0;
       if (input.facing !== 'west' && !uRooms.some((r) => r.type === 'open_terrace' && r.name !== 'Open Terrace')) {
         upperVastuAdj += 1.5;
@@ -135,7 +135,9 @@ export function scoreCandidate(evaluated, input) {
     bedroomBalanceAdj +
     sideBonus +
     upperVastuAdj +
-    aiAdj;
+    aiAdj -
+    // Short baths and narrow bedrooms, halls or lounges count against a plan (see planRefiner.js).
+    Math.min(30, (evaluated.comfortPenalty || 0) * 0.2);
   const overall = Math.min(100, Math.max(0, Math.round(rawScore)));
 
   // Brief explanation string for UI
@@ -238,6 +240,7 @@ function computeAiPreferenceScoreAdj(evaluated, input) {
       const base = baseMap.get(primary.id) || (!isSpecificId ? prefs.baselineRooms?.find((x) => x.type === primary.type) : null);
       const frontSize = isEW ? primary.h : primary.w;
       const depthSize = isEW ? primary.w : primary.h;
+      if (Number.isFinite(b.targetWidthFt)) adj += 16 - Math.min(24, Math.abs(frontSize - b.targetWidthFt) * 8);
       const decWanted = (b.widthDelta ?? 0) < 0 || (b.depthDelta ?? 0) < 0;
       const incWanted = (b.widthDelta ?? 0) > 0 || (b.depthDelta ?? 0) > 0;
       if (base && decWanted && areaAfter < base.areaSqFt - 2) adj += 14;
@@ -246,7 +249,8 @@ function computeAiPreferenceScoreAdj(evaluated, input) {
         if (base) {
           const baseFront = isEW ? base.h : base.w;
           const diff = frontSize - baseFront;
-          if ((b.widthDelta > 0 && diff > 0.2) || (b.widthDelta < 0 && diff < -0.2)) adj += 10;
+          if (Math.abs(diff - b.widthDelta) <= 0.3) adj += 12; // exactly what was asked for
+          if ((b.widthDelta > 0 && diff > 0.2) || (b.widthDelta < 0 && diff < -0.2)) adj += 22;
           else if ((b.widthDelta > 0 && areaAfter > base.areaSqFt + 2) || (b.widthDelta < 0 && areaAfter < base.areaSqFt - 2)) adj += 6;
         } else if (incWanted) {
           adj += Math.min(8, Math.max(0, frontSize - 9) * 0.8);
@@ -335,8 +339,11 @@ export function selectTopCandidates(validEvaluated, limit = 3, input = null) {
     pickBest((c) => !alreadyPicked(c) && c.plotGeom.setbacks.rear <= 2.35, 'Spacious');
   }
   // Slot 3: Open Yard (rear 5.5–9.05 ft, wider Vastu side setback, preferring L-shape front wing when present)
-  const yardMatch = sorted
-    .filter((c) => !alreadyPicked(c) && c.plotGeom.setbacks.rear >= 5.5 && c.plotGeom.setbacks.rear <= 9.05)
+  const yards = sorted.filter((c) => !alreadyPicked(c) && c.plotGeom.setbacks.rear >= 5.5 && c.plotGeom.setbacks.rear <= 9.05);
+  // A bigger yard is not worth cramped rooms: only compare yards among plans that live about equally well.
+  const bestComfort = Math.min(...yards.map((c) => c.comfortPenalty || 0));
+  const yardMatch = yards
+    .filter((c) => (c.comfortPenalty || 0) <= bestComfort + 12)
     .sort((a, b) => {
       const wideA = Math.max(a.plotGeom.setbacks.sideU0, a.plotGeom.setbacks.sideU1);
       const wideB = Math.max(b.plotGeom.setbacks.sideU0, b.plotGeom.setbacks.sideU1);
