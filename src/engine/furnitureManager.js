@@ -116,9 +116,11 @@ function getRoomWallMeta(room, doors, windows, allRooms = []) {
   }
 
   const windowSides = new Set();
+  const windowSpans = { north: [], south: [], east: [], west: [] };
   for (const w of windows || []) {
     if (w.roomId !== room.id) continue;
     windowSides.add(w.side);
+    windowSpans[w.side]?.push(w.orientation === 'h' ? [w.x, w.xEnd] : [w.y, w.yEnd]);
     if (openingCuts[w.side]) {
       const s0 = (w.orientation === 'h' ? w.x : w.y) - 0.42;
       const s1 = (w.orientation === 'h' ? w.xEnd : w.yEnd) + 0.42;
@@ -163,6 +165,7 @@ function getRoomWallMeta(room, doors, windows, allRooms = []) {
   return {
     blockedSides,
     windowSides,
+    windowSpans,
     doorSwings,
     outwardHingedZones,
     nonMergeArchZones,
@@ -174,6 +177,42 @@ function getRoomWallMeta(room, doors, windows, allRooms = []) {
     openingCuts,
     solidRuns,
   };
+}
+
+/** Feet of window hidden by a tall item (wardrobe, fridge) standing against the wall. */
+function windowCover(item, room, meta) {
+  const gaps = {
+    north: item.y - room.y,
+    south: room.y + room.h - item.y - item.h,
+    west: item.x - room.x,
+    east: room.x + room.w - item.x - item.w,
+  };
+  let worst = 0;
+  for (const side of Object.keys(gaps)) {
+    if (gaps[side] > 0.9) continue;
+    const [a0, a1] = side === 'north' || side === 'south' ? [item.x, item.x + item.w] : [item.y, item.y + item.h];
+    for (const [w0, w1] of meta.windowSpans?.[side] || []) {
+      worst = Math.max(worst, Math.min(a1, w1) - Math.max(a0, w0));
+    }
+  }
+  return worst > 0.1 ? worst : 0;
+}
+
+/** True when most of an item's back rests on a real wall, not on an open-plan side. */
+function hasSolidBack(item, room, meta) {
+  const gaps = {
+    north: item.y - room.y,
+    south: room.y + room.h - item.y - item.h,
+    west: item.x - room.x,
+    east: room.x + room.w - item.x - item.w,
+  };
+  return Object.keys(gaps).some((side) => {
+    if (gaps[side] > 0.9) return false;
+    const [a0, a1] = side === 'north' || side === 'south' ? [item.x, item.x + item.w] : [item.y, item.y + item.h];
+    const open = meta.suppressedCuts?.[side] || []; // a window still has wall around it
+    const solid = subtractIntervals(a0, a1, open).reduce((sum, [r0, r1]) => sum + r1 - r0, 0);
+    return solid >= (a1 - a0) * 0.7;
+  });
 }
 
 function insideRoom(item, room, pad = 0.04) {
@@ -296,6 +335,10 @@ export function populateFloorFurniture(floorPlan) {
     roomResults.push({ roomId: room.id, ok: fitOk, score: roomScore, notes });
   }
 
+  seatLivingWhereTvFits(floorPlan, doors, windows);
+  clearFridgeFromWindow(floorPlan, doors, windows);
+  if (floorPlan.floorIndex === 0) placeWasherWithoutUtility(floorPlan, doors, windows);
+
   return {
     hardPassed: hardFailures.length === 0,
     hardFailures,
@@ -345,6 +388,7 @@ function tryBedCandidates(room, bedW, bedD, doorBlockers, windowSides, blockedSi
       if (overlapsAny(c, doorBlockers, 0.01)) continue;
       let score = 0;
       if (base.side === 'south') score += 20; // Vastu head-south bonus
+      if (base.side === 'north') score -= 30; // sleeping with the head to the north is avoided
       if (!windowSides.has(base.side)) score += 15; // solid headboard wall
       if (!blockedSides.has(base.facing) && !mergedSides.has(base.facing)) score += 12;
       const oppRuns = solidRuns?.[base.facing] || [];
@@ -439,9 +483,9 @@ function placeBedroom(room, spec, meta) {
     return { items: [], fitOk: false, score: 0, notes: ['Bed cannot fit without colliding with door swing or walls.'] };
   }
 
-  const bed = { id: 'bed', label: bedDef.label, kind: 'bed', ...bedOpts[0] };
-  const items = [bed];
-  const obstacles = [bed, ...strictBlockers];
+  let bed = null;
+  let items = [];
+  let obstacles = [];
 
   // Try wardrobe along any wall avoiding bed, doors, and preferring non-window walls
   const buildWardTries = (ww, wd) => {
@@ -457,17 +501,57 @@ function placeBedroom(room, spec, meta) {
       out.push({ side: 'west', x: roundFt(room.x + 0.12, 3), y: roundFt(y, 3), w: wd, h: ww });
       out.push({ side: 'east', x: roundFt(room.x + room.w - wd - 0.12, 3), y: roundFt(y, 3), w: wd, h: ww });
     }
+    // Solid piers beside windows and doors, so a wardrobe can sit clear of the glass
+    for (const side of ['north', 'south', 'west', 'east']) {
+      for (const [r0, r1] of meta.solidRuns?.[side] || []) {
+        if (r1 - r0 < ww) continue;
+        for (const c of [r0, r1 - ww]) {
+          out.push(side === 'north' || side === 'south'
+            ? { side, x: roundFt(c, 3), y: roundFt(side === 'north' ? room.y + 0.12 : room.y + room.h - wd - 0.12, 3), w: ww, h: wd }
+            : { side, x: roundFt(side === 'west' ? room.x + 0.12 : room.x + room.w - wd - 0.12, 3), y: roundFt(c, 3), w: wd, h: ww });
+        }
+      }
+    }
+    const aisleTight = (w) => {
+      const gx = Math.max(bed.x - w.x - w.w, w.x - bed.x - bed.w);
+      const gy = Math.max(bed.y - w.y - w.h, w.y - bed.y - bed.h);
+      return Math.max(gx, gy) < 1.75;
+    };
     return out
       .filter((w) => insideRoom(w, room, 0.08) && !overlapsAny(w, obstacles, 0.01))
       .map((w) => ({
         ...w,
-        score: (!meta.windowSides.has(w.side) ? 20 : 0) + (w.side !== bed.side ? 10 : 0) + (w.side === bed.facing ? -15 : 0),
+        score: (!meta.windowSides.has(w.side) ? 20 : 0) + (w.side !== bed.side ? 10 : 0) + (w.side === bed.facing ? -15 : 0)
+          + ww * 4 - (windowCover(w, room, meta) > 0 ? 70 : 0) - (aisleTight(w) ? 25 : 0),
       }))
       .sort((a, b) => b.score - a.score);
   };
 
   const wardW = Math.min(wardDef.w, Math.max(3.5, Math.min(room.w, room.h) - 1.5));
-  const wardTries = buildWardTries(wardW, wardDef.d);
+  // Choose bed and wardrobe together: the best bed spot is no use if it forces the
+  // wardrobe in front of the window.
+  let wardTries = [];
+  let bestPair = -Infinity;
+  const wardScoreCeiling = 30 + wardW * 4;
+  for (const opt of bedOpts.slice(0, 40)) {
+    if (opt.score + wardScoreCeiling <= bestPair) break; // sorted: nothing later can win
+    bed = { id: 'bed', label: bedDef.label, kind: 'bed', ...opt };
+    obstacles = [bed, ...strictBlockers];
+    let tries = [];
+    for (const w of [wardW, 4.0, 3.5]) {
+      if (tries.length && (w >= wardW - 0.1 || tries[0].score >= 30 + w * 4)) continue; // narrower cannot win
+      const more = buildWardTries(w, wardDef.d);
+      if (more.length && (!tries.length || more[0].score > tries[0].score)) tries = more;
+    }
+    const total = opt.score + (tries[0]?.score ?? -120);
+    if (total > bestPair + 1e-6) {
+      bestPair = total;
+      wardTries = tries;
+      items = [bed];
+    }
+  }
+  bed = items[0];
+  obstacles = [bed, ...strictBlockers];
   let score = 100;
   if (wardTries.length > 0) {
     items.push({ id: 'wardrobe', label: wardDef.label, kind: 'wardrobe', ...wardTries[0] });
@@ -1158,8 +1242,23 @@ function placeKitchen(room, spec, meta) {
       { x: room.x + Math.max(0.15, (room.w - cD - fSize) / 2), y: room.y + 0.15, w: fSize, h: fSize },
       { x: room.x + Math.max(0.15, room.w - cD - fSize - 0.25), y: room.y + 0.15, w: fSize, h: fSize },
       { x: room.x + Math.max(0.15, room.w - cD - fSize - 0.25), y: room.y + room.h - fSize - 0.15, w: fSize, h: fSize },
-    ].map((t) => ({ x: roundFt(t.x, 3), y: roundFt(t.y, 3), w: fSize, h: fSize }));
-    const pick = fTries.find((f) => insideRoom(f, room, 0.05) && !overlapsAny(f, [...items, ...swings], 0.01));
+    ];
+    for (let y = room.y + 0.15; y <= room.y + room.h - fSize - 0.15; y += 0.4) {
+      fTries.push({ x: room.x + 0.15, y });
+    }
+    for (let x = room.x + 0.15; x <= room.x + room.w - fSize - 0.15; x += 0.4) {
+      fTries.push({ x, y: room.y + 0.15 }, { x, y: room.y + room.h - fSize - 0.15 });
+    }
+    const fCost = (f, i) => windowCover(f, room, meta) * 25
+      + (hasSolidBack(f, room, meta) ? 0 : 30)
+      + (overlapsAny(f, meta.nonMergeArchZones || [], 0.01) ? 60 : 0)
+      + (stove && overlapsAny({ x: f.x - 0.5, y: f.y - 0.5, w: fSize + 1, h: fSize + 1 }, [stove], 0.01) ? 15 : 0)
+      + i * 0.01;
+    const pick = fTries
+      .map((t) => ({ x: roundFt(t.x, 3), y: roundFt(t.y, 3), w: fSize, h: fSize }))
+      .filter((f) => insideRoom(f, room, 0.05) && !overlapsAny(f, [...items, ...swings], 0.01))
+      .map((f, i) => ({ f, cost: fCost(f, i) }))
+      .sort((a, b) => a.cost - b.cost)[0]?.f;
     if (pick) {
       fridge = { id: 'fridge', label: 'Fridge', kind: 'fridge', ...pick };
       if (fSize < fridgeDef.w) notes.push('Compact fridge footprint used.');
@@ -1196,25 +1295,11 @@ function buildCornerAndWallPositions(room, w, h, pad = 0.15) {
 }
 
 function placeBathroom(room, spec, meta) {
-  const items = [];
   const sw = meta.hingedDoorBlockers || meta.doorSwings;
 
-  // 1. Shower strictly clear of door swings
-  const minSide = Math.min(room.w, room.h);
-  let shower = null;
-  for (const sSize of [roundFt(Math.min(2.6, minSide - 0.35), 2), 2.35, 2.15]) {
-    if (sSize < 1.8) continue;
-    const cands = buildCornerAndWallPositions(room, sSize, sSize, 0.1)
-      .filter((c) => insideRoom(c, room, 0.05) && !overlapsAny(c, sw, 0.01));
-    if (cands.length > 0) {
-      shower = cands[0];
-      break;
-    }
-  }
-  if (shower) {
-    items.push({ id: 'shower', label: 'Shower', kind: 'shower', ...shower });
-  }
-
+  // Given one shower position (or none), fit the WC and basin around it.
+  const furnishAround = (shower) => {
+  const placed = shower ? [{ id: 'shower', label: 'Shower', kind: 'shower', ...shower }] : [];
   // 2. WC strictly clear of shower & door swings (both orientations & wall positions)
   const wcDims = room.w >= room.h
     ? [[1.6, 2.0], [2.0, 1.6], [1.5, 1.9], [1.9, 1.5]]
@@ -1230,11 +1315,11 @@ function placeBathroom(room, spec, meta) {
         { x: roundFt(room.x + 0.15, 3), y: roundFt(blk.y + blk.h + 0.05, 3), w: ww, h: wh },
       );
     }
-    wc = tries.find((t) => insideRoom(t, room, 0.05) && !overlapsAny(t, [...items, ...sw], 0.01));
+    wc = tries.find((t) => insideRoom(t, room, 0.05) && !overlapsAny(t, [...placed, ...sw], 0.01));
     if (wc) break;
   }
   if (wc) {
-    items.push({ id: 'wc', label: 'WC', kind: 'wc', ...wc });
+    placed.push({ id: 'wc', label: 'WC', kind: 'wc', ...wc });
   }
 
   // 3. Basin strictly clear of shower, WC & door swings
@@ -1250,14 +1335,32 @@ function placeBathroom(room, spec, meta) {
         { x: roundFt(room.x + 0.15, 3), y: roundFt(blk.y + blk.h + 0.05, 3), w: bw, h: bh },
       );
     }
-    basin = tries.find((t) => insideRoom(t, room, 0.05) && !overlapsAny(t, [...items, ...sw], 0.01));
+    basin = tries.find((t) => insideRoom(t, room, 0.05) && !overlapsAny(t, [...placed, ...sw], 0.01));
     if (basin) break;
   }
   if (basin) {
-    items.push({ id: 'basin', label: 'Basin', kind: 'basin', ...basin });
+    placed.push({ id: 'basin', label: 'Basin', kind: 'basin', ...basin });
   }
 
-  const fitOk = items.length >= 2 && room.w * room.h >= 20;
+  return placed;
+  };
+
+  // 1. Shower strictly clear of door swings. A bathroom without a WC is useless, so keep
+  //    trying smaller or shifted showers until all three fixtures fit.
+  const minSide = Math.min(room.w, room.h);
+  let items = [];
+  for (const sSize of [roundFt(Math.min(2.6, minSide - 0.35), 2), 2.35, 2.15, 1.95]) {
+    if (sSize < 1.8 || items.length === 3) continue;
+    for (const c of buildCornerAndWallPositions(room, sSize, sSize, 0.1)) {
+      if (!insideRoom(c, room, 0.05) || overlapsAny(c, sw, 0.01)) continue;
+      const tryItems = furnishAround(c);
+      if (tryItems.length > items.length) items = tryItems;
+      if (items.length === 3) break;
+    }
+  }
+  if (items.length === 0) items = furnishAround(null);
+
+  const fitOk = items.length >= 2 && items.some((i) => i.kind === 'wc') && room.w * room.h >= 20;
   return { items, fitOk, score: items.length === 3 ? 95 : 70, notes: [] };
 }
 
@@ -1292,6 +1395,19 @@ function placePooja(room, spec, meta) {
       }
     }
   }
+  if (!pick) {
+    // Small pooja rooms (3.5 ft wide) use a wall-mounted shelf mandir, which clears the door leaf.
+    const shelfH = roundFt(Math.min(1.8, h), 3);
+    const sx = roundFt(room.x + room.w - 0.95, 3);
+    const maxSY = Math.max(minY, room.y + room.h - shelfH - 0.2);
+    for (const y of [(minY + maxSY) / 2, minY, maxSY]) {
+      const cand = { x: sx, y: roundFt(y, 3), w: 0.85, h: shelfH };
+      if (insideRoom(cand, room, 0.05) && !overlapsAny(cand, swings, 0.01)) {
+        pick = cand;
+        break;
+      }
+    }
+  }
   const altar = {
     id: 'altar',
     label: 'Altar',
@@ -1300,6 +1416,68 @@ function placePooja(room, spec, meta) {
     ...(pick || { x, y: roundFt(midY, 3), w, h }),
   };
   return { items: [altar], fitOk: room.w >= 3.5 && room.h >= 3.5, score: 100, notes: [] };
+}
+
+/**
+ * An open-plan living core can be archways on every side, leaving no wall for a TV. When a
+ * wing of the same hall has one, arrange the seating there instead.
+ */
+function seatLivingWhereTvFits(floorPlan, doors, windows) {
+  const rooms = floorPlan.rooms;
+  for (const main of rooms.filter((r) => r.type === 'living' && !r.isExtension && r.mergeGroup)) {
+    if ((main.furniture || []).some((i) => i.kind === 'tv_unit')) continue;
+    const wings = rooms
+      .filter((r) => r.isExtension && r.mergeGroup === main.mergeGroup && Math.min(r.w, r.h) >= 8)
+      .sort((a, b) => b.w * b.h - a.w * a.h);
+    for (const wing of wings) {
+      const res = placeSeatingRoom(wing, FURNITURE_SPECS.living, getRoomWallMeta(wing, doors, windows, rooms));
+      if (res.fitOk && res.items.some((i) => i.kind === 'tv_unit')) {
+        wing.furniture = res.items;
+        main.furniture = [];
+        break;
+      }
+    }
+  }
+}
+
+/** Slide a kitchen window a few inches along its wall when the fridge corner just clips it. */
+function clearFridgeFromWindow(floorPlan, doors, windows) {
+  for (const room of floorPlan.rooms.filter((r) => r.type === 'kitchen')) {
+    const fridge = (room.furniture || []).find((i) => i.kind === 'fridge');
+    if (!fridge) continue;
+    for (const win of windows.filter((w) => w.roomId === room.id)) {
+      const isH = win.orientation === 'h';
+      const gap = { north: fridge.y - room.y, south: room.y + room.h - fridge.y - fridge.h, west: fridge.x - room.x, east: room.x + room.w - fridge.x - fridge.w }[win.side];
+      if (!(gap <= 0.9) || doors.some((d) => d.wallId === win.wallId)) continue;
+      const [k0, k1] = isH ? ['x', 'xEnd'] : ['y', 'yEnd'];
+      const f0 = isH ? fridge.x : fridge.y;
+      const f1 = f0 + (isH ? fridge.w : fridge.h);
+      const lo = (isH ? room.x : room.y) + 0.3;
+      const hi = (isH ? room.x + room.w : room.y + room.h) - 0.3;
+      if (Math.min(f1, win[k1]) - Math.max(f0, win[k0]) <= 0) continue;
+      const shift = (f0 + f1) / 2 < (win[k0] + win[k1]) / 2 ? f1 + 0.1 - win[k0] : f0 - 0.1 - win[k1];
+      if (Math.abs(shift) > 1.2 || win[k0] + shift < lo || win[k1] + shift > hi) continue;
+      win[k0] = roundFt(win[k0] + shift, 3);
+      win[k1] = roundFt(win[k1] + shift, 3);
+    }
+  }
+}
+
+/** Homes without a utility room still need a washing machine: use a ground-floor bathroom. */
+function placeWasherWithoutUtility(floorPlan, doors, windows) {
+  const rooms = floorPlan.rooms;
+  if (rooms.some((r) => (r.furniture || []).some((i) => i.kind === 'washer'))) return;
+  for (const type of ['common_bath', 'attached_bath', 'kitchen']) {
+    for (const room of rooms.filter((r) => r.type === type && (r.furniture || []).length >= 3)) {
+      const meta = getRoomWallMeta(room, doors, windows, rooms);
+      const spot = buildCornerAndWallPositions(room, 2.0, 2.0, 0.15).find((c) =>
+        insideRoom(c, room, 0.05) && !overlapsAny(c, [...room.furniture, ...meta.strictDoorBlockers], 0.01));
+      if (spot) {
+        room.furniture.push({ id: 'washer', label: 'Washer', kind: 'washer', ...spot });
+        return;
+      }
+    }
+  }
 }
 
 function placeUtility(room, spec, meta) {
