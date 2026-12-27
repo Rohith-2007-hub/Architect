@@ -1,33 +1,24 @@
 /* Integrated 3D House & Individual Room Viewer — matches Vastu Floor Plan Studio palette */
 
-.btn-3d {
-  background: linear-gradient(135deg, #1e3a8a 0%, #1d4ed8 100%);
-  color: #ffffff;
-  border: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.btn-3d:hover:not(:disabled) {
-  background: linear-gradient(135deg, #172554 0%, #1e40af 100%);
-}
-
-.btn-3d:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 .viewer3d-overlay {
   position: fixed;
   inset: 0;
   z-index: 900;
-  background: #e8eef5;
+  background: var(--limewash);
   display: flex;
   flex-direction: column;
   height: 100dvh;
-  font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
-  color: #0f172a;
+  max-width: 100vw;
+  overflow-x: clip;
+  box-sizing: border-box;
+  font: inherit;
+  color: var(--ink);
+}
+
+.viewer3d-overlay *,
+.viewer3d-overlay *::before,
+.viewer3d-overlay *::after {
+  box-sizing: border-box;
 }
 
 .v3d-mobile-only {
@@ -51,7 +42,7 @@
   gap: 10px;
   padding: 8px 14px;
   background: #ffffff;
-  border-bottom: 1px solid #d8e0e8;
+  border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
 }
 
@@ -63,13 +54,13 @@
 
 .v3d-title {
   font-size: 13.5px;
-  font-weight: 800;
-  color: #0f172a;
+  font-weight: 700;
+  color: var(--ink);
 }
 
 .v3d-subtitle {
-  font-size: 11px;
-  color: #64748b;
+  font-size: 12.5px;
+  color: var(--muted);
 }
 
 .v3d-nav-group {
@@ -80,42 +71,42 @@
 }
 
 .v3d-btn {
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
-  color: #1e293b;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
   padding: 5px 10px;
-  border-radius: 7px;
-  font-size: 11.5px;
+  border-radius: 4px;
+  font-size: 13px;
   font-weight: 700;
   font-family: inherit;
   cursor: pointer;
-  transition: all 0.12s ease;
+  
   white-space: nowrap;
 }
 
 .v3d-btn:hover:not(:disabled) {
-  background: #e2e8f0;
+  background: var(--limewash);
 }
 
 .v3d-btn.active {
-  background: #1d4ed8;
-  border-color: #1d4ed8;
+  background: var(--oxide);
+  border-color: var(--oxide);
   color: #ffffff;
 }
 
 .v3d-btn.active:hover:not(:disabled) {
-  background: #1e40af;
-  border-color: #1e40af;
+  background: var(--oxide-deep);
+  border-color: var(--oxide-deep);
 }
 
 .v3d-btn-primary {
-  background: #1d4ed8;
-  border-color: #1d4ed8;
+  background: var(--oxide);
+  border-color: var(--oxide);
   color: #ffffff;
 }
 
 .v3d-btn-primary:hover:not(:disabled) {
-  background: #1e3a8a;
+  background: var(--oxide);
 }
 
 .v3d-btn-danger {
@@ -130,12 +121,14 @@
   display: grid;
   grid-template-columns: 224px minmax(0, 1fr);
   min-height: 0;
+  max-width: 100%;
+  overflow: hidden;
   position: relative;
 }
 
 .v3d-sidebar {
   background: #ffffff;
-  border-right: 1px solid #d8e0e8;
+  border-right: 1px solid var(--line);
   padding: 12px;
   overflow-y: auto;
   display: flex;
@@ -145,11 +138,9 @@
 
 .v3d-section-title {
   margin: 0 0 6px;
-  font-size: 10.5px;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: #64748b;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--muted);
 }
 
 .v3d-pill-grid {
@@ -168,7 +159,7 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 12px;
+  font-size: 13.5px;
   font-weight: 500;
   cursor: pointer;
 }
@@ -178,18 +169,18 @@
 }
 
 .v3d-room-group-hdr {
-  font-size: 10.5px;
+  font-size: 12.5px;
   font-weight: 700;
-  color: #1e3a8a;
+  color: var(--oxide);
   margin-bottom: 4px;
 }
 
 .v3d-room-item {
   width: 100%;
   text-align: left;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
-  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: 4px;
   padding: 6px 8px;
   margin-bottom: 4px;
   cursor: pointer;
@@ -198,36 +189,36 @@
   align-items: center;
   gap: 6px;
   font-family: inherit;
-  transition: all 0.12s ease;
+  
 }
 
 .v3d-room-item:hover {
-  background: #eff6ff;
-  border-color: #93c5fd;
+  background: var(--limewash);
+  border-color: var(--oxide);
 }
 
 .v3d-room-item.active {
-  background: #dbeafe;
-  border-color: #1d4ed8;
-  color: #1e3a8a;
+  background: #fbe5ae;
+  border-color: var(--oxide);
+  color: var(--oxide);
 }
 
 .v3d-room-item strong {
-  font-size: 11.5px;
+  font-size: 13px;
   display: block;
 }
 
 .v3d-room-item small {
-  font-size: 10px;
-  color: #64748b;
+  font-size: 12.5px;
+  color: var(--muted);
 }
 
 .v3d-zone-tag {
-  font-size: 9.5px;
-  font-weight: 800;
+  font-size: 12.5px;
+  font-weight: 700;
   padding: 2px 5px;
   border-radius: 4px;
-  background: #e2e8f0;
+  background: var(--limewash);
   color: #334155;
   flex-shrink: 0;
 }
@@ -238,7 +229,7 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: linear-gradient(180deg, #dbeafe 0%, #f1f5f9 65%, #e5e7eb 100%);
+  background: var(--limewash);
 }
 
 .v3d-canvas-host {
@@ -265,8 +256,8 @@
   height: 56px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.92);
-  border: 1.5px solid #cbd5e1;
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+  border: 1.5px solid var(--line);
+  box-shadow: 0 4px 14px rgba(18, 51, 44, 0.12);
   display: grid;
   place-items: center;
   pointer-events: none;
@@ -287,10 +278,10 @@
   top: 14px;
   left: 14px;
   background: rgba(255, 255, 255, 0.95);
-  border: 1px solid #cbd5e1;
-  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
   padding: 8px 12px;
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.1);
+  box-shadow: 0 4px 14px rgba(18, 51, 44, 0.1);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -307,12 +298,12 @@
 
 .v3d-room-banner strong {
   font-size: 13px;
-  color: #0f172a;
+  color: var(--ink);
 }
 
 .v3d-room-meta {
-  font-size: 11px;
-  color: #475569;
+  font-size: 12.5px;
+  color: var(--muted);
   font-weight: 600;
 }
 
@@ -322,17 +313,17 @@
   top: 14px;
   left: 50%;
   transform: translateX(-50%);
-  background: rgba(15, 23, 42, 0.86);
+  background: rgba(18, 51, 44, 0.86);
   color: #f8fafc;
   padding: 8px 14px;
   border-radius: 999px;
-  font-size: 11.5px;
+  font-size: 13px;
   font-weight: 600;
   display: flex;
   align-items: center;
   gap: 12px;
   z-index: 12;
-  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.24);
+  box-shadow: 0 6px 20px rgba(18, 51, 44, 0.24);
   max-width: calc(100% - 24px);
 }
 
@@ -348,8 +339,8 @@
   border: 1px solid rgba(255, 255, 255, 0.35);
   background: rgba(255, 255, 255, 0.14);
   color: #f8fafc;
-  font-size: 12px;
-  font-weight: 800;
+  font-size: 13.5px;
+  font-weight: 700;
   cursor: pointer;
   display: grid;
   place-items: center;
@@ -362,18 +353,18 @@
   left: 50%;
   transform: translateX(-50%);
   z-index: 15;
-  background: rgba(15, 23, 42, 0.9);
+  background: rgba(18, 51, 44, 0.9);
   color: #f8fafc;
   border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 12px;
+  border-radius: 6px;
   padding: 10px 14px;
   max-width: min(420px, calc(100% - 28px));
   display: flex;
   align-items: center;
   gap: 12px;
-  font-size: 12px;
+  font-size: 13.5px;
   line-height: 1.4;
-  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.3);
+  box-shadow: 0 10px 26px rgba(18, 51, 44, 0.3);
 }
 
 .v3d-walk-intro p {
@@ -390,7 +381,7 @@
   height: min(38vh, 170px);
   border-radius: 16px;
   border: 1.5px dashed rgba(255, 255, 255, 0.45);
-  background: rgba(15, 23, 42, 0.18);
+  background: rgba(18, 51, 44, 0.05);
   z-index: 13;
   touch-action: none;
   align-items: flex-end;
@@ -399,10 +390,10 @@
 }
 
 .v3d-look-label {
-  font-size: 10.5px;
+  font-size: 12.5px;
   font-weight: 700;
   color: rgba(255, 255, 255, 0.9);
-  background: rgba(15, 23, 42, 0.62);
+  background: rgba(18, 51, 44, 0.62);
   padding: 2px 9px;
   border-radius: 999px;
   pointer-events: none;
@@ -441,9 +432,9 @@
   width: 92px;
   height: 92px;
   border-radius: 50%;
-  background: rgba(15, 23, 42, 0.48);
+  background: rgba(18, 51, 44, 0.48);
   border: 2px solid rgba(255, 255, 255, 0.45);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
+  box-shadow: 0 8px 24px rgba(18, 51, 44, 0.28);
   backdrop-filter: blur(4px);
   display: grid;
   place-items: center;
@@ -453,7 +444,7 @@
 
 .v3d-walk-stick:hover {
   border-color: rgba(255, 255, 255, 0.8);
-  background: rgba(15, 23, 42, 0.58);
+  background: rgba(18, 51, 44, 0.58);
 }
 
 .v3d-walk-stick:active {
@@ -464,9 +455,9 @@
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #60a5fa 0%, #1d4ed8 85%);
+  background: var(--turmeric);
   border: 2px solid #ffffff;
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.36);
+  box-shadow: 0 4px 12px rgba(18, 51, 44, 0.36);
   pointer-events: none;
   transition: transform 0.04s linear;
 }
@@ -484,10 +475,10 @@
 .v3d-stick-e { right: 7px; top: 50%; transform: translateY(-50%); }
 
 .v3d-stick-caption {
-  font-size: 10.5px;
+  font-size: 12.5px;
   font-weight: 700;
   color: #ffffff;
-  background: rgba(15, 23, 42, 0.72);
+  background: rgba(18, 51, 44, 0.72);
   padding: 2px 8px;
   border-radius: 999px;
 }
@@ -499,15 +490,15 @@
   left: 50%;
   transform: translateX(-50%);
   background: rgba(255, 255, 255, 0.94);
-  border: 1px solid #cbd5e1;
-  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
   padding: 6px 9px;
   display: flex;
   align-items: center;
   gap: 5px;
   flex-wrap: wrap;
   justify-content: center;
-  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.12);
+  box-shadow: 0 6px 20px rgba(18, 51, 44, 0.12);
   z-index: 10;
   max-width: calc(100% - 28px);
 }
@@ -515,7 +506,7 @@
 .v3d-divider {
   width: 1px;
   height: 18px;
-  background: #cbd5e1;
+  background: var(--line);
   margin: 0 2px;
 }
 
@@ -523,7 +514,7 @@
 .v3d-gallery {
   position: absolute;
   inset: 0;
-  background: #f1f5f9;
+  background: var(--limewash);
   overflow-y: auto;
   padding: 18px 22px 32px;
   z-index: 15;
@@ -541,13 +532,13 @@
 .v3d-gallery-header h2 {
   margin: 0;
   font-size: 18px;
-  color: #0f172a;
+  color: var(--ink);
 }
 
 .v3d-gallery-header p {
   margin: 2px 0 0;
-  font-size: 12px;
-  color: #475569;
+  font-size: 13.5px;
+  color: var(--muted);
 }
 
 .v3d-gallery-floor {
@@ -557,11 +548,9 @@
 .v3d-gallery-floor h3 {
   margin: 0 0 10px;
   font-size: 13px;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: #1e3a8a;
-  border-bottom: 1px solid #cbd5e1;
+  font-weight: 700;
+  color: var(--oxide);
+  border-bottom: 1px solid var(--line);
   padding-bottom: 5px;
 }
 
@@ -573,29 +562,41 @@
 
 .v3d-room-card {
   background: #ffffff;
-  border: 1px solid #d8e0e8;
-  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
-  transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 
 .v3d-room-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.1);
+  border-color: var(--oxide);
 }
 
 .v3d-thumb {
   width: 100%;
   aspect-ratio: 16 / 10;
-  background: #e2e8f0;
+  background: var(--limewash);
   display: grid;
   place-items: center;
-  color: #64748b;
-  font-size: 11px;
+  color: var(--muted);
+  font-size: 12.5px;
   overflow: hidden;
+}
+
+.v3d-thumb.loading {
+  background: linear-gradient(90deg, var(--line) 25%, #f1f5f9 50%, var(--line) 75%);
+  background-size: 200% 100%;
+  animation: v3dShimmer 1.3s ease-in-out infinite;
+}
+
+@keyframes v3dShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@keyframes v3dSpin {
+  to { transform: rotate(360deg); }
 }
 
 .v3d-thumb img {
@@ -615,12 +616,12 @@
 
 .v3d-card-body strong {
   font-size: 13px;
-  color: #0f172a;
+  color: var(--ink);
 }
 
 .v3d-card-body small {
-  font-size: 11px;
-  color: #475569;
+  font-size: 12.5px;
+  color: var(--muted);
 }
 
 .v3d-card-body button {
@@ -641,11 +642,230 @@
 
 .v3d-status-card {
   background: #ffffff;
-  border: 1px solid #d8e0e8;
-  border-radius: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
   padding: 22px 26px;
   max-width: 460px;
-  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
+  width: min(460px, 92vw);
+  box-shadow: 0 10px 28px rgba(18, 51, 44, 0.12);
+}
+
+.v3d-spinner {
+  width: 28px;
+  height: 28px;
+  margin: 0 auto 12px;
+  border: 3px solid #fbe5ae;
+  border-top-color: var(--oxide);
+  border-radius: 50%;
+  animation: v3dSpin 0.8s linear infinite;
+}
+
+.v3d-status-card .v3d-btn + .v3d-btn {
+  margin-left: 6px;
+}
+
+/* While the house is being built: only the stages and the way back. Hidden controls keep their
+   place, so the picture does not change size when they return. */
+.is-building .v3d-mode-tabs,
+.is-building .v3d-util-group,
+.is-building .v3d-compass, /* the drawing has its own north mark */
+.is-building #v3dMenuBtn {
+  visibility: hidden;
+}
+
+.is-building .v3d-bottom-bar,
+.is-building .v3d-sidebar > :not(.v3d-build-steps) {
+  display: none;
+}
+
+.v3d-build-steps ol {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+
+.v3d-build-steps li {
+  position: relative;
+  padding: 0 0 22px 24px;
+  font-size: 14px;
+  line-height: 1.3;
+  color: var(--muted);
+  transition: color 0.4s ease;
+}
+
+/* A plumb line down the stages, filled as far as the house has come. */
+.v3d-build-steps li::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 4px;
+  width: 10px;
+  height: 10px;
+  background: #ffffff;
+  border: 1.5px solid #9fb0a8;
+  transition: background-color 0.4s ease, border-color 0.4s ease;
+}
+
+.v3d-build-steps li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 18px;
+  bottom: 0;
+  width: 2px;
+  background: linear-gradient(var(--oxide), var(--oxide)) no-repeat 0 0 / 100% 0 var(--line);
+  transition: background-size 0.7s ease;
+}
+
+.v3d-build-steps li.done,
+.v3d-build-steps li.now {
+  color: var(--ink);
+}
+
+.v3d-build-steps li.now {
+  font-weight: 700;
+}
+
+.v3d-build-steps li.done::before {
+  background: var(--oxide);
+  border-color: var(--oxide);
+}
+
+.v3d-build-steps li.done::after {
+  background-size: 100% 100%;
+}
+
+.v3d-build-steps li.now::before {
+  background: var(--turmeric);
+  border-color: var(--oxide);
+}
+
+.v3d-build-caption {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  bottom: max(20px, env(safe-area-inset-bottom, 20px));
+  z-index: 12;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  pointer-events: none;
+  color: #ffffff;
+  text-shadow: 0 1px 12px rgba(6, 28, 46, 0.6);
+  transition: color 0.7s ease;
+}
+
+.v3d-build-caption.on-paper {
+  color: var(--ink);
+  text-shadow: none;
+}
+
+.v3d-build-caption .v3d-btn {
+  text-shadow: none;
+  pointer-events: auto;
+  flex-shrink: 0;
+}
+
+.v3d-build-words strong {
+  display: block;
+  font-size: clamp(20px, 2.3vw, 30px);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.v3d-build-words span {
+  display: block;
+  margin-top: 3px;
+  font-size: 14.5px;
+}
+
+.v3d-build-words.fresh strong {
+  animation: v3dStageIn 0.7s ease both;
+}
+
+@keyframes v3dStageIn {
+  from { opacity: 0; }
+}
+
+.v3d-build-bar {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .v3d-build-caption {
+    left: 14px;
+    right: 14px;
+    bottom: max(14px, env(safe-area-inset-bottom, 14px));
+    flex-wrap: wrap;
+    align-items: center;
+    row-gap: 10px;
+  }
+  /* The list of stages is off screen here, so a short bar stands in for it. */
+  .v3d-build-bar {
+    display: flex;
+    gap: 4px;
+    order: 3;
+    width: 100%;
+  }
+  .v3d-build-bar i {
+    flex: 1;
+    height: 4px;
+    background: currentColor;
+    opacity: 0.28;
+    transition: opacity 0.4s ease, background-color 0.4s ease;
+  }
+  .v3d-build-bar i.done {
+    opacity: 0.9;
+  }
+  .v3d-build-bar i.now {
+    background: var(--turmeric);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v3d-build-words.fresh strong {
+    animation: none;
+  }
+}
+
+.v3d-preview-modal {
+  position: absolute;
+  inset: 0;
+  z-index: 28;
+  background: rgba(18, 51, 44, 0.68);
+  display: grid;
+  place-items: center;
+  padding: 18px;
+}
+
+.v3d-preview-dialog {
+  background: #ffffff;
+  border-radius: 6px;
+  padding: 12px;
+  max-width: min(980px, 96vw);
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 18px 46px rgba(18, 51, 44, 0.35);
+}
+
+.v3d-preview-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13.5px;
+}
+
+.v3d-preview-dialog img {
+  width: 100%;
+  max-height: calc(92vh - 76px);
+  object-fit: contain;
+  border-radius: 8px;
+  background: var(--limewash);
 }
 
 @media (max-width: 860px) {
@@ -665,7 +885,7 @@
     min-width: 0;
   }
   .v3d-title {
-    font-size: 12.5px;
+    font-size: 14px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -682,22 +902,34 @@
     scrollbar-width: none;
     padding-bottom: 2px;
   }
+  .v3d-mode-tabs .v3d-btn {
+    flex-shrink: 0;
+  }
   .v3d-mode-tabs::-webkit-scrollbar {
     display: none;
   }
   .v3d-btn {
-    min-height: 34px;
-    padding: 5px 9px;
+    min-height: 40px;
+    padding: 6px 10px;
+  }
+  .v3d-room-item {
+    min-height: 44px;
+    padding: 8px 10px;
+  }
+  .v3d-toggle {
+    min-height: 36px;
   }
   .v3d-body {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
+    max-width: 100vw;
+    overflow: hidden;
   }
   .v3d-sidebar-backdrop:not([hidden]) {
     display: block;
     position: absolute;
     inset: 0;
-    background: rgba(15, 23, 42, 0.35);
+    background: rgba(18, 51, 44, 0.35);
     z-index: 19;
   }
   .v3d-sidebar {
@@ -706,10 +938,13 @@
     bottom: 0;
     left: 0;
     width: min(270px, 82vw);
+    max-width: 100%;
+    overflow-x: hidden;
     z-index: 20;
-    box-shadow: 8px 0 28px rgba(15, 23, 42, 0.2);
+    box-shadow: 8px 0 28px rgba(18, 51, 44, 0.2);
     transform: translateX(-105%);
     transition: transform 0.18s ease;
+    will-change: transform;
   }
   .v3d-sidebar.open {
     transform: translateX(0);
@@ -744,11 +979,11 @@
     right: 60px;
     transform: none;
     max-width: none;
-    border-radius: 10px;
+    border-radius: 6px;
     flex-wrap: wrap;
     gap: 6px 10px;
     padding: 6px 10px;
-    font-size: 11px;
+    font-size: 12.5px;
   }
   .v3d-bottom-bar {
     bottom: max(10px, env(safe-area-inset-bottom, 10px));
@@ -776,6 +1011,29 @@
   .v3d-hide-xs {
     display: none;
   }
+  .v3d-topbar {
+    gap: 6px;
+  }
+  .v3d-brand {
+    gap: 5px;
+  }
+  .v3d-util-group {
+    flex-shrink: 0;
+  }
+  /* The bar at the bottom already has this button. */
+  #v3dReset {
+    display: none;
+  }
+  .v3d-topbar {
+    flex-wrap: wrap;
+  }
+  .v3d-mode-tabs .v3d-btn {
+    flex: 1;
+  }
+  .v3d-btn {
+    font-size: 12.5px;
+    padding: 6px 8px;
+  }
 }
 
 @media (max-height: 480px) and (pointer: coarse) {
@@ -793,5 +1051,26 @@
   .v3d-walk-look-zone {
     height: 48vh;
     width: 36vw;
+  }
+}
+
+/* The page behind the full-screen viewer must not scroll. */
+html.v3d-open,
+html.v3d-open body {
+  overflow: hidden;
+}
+
+/* Size the walkthrough bar to its buttons so it hides less of the room. */
+.v3d-walk-hud:not([hidden]) {
+  width: max-content;
+  right: auto;
+}
+
+@media (max-width: 860px) {
+  .v3d-walk-intro {
+    left: 10px;
+    right: 10px;
+    max-width: none;
+    transform: none;
   }
 }

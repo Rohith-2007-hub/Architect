@@ -1,24 +1,27 @@
 /**
- * ViewerUI — clean, adaptive, mobile + laptop 3D House & Individual Room Viewer.
+ * ViewerUI — clean, adaptive, mobile + laptop Blender-powered 3D House Viewer.
  *
- * Strictly consumes validated 2D candidate data produced by the existing engine.
- * Essential controls only:
- *   - Complete House (drag/touch rotate, scroll/pinch zoom, Reset View, Floor selector when multi-floor)
- *   - Individual Rooms gallery + Cutaway / Complete / Interior / Top inspection
- *   - Walkthrough (fixed 75° FOV, automatic proximity doors, WASD+mouse on laptop, joystick+look-pad on mobile)
- *   - Adaptive rendering quality (pixelRatio & shadow map tuned to device capability; identical geometry!)
+ * Pipeline:
+ *   Existing 2D Floor Plan → adaptFloorPlanTo3D → Backend Blender 5.x Generator
+ *   → house.glb + floors/*.glb + rooms/*.glb + preview.png + manifest.json
+ *   → Three.js GLTFLoader Interactive Viewer
+ *
+ * There is NO legacy procedural box-house fallback.
  */
 
 import * as THREE from '../vendor/three/three.module.js';
-import { formatDims, formatArea } from '../engine/config/units.js';
+import { formatDims, formatArea, formatLength } from '../engine/config/units.js';
 import { adaptFloorPlanTo3D } from './floorPlanDataAdapter.js';
 import { validate3DSceneData } from './geometryValidator3d.js';
-import { MaterialManager } from './materialManager.js';
-import { buildHouseScene, disposeObject3D } from './builders/sceneBuilder.js';
+import { generateBlenderModel } from './blenderApiClient.js';
+import { GltfHouseLoader, buildingBoxFor, disposeGltfTree } from './gltfHouseLoader.js';
 import { CameraController } from './cameraController.js';
 import { FloorVisibilityController } from './floorVisibilityController.js';
 import { RoomExplorer } from './roomExplorer.js';
 import { WalkthroughController } from './walkthroughController.js';
+import { ConstructionShow } from './construction/constructionShow.js';
+import { ConstructionPanel } from './construction/constructionPanel.js';
+import { createSkyTexture } from './construction/skyBackdrop.js';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -45,6 +48,65 @@ function formatRoomDims(room, unit) {
   return formatDims(room.bbox.wFt, room.bbox.dFt, unit);
 }
 
+/** Pictures drawn by the processor instead of a graphics chip are too slow for a moving scene. */
+function drawsWithoutGraphicsChip(renderer) {
+  const gl = renderer.getContext();
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  return /swiftshader|llvmpipe|software|basic render/i.test(String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : ''));
+}
+
+/** Dimension line painted on the ground along one plot edge, e.g. |<--- 30' --->|. */
+function createPlotDimension(lengthM, label, labelAt = 0.5) {
+  const depthM = 1.25;
+  const pxPerM = Math.min(110, 2048 / lengthM);
+  const c = document.createElement('canvas');
+  c.width = Math.round(lengthM * pxPerM);
+  c.height = Math.round(depthM * pxPerM);
+  const g = c.getContext('2d');
+  const mid = c.height / 2;
+  const cap = c.height * 0.3;
+  g.font = `700 ${Math.round(c.height * 0.8)}px "Segoe UI", system-ui, sans-serif`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  const half = g.measureText(label).width / 2 + c.height * 0.3;
+  const cx = c.width * labelAt;
+  const paint = () => {
+    g.beginPath();
+    for (const [x0, x1] of [[4, cx - half], [c.width - 4, cx + half]]) {
+      const s = Math.sign(x1 - x0);
+      g.moveTo(x0, mid - cap);
+      g.lineTo(x0, mid + cap);
+      g.moveTo(x1, mid);
+      g.lineTo(x0, mid);
+      g.moveTo(x0 + s * cap, mid - cap * 0.6);
+      g.lineTo(x0, mid);
+      g.lineTo(x0 + s * cap, mid + cap * 0.6);
+    }
+    g.stroke();
+  };
+  g.strokeStyle = 'rgba(20,28,32,0.55)';
+  g.lineWidth = c.height * 0.13;
+  paint();
+  g.lineWidth = c.height * 0.16;
+  g.strokeText(label, cx, mid);
+  g.strokeStyle = '#ffffff';
+  g.fillStyle = '#ffffff';
+  g.lineWidth = c.height * 0.07;
+  paint();
+  g.fillText(label, cx, mid);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(lengthM, depthM),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false })
+  );
+  mesh.rotation.x = -Math.PI / 2;
+  const holder = new THREE.Group();
+  holder.add(mesh);
+  return holder;
+}
+
 export class Viewer3DModal {
   constructor() {
     this.el = null;
@@ -52,7 +114,8 @@ export class Viewer3DModal {
     this.unit = 'ft';
     this.candidate = null;
     this.sceneData = null;
-    this.mats = null;
+    this.manifest = null;
+    this.gltfLoader = null;
     this.houseScene = null;
     this.houseBuild = null;
     this.renderer = null;
@@ -64,13 +127,97 @@ export class Viewer3DModal {
     this._lastTime = 0;
     this._isMobile = false;
     this._sidebarOpen = false;
+    this._abortCtrl = null;
+    this._disposed = false;
+    this._contextLost = false;
+    this._envRT = null;
+    this._sunLight = null;
+    this._roomLoadSeq = 0;
     this._raycaster = new THREE.Raycaster();
+    this._ndc = new THREE.Vector2();
     this._ptrDownPos = null;
     this._resizeObserver = null;
+    this._canvasEl = null;
+    this.show = null;              // the construction animation, while it plays
+    this.handover = null;          // how the user ended it early, if they did
+    this._buildPanel = null;
+    this._shownPlans = new WeakSet();
+    // Touching the finished house during its last turn hands it over at once.
+    this._onGrab = () => {
+      if (this.show?.houseShown) this._skipConstruction('keep');
+    };
+    this._onCanvasPointerDown = (e) => {
+      this._ptrDownPos = { x: e.clientX, y: e.clientY };
+    };
+    this._onCanvasPointerUp = (e) => {
+      if (!this._ptrDownPos) return;
+      const dist = Math.hypot(e.clientX - this._ptrDownPos.x, e.clientY - this._ptrDownPos.y);
+      this._ptrDownPos = null;
+      if (dist > 6) return;
+      this._handleWindowToggleClick(e.clientX, e.clientY);
+    };
+    this._onContextLost = (e) => {
+      e.preventDefault();
+      this._contextLost = true;
+      this._stopLoop();
+      if (this.isOpen) {
+        this._showStatus(
+          '3D Display Interrupted',
+          'WebGL graphics context was lost. Waiting for your device to restore it automatically…',
+          { showClose: true, loading: true }
+        );
+      }
+    };
+    this._onContextRestored = () => {
+      this._contextLost = false;
+      if (!this.isOpen || !this.renderer || this._disposed) return;
+      this._rebuildEnvironment();
+      this._hideStatus();
+      this._startLoop();
+    };
+    this._onVisibilityChange = () => {
+      if (document.hidden) {
+        this._stopLoop();
+      } else if (this.isOpen && this.renderer && !this._disposed && !this._contextLost) {
+        this._startLoop();
+      }
+    };
     this._onEsc = (e) => {
       if (e.key === 'Escape' && this.el && !this.el.hidden) {
+        const preview = this.el.querySelector('#v3dPreviewModal');
+        if (preview && !preview.hidden) {
+          preview.hidden = true;
+          return;
+        }
         if (this.mode === 'walkthrough') this._switchMode('house');
       }
+    };
+    if (typeof window !== 'undefined') {
+      try {
+        Object.defineProperty(window, '__V3D_STATS__', {
+          configurable: true,
+          get: () => this.getDiagnostics(),
+        });
+      } catch { /* ignore non-configurable host */ }
+    }
+  }
+
+  getDiagnostics() {
+    const info = this.renderer?.info;
+    return {
+      isOpen: this.isOpen,
+      rafActive: this.rafId !== null,
+      contextLost: this._contextLost,
+      mode: this.mode,
+      floorCount: this.sceneData?.floorCount ?? 0,
+      roomsLoaded: this.roomExplorer?.currentRoomModel ? 1 : 0,
+      thumbnailsCached: this.roomExplorer?._thumbnails?.size ?? 0,
+      rendererInfo: {
+        calls: info?.render?.calls ?? 0,
+        triangles: info?.render?.triangles ?? 0,
+        geometries: info?.memory?.geometries ?? 0,
+        textures: info?.memory?.textures ?? 0,
+      },
     };
   }
 
@@ -87,20 +234,21 @@ export class Viewer3DModal {
     div.innerHTML = `
       <header class="v3d-topbar">
         <div class="v3d-brand">
-          <button id="v3dBack2d" class="v3d-btn" type="button">← Back<span class="v3d-hide-xs"> to 2D</span></button>
-          <button id="v3dMenuBtn" class="v3d-btn v3d-mobile-only" type="button" aria-expanded="false">☰ Rooms</button>
+          <button id="v3dBack2d" class="v3d-btn" type="button">Back<span class="v3d-hide-xs"> to plan</span></button>
+          <button id="v3dMenuBtn" class="v3d-btn v3d-mobile-only" type="button" aria-expanded="false">Rooms</button>
           <div class="v3d-title-wrap">
             <div id="v3dTitle" class="v3d-title">3D House Studio</div>
-            <div id="v3dSubtitle" class="v3d-subtitle">Exact geometry from generated 2D plan</div>
+            <div id="v3dSubtitle" class="v3d-subtitle"></div>
           </div>
         </div>
         <div class="v3d-nav-group v3d-mode-tabs" role="tablist">
-          <button id="v3dModeHouse" class="v3d-btn active" type="button">Complete House</button>
-          <button id="v3dModeGallery" class="v3d-btn" type="button">Individual Rooms</button>
+          <button id="v3dModeHouse" class="v3d-btn active" type="button">House</button>
+          <button id="v3dModeGallery" class="v3d-btn" type="button">Rooms one by one</button>
           <button id="v3dModeWalk" class="v3d-btn" type="button">Walkthrough</button>
         </div>
         <div class="v3d-nav-group v3d-util-group">
-          <button id="v3dReset" class="v3d-btn" type="button">Reset View</button>
+          <button id="v3dPreviewBtn" class="v3d-btn" type="button" hidden>Picture</button>
+          <button id="v3dReset" class="v3d-btn" type="button">Whole house</button>
         </div>
       </header>
 
@@ -114,9 +262,9 @@ export class Viewer3DModal {
           <div>
             <h4 class="v3d-section-title">Display</h4>
             <div class="v3d-toggle-list">
-              <label class="v3d-toggle"><input id="v3dChkRoof" type="checkbox" checked /><span>Roof / Ceiling</span></label>
+              <label class="v3d-toggle"><input id="v3dChkRoof" type="checkbox" checked /><span>Roof</span></label>
               <label class="v3d-toggle"><input id="v3dChkFurn" type="checkbox" checked /><span>Furniture</span></label>
-              <label id="v3dExplodeWrap" class="v3d-toggle"><input id="v3dChkExplode" type="checkbox" /><span>Exploded View</span></label>
+              <label id="v3dExplodeWrap" class="v3d-toggle"><input id="v3dChkExplode" type="checkbox" /><span>Lift floors apart</span></label>
             </div>
           </div>
           <div>
@@ -128,18 +276,16 @@ export class Viewer3DModal {
         <main class="v3d-stage">
           <div id="v3dCanvasHost" class="v3d-canvas-host"></div>
 
-          <!-- Live True-North Compass -->
           <div class="v3d-compass" title="True North indicator">
             <div id="v3dCompassArrow" class="v3d-compass-arrow">
               <svg viewBox="0 0 40 40" width="44" height="44">
-                <polygon points="20,4 25,21 20,17 15,21" fill="#1d4ed8"/>
-                <polygon points="20,36 25,21 20,24 15,21" fill="#94a3b8"/>
+                <polygon points="20,4 25,21 20,17 15,21" fill="#a8243b"/>
+                <polygon points="20,36 25,21 20,24 15,21" fill="#9fb0a8"/>
                 <text x="20" y="13" text-anchor="middle" font-size="6.5" font-weight="800" fill="#ffffff">N</text>
               </svg>
             </div>
           </div>
 
-          <!-- Independent Room Inspection Floating Controls -->
           <div id="v3dRoomBanner" class="v3d-room-banner" hidden>
             <div class="v3d-room-banner-top">
               <strong id="v3dRoomName">Room</strong>
@@ -151,33 +297,29 @@ export class Viewer3DModal {
               <button class="v3d-btn" data-rmode="interior" type="button">Interior View</button>
               <button class="v3d-btn" data-rmode="top" type="button">Top View</button>
               <span class="v3d-divider"></span>
-              <button id="v3dPrevRoom" class="v3d-btn" type="button">← Prev</button>
-              <button id="v3dNextRoom" class="v3d-btn" type="button">Next →</button>
+              <button id="v3dPrevRoom" class="v3d-btn" type="button">Previous</button>
+              <button id="v3dNextRoom" class="v3d-btn" type="button">Next</button>
               <button id="v3dBackGallery" class="v3d-btn" type="button">All Rooms</button>
               <button id="v3dBackHouse" class="v3d-btn v3d-btn-primary" type="button">Complete House</button>
             </div>
           </div>
 
-          <!-- Walkthrough Floating HUD (Minimal!) -->
           <div id="v3dWalkHud" class="v3d-walk-hud" hidden>
             <span id="v3dWalkFloor">Ground Floor</span>
             <button id="v3dWalkHelpBtn" class="v3d-help-btn" type="button" title="Show controls" aria-label="Show walkthrough controls">?</button>
             <button id="v3dExitWalk" class="v3d-btn v3d-btn-danger" type="button">Exit<span class="v3d-hide-xs"> Walkthrough</span></button>
           </div>
 
-          <!-- Compact First-Walkthrough Instruction Overlay (auto-dismisses on navigation) -->
           <div id="v3dWalkIntro" class="v3d-walk-intro" hidden>
-            <p class="v3d-walk-hint-desktop"><strong>Laptop:</strong> Use WASD to move and move/drag your mouse to look around. Doors open automatically; click sliding windows to open or close.</p>
-            <p class="v3d-walk-hint-touch"><strong>Mobile:</strong> Use the joystick on the left to move and drag the right look area to look around. Doors open automatically; tap sliding windows to toggle.</p>
+            <p class="v3d-walk-hint-desktop">Walk with W, A, S and D. Drag the mouse to look around. Doors open as you reach them, and a click opens or closes a window.</p>
+            <p class="v3d-walk-hint-touch">Walk with the left stick. Drag on the right to look around. Doors open as you reach them, and a tap opens or closes a window.</p>
             <button id="v3dWalkIntroDismiss" class="v3d-btn v3d-btn-primary" type="button">Got it</button>
           </div>
 
-          <!-- Dedicated Mobile Right-Side Touch-Look Zone (keeps rest of screen clean for tapping windows/UI) -->
           <div id="v3dWalkLookZone" class="v3d-walk-look-zone" aria-label="Touch look area" hidden>
             <span class="v3d-look-label">Drag to look</span>
           </div>
 
-          <!-- Small Virtual Movement Joystick (Mobile lower-left) -->
           <div id="v3dWalkStickWrap" class="v3d-walk-stick-wrap" hidden>
             <div id="v3dWalkStick" class="v3d-walk-stick" title="Drag to walk" aria-label="Movement joystick">
               <span class="v3d-stick-dir v3d-stick-n">▲</span>
@@ -188,22 +330,31 @@ export class Viewer3DModal {
             </div>
           </div>
 
-          <!-- Minimal Complete-House Zoom Bar (Rotate via drag / touch, Zoom via scroll / pinch or +/-) -->
           <div id="v3dBottomBar" class="v3d-bottom-bar">
             <button id="v3dZoomOut" class="v3d-btn" type="button" aria-label="Zoom out">−</button>
             <button id="v3dZoomIn" class="v3d-btn" type="button" aria-label="Zoom in">+</button>
-            <button id="v3dFit" class="v3d-btn" type="button">Reset View</button>
+            <button id="v3dFit" class="v3d-btn" type="button">Whole house</button>
           </div>
 
-          <!-- Explore Individual Rooms Gallery -->
           <div id="v3dGallery" class="v3d-gallery" hidden></div>
 
-          <!-- Loading / Fallback Status Overlay -->
+          <div id="v3dPreviewModal" class="v3d-preview-modal" hidden>
+            <div class="v3d-preview-dialog">
+              <div class="v3d-preview-hdr">
+                <strong>Photo-style picture</strong>
+                <button id="v3dPreviewClose" class="v3d-btn" type="button">Close</button>
+              </div>
+              <img id="v3dPreviewImg" src="" alt="Picture of the house from the road" />
+            </div>
+          </div>
+
           <div id="v3dStatus" class="v3d-status-overlay" hidden>
             <div class="v3d-status-card">
-              <strong id="v3dStatusTitle" style="font-size:15px;">Building 3D House…</strong>
-              <p id="v3dStatusMsg" style="font-size:12.5px;color:#475569;margin:8px 0 12px;"></p>
-              <button id="v3dStatusClose" class="v3d-btn" type="button" hidden>Back to 2D Plan</button>
+              <div id="v3dStatusSpinner" class="v3d-spinner" aria-hidden="true" hidden></div>
+              <strong id="v3dStatusTitle" style="font-size:17px;">Building your house in 3D…</strong>
+              <p id="v3dStatusMsg" style="font-size:14px;color:#52635c;margin:8px 0 12px;"></p>
+              <button id="v3dStatusRetry" class="v3d-btn v3d-btn-primary" type="button" hidden>Try again</button>
+              <button id="v3dStatusClose" class="v3d-btn" type="button" hidden>Back to plan</button>
             </div>
           </div>
         </main>
@@ -211,6 +362,7 @@ export class Viewer3DModal {
     `;
     document.body.appendChild(div);
     this.el = div;
+    this._buildPanel = new ConstructionPanel(div, { onSkip: () => this._skipConstruction('glide') });
     this._bindEvents();
   }
 
@@ -220,12 +372,29 @@ export class Viewer3DModal {
     q('#v3dMenuBtn').addEventListener('click', () => this._setSidebarOpen(!this._sidebarOpen));
     q('#v3dSidebarBackdrop').addEventListener('click', () => this._setSidebarOpen(false));
     q('#v3dStatusClose').addEventListener('click', () => this.close());
+    q('#v3dStatusRetry').addEventListener('click', () => this.open(this.candidate, this.unit));
+    for (const type of ['pointerdown', 'wheel']) {
+      q('#v3dCanvasHost').addEventListener(type, this._onGrab, { capture: true, passive: true });
+    }
     q('#v3dModeHouse').addEventListener('click', () => { this._setSidebarOpen(false); this._switchMode('house'); });
     q('#v3dModeGallery').addEventListener('click', () => { this._setSidebarOpen(false); this._switchMode('gallery'); });
     q('#v3dModeWalk').addEventListener('click', () => { this._setSidebarOpen(false); this._switchMode('walkthrough'); });
     q('#v3dExitWalk').addEventListener('click', () => this._switchMode('house'));
     q('#v3dBackGallery').addEventListener('click', () => this._switchMode('gallery'));
     q('#v3dBackHouse').addEventListener('click', () => this._switchMode('house'));
+
+    q('#v3dPreviewBtn').addEventListener('click', () => {
+      if (!this.manifest?.previewUrl) return;
+      q('#v3dPreviewImg').src = this.manifest.previewUrl;
+      q('#v3dPreviewModal').hidden = false;
+    });
+    q('#v3dPreviewClose').addEventListener('click', () => {
+      q('#v3dPreviewModal').hidden = true;
+    });
+    q('#v3dPreviewModal').addEventListener('click', (e) => {
+      if (e.target === q('#v3dPreviewModal')) q('#v3dPreviewModal').hidden = true;
+    });
+
     q('#v3dWalkHelpBtn').addEventListener('click', () => {
       const intro = q('#v3dWalkIntro');
       if (intro) intro.hidden = !intro.hidden;
@@ -245,7 +414,7 @@ export class Viewer3DModal {
         this.walkCtrl?.enter();
       } else if (this.houseBuild) {
         this.camCtrl.setInteriorLimits(false);
-        this.camCtrl.goToPreset('iso', this.houseBuild.buildingBox, this.sceneData.facing, false);
+        this._frameHouse(false);
       }
     };
     q('#v3dReset').addEventListener('click', resetAction);
@@ -265,7 +434,6 @@ export class Viewer3DModal {
     q('#v3dZoomIn').addEventListener('click', () => this.camCtrl?.zoomBy(0.8));
     q('#v3dZoomOut').addEventListener('click', () => this.camCtrl?.zoomBy(1.25));
 
-    // Room view mode buttons
     for (const btn of this.el.querySelectorAll('[data-rmode]')) {
       btn.addEventListener('click', () => {
         if (!this.roomExplorer || !this.camCtrl) return;
@@ -283,7 +451,6 @@ export class Viewer3DModal {
       if (id) this._openRoom(id);
     });
 
-    // Forward short taps on mobile look pad to sliding-window raycasting
     const lookZone = q('#v3dWalkLookZone');
     let lzDown = null;
     lookZone.addEventListener('pointerdown', (e) => {
@@ -297,69 +464,294 @@ export class Viewer3DModal {
     });
 
     window.addEventListener('keydown', this._onEsc);
+    for (const type of ['pointerdown', 'wheel', 'keydown', 'input', 'click']) {
+      this.el.addEventListener(type, () => this._wake(), { passive: true, capture: true });
+    }
   }
 
-  _showStatus(title, msg, showClose = false) {
+  _showStatus(title, msg, { showClose = false, retry = false, loading = false } = {}) {
     const st = this.el.querySelector('#v3dStatus');
     this.el.querySelector('#v3dStatusTitle').textContent = title;
     this.el.querySelector('#v3dStatusMsg').textContent = msg;
     this.el.querySelector('#v3dStatusClose').hidden = !showClose;
+    const spinner = this.el.querySelector('#v3dStatusSpinner');
+    if (spinner) spinner.hidden = !loading;
+    this.el.querySelector('#v3dStatusRetry').hidden = !retry;
     st.hidden = false;
   }
 
   _hideStatus() {
     this.el.querySelector('#v3dStatus').hidden = true;
+    const spinner = this.el.querySelector('#v3dStatusSpinner');
+    if (spinner) spinner.hidden = true;
   }
 
-  open(candidate, unit = 'ft') {
+  _clearStaleMedia() {
+    if (!this.el) return;
+    const pImg = this.el.querySelector('#v3dPreviewImg');
+    if (pImg) pImg.removeAttribute('src');
+    const pModal = this.el.querySelector('#v3dPreviewModal');
+    if (pModal) pModal.hidden = true;
+    const pBtn = this.el.querySelector('#v3dPreviewBtn');
+    if (pBtn) pBtn.hidden = true;
+    const gal = this.el.querySelector('#v3dGallery');
+    if (gal) gal.innerHTML = '';
+  }
+
+  async open(candidate, unit = 'ft') {
     this._ensureDOM();
+    this._disposed = false;
+    this._contextLost = false;
     this.unit = unit;
     this._isMobile = isMobileOrTouchDevice();
     this.el.hidden = false;
+    document.documentElement.classList.add('v3d-open');
+    this._clearStaleMedia();
+
+    this._abortCtrl?.abort();
+    this._abortCtrl = new AbortController();
+    const signal = this._abortCtrl.signal;
+
+    this._disposeThree();
+    this._disposed = false;
 
     if (!hasWebGL()) {
       this._showStatus(
         'WebGL Not Available',
         'Your browser or device does not appear to support WebGL 3D rendering. Please enable hardware acceleration or try a modern browser.',
-        true
+        { showClose: true }
       );
       return;
     }
 
-    this._showStatus('Building 3D House…', 'Preparing rooms, openings, stairs, and furniture directly from the generated 2D floor plan.', false);
-    this._disposeThree();
-
-    requestAnimationFrame(() => {
-      try {
-        this.candidate = candidate;
-        this.sceneData = adaptFloorPlanTo3D(candidate);
-        const check = validate3DSceneData(this.sceneData, candidate);
-        if (!check.valid) {
-          this._showStatus(
-            '3D Geometry Validation Failed',
-            `Cannot render an inaccurate model: ${check.errors.join(' ')}`,
-            true
-          );
-          return;
-        }
-
-        const inp = this.sceneData.input;
-        const ob = this.sceneData.envelope?.outerBounds;
-        const bldgDims = ob ? ` · Bldg ${formatDims(ob.wFt, ob.dFt, unit)}` : '';
-        this.el.querySelector('#v3dTitle').textContent = `${inp.facing.toUpperCase()}-Facing ${inp.floors} ${inp.bhk}BHK`;
-        this.el.querySelector('#v3dSubtitle').textContent =
-          `Plot ${formatDims(inp.plotWidth, inp.plotLength, unit)}${bldgDims} · ${check.stats.rooms} rooms`;
-
-        this._initRendererAndScene();
-        this._populateFloorAndRoomControls();
-        this._switchMode('house', true);
-        this._hideStatus();
-        this._startLoop();
-      } catch (err) {
-        console.error('3D viewer build error:', err);
-        this._showStatus('Unable to Build 3D Model', String(err?.message || err), true);
+    let show = null;
+    try {
+      this.candidate = candidate;
+      this.sceneData = adaptFloorPlanTo3D(candidate);
+      const check = validate3DSceneData(this.sceneData, candidate);
+      if (!check.valid) {
+        this._showStatus(
+          '3D Geometry Validation Failed',
+          `Cannot generate an inaccurate model: ${check.errors.join(' ')}`,
+          { showClose: true }
+        );
+        return;
       }
+
+      const inp = this.sceneData.input;
+      const ob = this.sceneData.envelope?.outerBounds;
+      const bldgDims = ob ? ` · Bldg ${formatDims(ob.wFt, ob.dFt, unit)}` : '';
+      this.el.querySelector('#v3dTitle').textContent = `${inp.facing.charAt(0).toUpperCase() + inp.facing.slice(1)}-facing ${inp.floors} ${inp.bhk} BHK`;
+      this.el.querySelector('#v3dSubtitle').textContent =
+        `Plot ${formatDims(inp.plotWidth, inp.plotLength, unit)}${bldgDims} · ${check.stats.rooms} rooms`;
+
+      this.mode = 'house';
+      this._hideStatus();
+      this._initRendererAndScene();
+      this.gltfLoader = new GltfHouseLoader(this.renderer);
+      const houseBox = buildingBoxFor(this.sceneData);
+      this._fitSunShadowToBounds(houseBox);
+
+      // Each plan is built up once; opening the same plan again goes straight to the house.
+      if (!this._shownPlans.has(candidate)) {
+        show = this._startConstruction(houseBox);
+      } else {
+        this._showStatus('Opening your house in 3D…', '', { showClose: true, loading: true });
+      }
+
+      const job = await generateBlenderModel(this.sceneData, {
+        signal,
+        onProgress: ({ stage, status }) => {
+          if (!signal.aborted) show?.setServerStage(stage, status);
+        },
+      });
+      if (signal.aborted || !this.isOpen) return;
+
+      this.manifest = job.manifest;
+      const build = await this.gltfLoader.loadCompleteHouse(this.manifest, this.sceneData);
+      if (signal.aborted || !this.isOpen || this._disposed) {
+        disposeGltfTree(build.root);
+        return;
+      }
+      this.houseBuild = build;
+      this._addPlotDimensions();
+      build.root.visible = !show;
+      this.houseScene.add(build.root);
+      if (show) {
+        await show.presentHouse(build.root);
+        if (signal.aborted || !this.isOpen || this._disposed) return;
+        this._shownPlans.add(candidate);
+      }
+
+      const { handover } = this;
+      this._stopConstruction();
+      this._bindControllersAfterLoad();
+      this._populateFloorAndRoomControls();
+      this.el.querySelector('#v3dPreviewBtn').hidden = !this.manifest.previewUrl;
+      this._switchMode('house', { instant: handover !== 'glide', keepView: handover === 'keep' });
+      this._hideStatus();
+      this._startLoop();
+    } catch (err) {
+      if (err?.name === 'AbortError' || signal.aborted) return;
+      console.error('Blender 3D viewer error:', err);
+      this._disposeThree();
+      this._showStatus(
+        'The 3D house could not be built',
+        String(err?.message || 'The 3D service is not running. Your floor plan is safe; try again in a minute.'),
+        { showClose: true, retry: true }
+      );
+    }
+  }
+
+  /** Play the construction of this exact plan while the real house is being generated. */
+  _startConstruction(houseBox) {
+    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    this.show = new ConstructionShow({
+      candidate: this.candidate,
+      sceneData: this.sceneData,
+      renderer: this.renderer,
+      scene: this.houseScene,
+      sun: this._sunLight,
+      camera: this.camCtrl,
+      houseBox,
+      unit: this.unit,
+      mobile: this._isMobile,
+      still: Boolean(calm) || drawsWithoutGraphicsChip(this.renderer),
+      finalView: () => {
+        const v = this._houseView();
+        return {
+          azimuth: Math.atan2(v.sideFactor, v.frontFactor),
+          polar: Math.atan2(Math.hypot(v.sideFactor, v.frontFactor), v.elevFactor),
+          margin: v.margin,
+          insetBottom: v.insetBottom,
+        };
+      },
+      onState: (state) => this._buildPanel.set(state),
     });
+    this.handover = null;
+    this._showFrame = 0;
+    this._showMs = 16;
+    this._showRatio = this._quality.ratio;
+    this.camCtrl.controls.enabled = false;
+    this._setSidebarOpen(false);
+    this._buildPanel.show();
+    this._startLoop();
+    return this.show;
+  }
+
+  _stopConstruction() {
+    if (this.show) {
+      this.show.dispose();
+      this.show = null;
+      // The house itself starts at full sharpness: the generator was sharing the computer until now.
+      if (this._quality && this.renderer) {
+        Object.assign(this._quality, { ratio: this._showRatio, ema: 16, frames: 0 });
+        this.renderer.setPixelRatio(this._showRatio);
+      }
+    }
+    this._buildPanel?.hide();
+    if (this.camCtrl) this.camCtrl.controls.enabled = true;
+  }
+
+  /** `how`: 'glide' moves on to the usual view, 'keep' leaves the camera to the user's hand. */
+  _skipConstruction(how) {
+    if (!this.show?.canSkip) return;
+    this.handover = how;
+    this.show.skip();
+    this.camCtrl.controls.enabled = true;
+  }
+
+  _rebuildEnvironment() {
+    if (!this.renderer || !this.houseScene) return;
+    if (this._envRT) {
+      this._envRT.dispose();
+      this._envRT = null;
+    }
+    const envScene = new THREE.Scene();
+    const domeGeo = new THREE.SphereGeometry(20, 24, 16);
+    const domeMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      toneMapped: false,
+      vertexShader: `
+        varying vec3 vWorldDir;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldDir = normalize(position);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vWorldDir;
+        void main() {
+          float h = clamp(vWorldDir.y, -1.0, 1.0);
+          vec3 ground = vec3(0.50, 0.50, 0.42);
+          vec3 horizon = vec3(0.95, 0.94, 0.92);
+          vec3 skyMid = vec3(0.56, 0.74, 0.94);
+          vec3 zenith = vec3(0.32, 0.56, 0.85);
+          vec3 col = h < 0.0
+            ? mix(horizon, ground, smoothstep(0.0, -0.45, h))
+            : mix(horizon, mix(skyMid, zenith, smoothstep(0.28, 1.0, h)), smoothstep(0.0, 0.42, h));
+          vec3 sunDir = normalize(vec3(0.56, 0.70, 0.44));
+          float sunDot = max(dot(normalize(vWorldDir), sunDir), 0.0);
+          col += vec3(1.0, 0.96, 0.88) * (pow(sunDot, 48.0) * 1.15 + pow(sunDot, 8.0) * 0.18);
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const dome = new THREE.Mesh(domeGeo, domeMat);
+    envScene.add(dome);
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    try {
+      this._envRT = pmrem.fromScene(envScene, 0.035, 0.1, 80);
+      this.houseScene.environment = this._envRT.texture;
+      if ('environmentIntensity' in this.houseScene) {
+        this.houseScene.environmentIntensity = 0.58;
+      }
+      this.roomExplorer?.setEnvironment(this._envRT.texture, 0.6);
+    } finally {
+      pmrem.dispose();
+      envScene.clear();
+      domeGeo.dispose();
+      domeMat.dispose();
+    }
+  }
+
+  _fitSunShadowToBounds(box) {
+    if (!this._sunLight || !box) return;
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    box.getCenter(center);
+    box.getSize(size);
+
+    const facing = this.sceneData?.facing || 'south';
+    const fVec = facing === 'north' ? new THREE.Vector3(0, 0, -1)
+      : facing === 'east' ? new THREE.Vector3(1, 0, 0)
+      : facing === 'west' ? new THREE.Vector3(-1, 0, 0)
+      : new THREE.Vector3(0, 0, 1);
+    const rightVec = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), fVec).normalize();
+
+    const sunDir = new THREE.Vector3()
+      .addScaledVector(fVec, 0.68)
+      .addScaledVector(rightVec, 0.82)
+      .add(new THREE.Vector3(0, 1.12, 0))
+      .normalize();
+    const halfSpan = Math.max(size.x, size.z) * 0.76 + 2.5;
+    const dist = Math.max(24, halfSpan * 2.1 + size.y);
+
+    this._sunLight.target.position.copy(center);
+    this._sunLight.position.copy(center).addScaledVector(sunDir, dist);
+    this._sunLight.target.updateMatrixWorld();
+
+    const sc = this._sunLight.shadow.camera;
+    sc.left = -halfSpan;
+    sc.right = halfSpan;
+    sc.top = halfSpan;
+    sc.bottom = -halfSpan;
+    sc.near = 2;
+    sc.far = dist + halfSpan * 2.4 + size.y * 1.5;
+    sc.updateProjectionMatrix();
   }
 
   _initRendererAndScene() {
@@ -368,72 +760,104 @@ export class Viewer3DModal {
     const w = Math.max(280, host.clientWidth || window.innerWidth);
     const h = Math.max(220, host.clientHeight || window.innerHeight - 60);
 
-    // Adaptive rendering quality — lighter shadow map & pixel ratio on mobile without altering geometry!
     const mobile = isMobileOrTouchDevice();
     this._isMobile = mobile;
     const shadowSize = mobile ? 1024 : 2048;
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: !mobile, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2));
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 1.75));
+    // `ratio` is used while things move and may drop on a slow device; `full` is used once they stop.
+    this._quality = {
+      ratio: this.renderer.getPixelRatio(),
+      full: Math.min(window.devicePixelRatio || 1, 2),
+      ema: 16,
+      frames: 0,
+    };
+    this._wakeUntil = 0;
+    this._sharpShown = false;
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = mobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // Shadows are redrawn only when something moves (see _requestShadows).
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.04;
+    this.renderer.toneMappingExposure = 0.98;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     host.appendChild(this.renderer.domElement);
 
-    this.mats = new MaterialManager();
-    this.mats.setLightingPreset('day');
     this.houseScene = new THREE.Scene();
-    this.houseScene.background = new THREE.Color(0xdce8f4);
-    this.houseScene.fog = new THREE.Fog(0xdce8f4, 52, 130);
+    this.houseScene.background = createSkyTexture();
+    this.houseScene.fog = new THREE.Fog(0xdfe8ec, 55, 150);
 
-    // Clean balanced architectural daylight rig
-    const hemi = new THREE.HemisphereLight(0xf8fbff, 0xc8c0b4, 0.96);
+    this._rebuildEnvironment();
+
+    // Balanced daylight rig illuminating PBR textures & crisp acne-free shadows
+    const hemi = new THREE.HemisphereLight(0xfaf6ee, 0xc4b8a4, 0.66);
     this.houseScene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xfff6e5, 1.42);
-    sun.position.set(22, 34, 20);
+    const sun = new THREE.DirectionalLight(0xfff0d8, 2.7);
+    sun.position.set(22, 30, 20);
     sun.castShadow = true;
     sun.shadow.mapSize.set(shadowSize, shadowSize);
-    sun.shadow.camera.near = 5;
-    sun.shadow.camera.far = 95;
-    const sc = Math.max(this.sceneData.plot.bounds.wM, this.sceneData.plot.bounds.dM) * 1.15;
+    sun.shadow.camera.near = 2;
+    sun.shadow.camera.far = 100;
+    const sc = Math.max(this.sceneData.plot.bounds.wM, this.sceneData.plot.bounds.dM) * 0.9 + 2.5;
     sun.shadow.camera.left = -sc;
     sun.shadow.camera.right = sc;
     sun.shadow.camera.top = sc;
     sun.shadow.camera.bottom = -sc;
     sun.shadow.bias = -0.0008;
-    sun.shadow.normalBias = 0.03;
+    sun.shadow.normalBias = 0.045;
+    sun.shadow.radius = 2.0;
     this.houseScene.add(sun);
+    this.houseScene.add(sun.target);
+    this._sunLight = sun;
 
-    const fill = new THREE.DirectionalLight(0xdbeafe, 0.42);
+    const fill = new THREE.DirectionalLight(0xfff1de, 0.3);
     fill.position.set(-18, 14, -18);
     this.houseScene.add(fill);
 
     const obCenter = this.sceneData.envelope.outerBounds;
-    const interiorWarm = new THREE.PointLight(0xffdca0, 0.28, 28, 1.3);
+    const interiorWarm = new THREE.PointLight(0xffdfb0, 0.25, 28, 1.25);
     interiorWarm.position.set(obCenter.cxM, this.sceneData.envelope.plinthHeightM + 2.5, obCenter.czM);
     this.houseScene.add(interiorWarm);
 
-    this.houseBuild = buildHouseScene(this.sceneData, this.mats);
-    this.houseScene.add(this.houseBuild.root);
-
-    // Short click/tap on canvas toggles operable sliding windows only (ordinary doors are automatic!)
-    this.renderer.domElement.addEventListener('pointerdown', (e) => {
-      this._ptrDownPos = { x: e.clientX, y: e.clientY };
-    });
-    this.renderer.domElement.addEventListener('pointerup', (e) => {
-      if (!this._ptrDownPos) return;
-      const dist = Math.hypot(e.clientX - this._ptrDownPos.x, e.clientY - this._ptrDownPos.y);
-      this._ptrDownPos = null;
-      if (dist > 6) return;
-      this._handleWindowToggleClick(e.clientX, e.clientY);
-    });
+    this._canvasEl = this.renderer.domElement;
+    this._canvasEl.addEventListener('pointerdown', this._onCanvasPointerDown);
+    this._canvasEl.addEventListener('pointerup', this._onCanvasPointerUp);
+    this._canvasEl.addEventListener('webglcontextlost', this._onContextLost, false);
+    this._canvasEl.addEventListener('webglcontextrestored', this._onContextRestored, false);
+    document.removeEventListener('visibilitychange', this._onVisibilityChange);
+    document.addEventListener('visibilitychange', this._onVisibilityChange);
 
     this.camCtrl = new CameraController(this.renderer.domElement, w, h);
+
+    this._lastHostW = w;
+    this._lastHostH = h;
+    this._resizeObserver?.disconnect();
+    this._resizeObserver = new ResizeObserver(() => {
+      if (!this.renderer || !this.camCtrl || !host || this._disposed) return;
+      const nw = Math.max(100, host.clientWidth);
+      const nh = Math.max(100, host.clientHeight);
+      if (nw === this._lastHostW && nh === this._lastHostH) return;
+      this._lastHostW = nw;
+      this._lastHostH = nh;
+      this.renderer.setSize(nw, nh);
+      this._wake(); // resizing clears the canvas
+      this.camCtrl.resize(nw, nh);
+      // Rotating the phone or resizing the window must not leave the house cropped.
+      if (this.mode === 'house' && this.houseBuild && this.sceneData && !this.show) this._frameHouse(true);
+    });
+    this._resizeObserver.observe(host);
+  }
+
+  _bindControllersAfterLoad() {
     this.floorVis = new FloorVisibilityController(this.houseBuild);
-    this.roomExplorer = new RoomExplorer(this.sceneData, this.mats);
+    this.roomExplorer = new RoomExplorer(this.sceneData, this.manifest, this.gltfLoader);
+    if (this._envRT?.texture) {
+      this.roomExplorer.setEnvironment(this._envRT.texture, 0.72);
+    }
     const lookZone = this.el.querySelector('#v3dWalkLookZone');
     this.walkCtrl = new WalkthroughController(this.camCtrl.persp, this.renderer.domElement, this.sceneData, this.houseBuild, {
       lookSurface: lookZone,
@@ -449,21 +873,6 @@ export class Viewer3DModal {
     const multi = this.sceneData.floorCount > 1;
     this.el.querySelector('#v3dFloorsSection').hidden = !multi;
     this.el.querySelector('#v3dExplodeWrap').hidden = !multi;
-
-    this._lastHostW = w;
-    this._lastHostH = h;
-    this._resizeObserver?.disconnect();
-    this._resizeObserver = new ResizeObserver(() => {
-      if (!this.renderer || !this.camCtrl || !host) return;
-      const nw = Math.max(100, host.clientWidth);
-      const nh = Math.max(100, host.clientHeight);
-      if (nw === this._lastHostW && nh === this._lastHostH) return;
-      this._lastHostW = nw;
-      this._lastHostH = nh;
-      this.renderer.setSize(nw, nh);
-      this.camCtrl.resize(nw, nh);
-    });
-    this._resizeObserver.observe(host);
   }
 
   _populateFloorAndRoomControls() {
@@ -521,8 +930,8 @@ export class Viewer3DModal {
     gal.innerHTML = `
       <div class="v3d-gallery-header">
         <div>
-          <h2>Individual Rooms</h2>
-          <p>Exact dimensions, openings, and furniture from the generated 2D house plan.</p>
+          <h2>Rooms one by one</h2>
+          <p>Open any room to look around it in 3D.</p>
         </div>
         <button id="v3dGalBackHouse" class="v3d-btn v3d-btn-primary" type="button">Complete House</button>
       </div>`;
@@ -542,7 +951,7 @@ export class Viewer3DModal {
         card.className = 'v3d-room-card';
         const thumbId = `thumb_${rm.id}`;
         card.innerHTML = `
-          <div id="${esc(thumbId)}" class="v3d-thumb">Rendering preview…</div>
+          <div id="${esc(thumbId)}" class="v3d-thumb loading">Loading 3D preview…</div>
           <div class="v3d-card-body">
             <strong>${esc(rm.name)}</strong>
             <small>${esc(fg.floorName)} · ${esc(formatRoomDims(rm, this.unit))}</small>
@@ -556,22 +965,27 @@ export class Viewer3DModal {
       gal.appendChild(sec);
     }
 
-    let i = 0;
-    const step = () => {
-      if (this.mode !== 'gallery' || !this.roomExplorer || !this.renderer) return;
-      const batch = Math.min(i + 2, thumbQueue.length);
-      for (; i < batch; i++) {
-        const item = thumbQueue[i];
+    const activeExplorer = this.roomExplorer;
+    const activeRenderer = this.renderer;
+    (async () => {
+      for (const item of thumbQueue) {
+        if (this.mode !== 'gallery' || this.roomExplorer !== activeExplorer || !activeRenderer || this._disposed || this._contextLost) return;
         try {
-          const url = this.roomExplorer.getThumbnail(item.roomId, this.renderer);
-          if (url && item.el) item.el.innerHTML = `<img src="${url}" alt="3D preview" />`;
+          const url = await activeExplorer.getThumbnail(item.roomId, activeRenderer);
+          if (item.el) {
+            item.el.classList.remove('loading');
+            if (url && this.mode === 'gallery' && !this._disposed) {
+              item.el.innerHTML = `<img src="${url}" alt="3D preview" />`;
+            }
+          }
         } catch {
-          if (item.el) item.el.textContent = '3D Cutaway Ready';
+          if (item.el) {
+            item.el.classList.remove('loading');
+            item.el.textContent = '3D Cutaway Ready';
+          }
         }
       }
-      if (i < thumbQueue.length) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
+    })();
   }
 
   _setSidebarOpen(open) {
@@ -635,18 +1049,28 @@ export class Viewer3DModal {
     pad.addEventListener('pointercancel', endStick);
   }
 
-  _openRoom(roomId) {
+  async _openRoom(roomId) {
     if (!this.roomExplorer || !this.camCtrl) return;
+    const seq = ++this._roomLoadSeq;
     this._setSidebarOpen(false);
-    const rm = this.roomExplorer.openRoom(roomId, this.camCtrl, 'cutaway');
-    this._switchMode('room', true);
-    this.el.querySelector('#v3dRoomName').textContent = rm.name;
-    this.el.querySelector('#v3dRoomMeta').textContent =
-      `${rm.floorName} · ${formatRoomDims(rm, this.unit)} · ${formatArea(rm.areaSqFt, this.unit)}`;
-    this._syncRoomModeButtons();
+    this._showStatus('Opening the room…', '', { showClose: false, loading: true });
+    try {
+      const rm = await this.roomExplorer.openRoom(roomId, this.camCtrl, 'cutaway');
+      if (seq !== this._roomLoadSeq || this._disposed || !this.isOpen) return;
+      this._hideStatus();
+      if (!rm) return;
+      this._switchMode('room');
+      this.el.querySelector('#v3dRoomName').textContent = rm.name;
+      this.el.querySelector('#v3dRoomMeta').textContent =
+        `${rm.floorName} · ${formatRoomDims(rm, this.unit)} · ${formatArea(rm.areaSqFt, this.unit)}`;
+      this._syncRoomModeButtons();
 
-    for (const b of this.el.querySelectorAll('.v3d-room-item')) {
-      b.classList.toggle('active', b.dataset.roomId === roomId);
+      for (const b of this.el.querySelectorAll('.v3d-room-item')) {
+        b.classList.toggle('active', b.dataset.roomId === roomId);
+      }
+    } catch (err) {
+      if (seq !== this._roomLoadSeq || this._disposed || !this.isOpen) return;
+      this._showStatus('This room could not be opened', String(err?.message || err), { showClose: true });
     }
   }
 
@@ -657,7 +1081,53 @@ export class Viewer3DModal {
     }
   }
 
-  _switchMode(nextMode, instant = false) {
+  /** Mark the entered plot width and length on the ground, so the model reads at its true size. */
+  _addPlotDimensions() {
+    const plot = this.sceneData?.plot;
+    const b = plot?.bounds;
+    if (!b || !this.houseBuild) return;
+    const front = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] }[this.sceneData.facing] || [0, 1];
+    const side = [front[1], -front[0]];
+    const group = new THREE.Group();
+    group.name = 'plot_dimensions';
+    for (const [[nx, nz], ft] of [[front, plot.widthFt], [side, plot.lengthFt]]) {
+      const lenM = nx ? b.maxZM - b.minZM : b.maxXM - b.minXM;
+      const isFront = nx === front[0] && nz === front[1];
+      // The side label sits towards the back, clear of the tree by the front corner.
+      const line = createPlotDimension(lenM, formatLength(ft, this.unit), isFront ? 0.5 : 0.7);
+      const gap = isFront ? 1.0 : 0.72;
+      line.position.set(
+        nx ? (nx > 0 ? b.maxXM : b.minXM) + nx * gap : (b.minXM + b.maxXM) / 2,
+        0.03,
+        nz ? (nz > 0 ? b.maxZM : b.minZM) + nz * gap : (b.minZM + b.maxZM) / 2
+      );
+      line.rotation.y = Math.atan2(nx, nz);
+      group.add(line);
+    }
+    this.houseBuild.root.add(group);
+    this._plotDims = group;
+  }
+
+  /** The usual three-quarter view of the house for this screen shape. */
+  _houseView() {
+    const portrait = this.camCtrl.aspect < 0.9;
+    return {
+      elevFactor: portrait ? 0.74 : 0.46,
+      // Turn a tall phone screen towards the front, where the plot looks narrower and so larger.
+      frontFactor: portrait ? 0.93 : 0.78,
+      sideFactor: portrait ? 0.37 : 0.62,
+      exactFit: true,
+      margin: 0.96,
+      insetBottom: portrait ? 0.07 : 0.05,
+    };
+  }
+
+  /** Fill the screen with the whole plot, compound wall to compound wall. */
+  _frameHouse(instant) {
+    this.camCtrl.goToPreset('iso', this.houseBuild.buildingBox, this.sceneData.facing, instant, 1.0, this._houseView());
+  }
+
+  _switchMode(nextMode, { instant = false, keepView = false } = {}) {
     if (this.mode === 'walkthrough' && nextMode !== 'walkthrough') {
       this.walkCtrl?.exit();
       const knob = this.el?.querySelector('#v3dWalkKnob');
@@ -665,6 +1135,9 @@ export class Viewer3DModal {
       if (this.camCtrl?.controls) this.camCtrl.controls.enabled = true;
     }
     this.mode = nextMode;
+    if (this._plotDims) this._plotDims.visible = nextMode === 'house';
+    // Eyes adapt indoors: lift the exposure a little for the walkthrough.
+    if (this.renderer) this.renderer.toneMappingExposure = nextMode === 'walkthrough' ? 1.18 : 0.98;
 
     const q = (id) => this.el.querySelector(id);
     q('#v3dModeHouse').classList.toggle('active', nextMode === 'house');
@@ -687,7 +1160,7 @@ export class Viewer3DModal {
       this.camCtrl.setInteriorLimits(false);
       this.camCtrl.setAutoRotate(false);
       this.camCtrl.controls.enabled = true;
-      this.camCtrl.goToPreset('iso', this.houseBuild.buildingBox, this.sceneData.facing, instant);
+      if (!keepView) this._frameHouse(instant);
     } else if (nextMode === 'gallery') {
       this.camCtrl?.setAutoRotate(false);
       this._renderGallery();
@@ -708,7 +1181,7 @@ export class Viewer3DModal {
     if (!this.renderer || !this.camCtrl || this.mode === 'gallery') return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
-    const ndc = new THREE.Vector2(
+    this._ndc.set(
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1
     );
@@ -718,7 +1191,7 @@ export class Viewer3DModal {
       : this.houseBuild;
     if (!targetObj) return;
 
-    this._raycaster.setFromCamera(ndc, cam);
+    this._raycaster.setFromCamera(this._ndc, cam);
     const sceneRoot = this.mode === 'room' && this.roomExplorer?.currentRoomModel
       ? this.roomExplorer.currentRoomModel.root
       : this.houseBuild.root;
@@ -740,6 +1213,7 @@ export class Viewer3DModal {
     const doorBlend = Math.min(1, dt * 6.0);
     for (const d of target.doorInteractables || []) {
       if (Math.abs(d.currentAngle - d.targetAngle) > 0.001) {
+        this._requestShadows();
         d.currentAngle += (d.targetAngle - d.currentAngle) * doorBlend;
         d.pivot.rotation.y = d.currentAngle;
       }
@@ -747,6 +1221,7 @@ export class Viewer3DModal {
     const winBlend = Math.min(1, dt * 7.5);
     for (const w of target.windowInteractables || []) {
       if (Math.abs(w.currentOffset - w.targetOffset) > 0.001) {
+        this._requestShadows();
         w.currentOffset += (w.targetOffset - w.currentOffset) * winBlend;
         w.sashGroup.position[w.axis] = w.basePos + w.currentOffset;
       }
@@ -760,9 +1235,109 @@ export class Viewer3DModal {
     }
   }
 
+  _requestShadows() {
+    if (this.renderer) this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  /** Redraw shadows when floors, roof, furniture, cutaway walls or the active view change. */
+  _trackShadowState() {
+    let sig = this.mode;
+    if (this.mode === 'room') {
+      const m = this.roomExplorer?.currentRoomModel;
+      sig += `:${this.roomExplorer?.currentRoomId}:${m?.ceilingGroup.visible}:${m?.furnitureGroup.visible}`;
+      for (const we of m?.wallEntries || []) sig += we.group.visible ? '1' : '0';
+    } else {
+      for (const fh of this.houseBuild?.floorHandles || []) {
+        sig += `:${fh.group.visible}${fh.ceilingGroup.visible}${fh.roofGroup.visible}${fh.furnitureGroup.visible}${fh.group.position.y.toFixed(3)}`;
+      }
+      sig += `:${this.floorVis?.selectedFloor}`;
+    }
+    if (sig !== this._shadowSig) {
+      this._shadowSig = sig;
+      this._requestShadows();
+    }
+  }
+
+  /** Lower the render resolution, never the model, when a device cannot keep up. */
+  _adaptQuality(rawMs) {
+    const q = this._quality;
+    if (!q || rawMs > 250) return;
+    q.ema += (rawMs - q.ema) * 0.06;
+    q.frames += 1;
+    if (q.frames < 90) return;
+    // Never below 1: thin edges break up into dotted, blurry lines under the screen's own resolution.
+    if (q.ema > 30 && q.ratio > 1) {
+      q.ratio = Math.max(1, q.ratio - 0.25);
+      this.renderer.setPixelRatio(q.ratio);
+      q.frames = 0;
+      q.ema = 16;
+    }
+  }
+
+  /** Keep drawing for a moment after any input, so animations it starts are shown. */
+  _wake(ms = 1500) {
+    this._wakeUntil = performance.now() + ms;
+  }
+
+  /**
+   * House view: draw freely while something moves, then one frame at full screen resolution
+   * and stop. The still picture is crisp and the device can rest.
+   */
+  _renderHouse(now) {
+    const cam = this.camCtrl.active;
+    const e = cam.matrixWorld.elements;
+    const last = this._lastCam || (this._lastCam = new Float64Array(17));
+    let moved = Math.abs(last[16] - cam.projectionMatrix.elements[5]) > 1e-6;
+    last[16] = cam.projectionMatrix.elements[5];
+    for (let i = 0; i < 16; i++) {
+      if (Math.abs(last[i] - e[i]) > 1e-5) moved = true;
+      last[i] = e[i];
+    }
+    if (moved || this.renderer.shadowMap.needsUpdate) this._wakeUntil = Math.max(this._wakeUntil, now + 220);
+    const q = this._quality;
+    if (now < this._wakeUntil) {
+      if (this._sharpShown) {
+        this._sharpShown = false;
+        this.renderer.setPixelRatio(q.ratio);
+      }
+      this._adaptQuality(now - this._prevHouseFrame);
+      this._prevHouseFrame = now;
+      this.renderer.render(this.houseScene, cam);
+      return;
+    }
+    if (this._sharpShown) return;
+    this._sharpShown = true;
+    if (q.full > q.ratio) this.renderer.setPixelRatio(q.full);
+    this.renderer.render(this.houseScene, cam);
+  }
+
+  _drawConstruction(frameMs, dt, compassEl) {
+    const { show } = this;
+    show.update(dt);
+    // On a struggling device the picture gets a little coarser and shadows follow less often.
+    this._adaptQuality(frameMs);
+    this._showFrame += 1;
+    this._showMs += (Math.min(frameMs, 200) - this._showMs) * 0.08;
+    const shadowEvery = this._showMs < 24 ? 1 : this._showMs < 36 ? 2 : 3;
+    if (show.shadowsMoving && this._showFrame % shadowEvery === 0) this._requestShadows();
+    this.renderer.render(this.houseScene, this.camCtrl.active);
+    if (compassEl) compassEl.style.transform = `rotate(${-this.camCtrl.getHeadingDegrees().toFixed(1)}deg)`;
+  }
+
+  _stopLoop() {
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+  }
+
   _startLoop() {
-    if (this.rafId) cancelAnimationFrame(this.rafId);
+    this._stopLoop();
+    if (!this.renderer || this._disposed || this._contextLost || !this.el || this.el.hidden || document.hidden) return;
     this._lastTime = performance.now();
+    this._prevHouseFrame = this._lastTime;
+    this._sharpShown = false;
+    this._wake();
 
     const walkFloorEl = this.el.querySelector('#v3dWalkFloor');
     const compassEl = this.el.querySelector('#v3dCompassArrow');
@@ -770,15 +1345,34 @@ export class Viewer3DModal {
     let lastCompassDeg = NaN;
 
     const tick = (now) => {
-      if (!this.el || this.el.hidden || !this.renderer) return;
-      const dt = Math.min(0.08, Math.max(0.001, (now - this._lastTime) / 1000));
+      if (!this.renderer || this._disposed || this._contextLost || !this.el || this.el.hidden || document.hidden) {
+        this.rafId = null;
+        return;
+      }
+      if (this.mode !== 'house' || this.show) {
+        this._adaptQuality(now - this._lastTime);
+        if (this._sharpShown) {
+          this._sharpShown = false;
+          this.renderer.setPixelRatio(this._quality.ratio);
+        }
+      }
+      const frameMs = now - this._lastTime;
+      const dt = Math.min(0.08, Math.max(0.001, frameMs / 1000));
       this._lastTime = now;
+
+      if (this.show) {
+        this._drawConstruction(frameMs, dt, compassEl);
+        this.rafId = requestAnimationFrame(tick);
+        return;
+      }
 
       this.floorVis?.update(dt);
       this._stepArchitecturalAnimations(this.houseBuild, dt, now);
       if (this.roomExplorer?.currentRoomModel) {
         this._stepArchitecturalAnimations(this.roomExplorer.currentRoomModel, dt, now);
       }
+
+      if (this.mode !== 'gallery') this._trackShadowState();
 
       if (this.mode === 'walkthrough') {
         this.walkCtrl?.update(dt);
@@ -794,7 +1388,7 @@ export class Viewer3DModal {
         this.renderer.render(this.roomExplorer.roomScene, this.camCtrl.active);
       } else if (this.mode === 'house') {
         this.camCtrl?.update();
-        this.renderer.render(this.houseScene, this.camCtrl.active);
+        if (this.camCtrl) this._renderHouse(now);
       }
 
       if (this.camCtrl && compassEl) {
@@ -811,12 +1405,20 @@ export class Viewer3DModal {
   }
 
   _disposeThree() {
-    if (this.rafId) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
+    this._disposed = true;
+    this._roomLoadSeq += 1;
+    this._stopLoop();
+    this._stopConstruction();
+    document.removeEventListener('visibilitychange', this._onVisibilityChange);
     this._resizeObserver?.disconnect();
     this._resizeObserver = null;
+    if (this._canvasEl) {
+      this._canvasEl.removeEventListener('pointerdown', this._onCanvasPointerDown);
+      this._canvasEl.removeEventListener('pointerup', this._onCanvasPointerUp);
+      this._canvasEl.removeEventListener('webglcontextlost', this._onContextLost, false);
+      this._canvasEl.removeEventListener('webglcontextrestored', this._onContextRestored, false);
+      this._canvasEl = null;
+    }
     this.walkCtrl?.dispose();
     this.walkCtrl = null;
     this.floorVis?.dispose();
@@ -825,13 +1427,22 @@ export class Viewer3DModal {
     this.roomExplorer = null;
     this.camCtrl?.dispose();
     this.camCtrl = null;
-    if (this.houseScene && this.mats) {
-      disposeObject3D(this.houseScene, this.mats);
+    if (this.houseBuild?.root) {
+      disposeGltfTree(this.houseBuild.root);
     }
-    this.houseScene = null;
+    if (this.houseScene) {
+      this.houseScene.environment = null;
+      this.houseScene.background?.dispose?.();
+      this.houseScene.clear();
+      this.houseScene = null;
+    }
+    this._sunLight = null;
+    if (this._envRT) {
+      this._envRT.dispose();
+      this._envRT = null;
+    }
     this.houseBuild = null;
-    this.mats?.dispose();
-    this.mats = null;
+    this.gltfLoader = null;
     if (this.renderer) {
       this.renderer.dispose();
       this.renderer.domElement?.remove();
@@ -840,8 +1451,20 @@ export class Viewer3DModal {
   }
 
   close() {
+    this._abortCtrl?.abort();
+    this._abortCtrl = null;
     this._setSidebarOpen(false);
+    this._clearStaleMedia();
     this._disposeThree();
-    if (this.el) this.el.hidden = true;
+    this.mode = 'house';
+    this.manifest = null;
+    this.sceneData = null;
+    this.candidate = null;
+    if (this.el) {
+      this.el.querySelector('#v3dFloorBtns').innerHTML = '';
+      this.el.querySelector('#v3dSidebarRooms').innerHTML = '';
+      this.el.hidden = true;
+      document.documentElement.classList.remove('v3d-open');
+    }
   }
 }
