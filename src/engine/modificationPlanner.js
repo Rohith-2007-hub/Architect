@@ -906,7 +906,17 @@ export function applyModificationProposal({ currentInput, currentCandidate, modi
         const pd = isEW ? (prevR.wFt ?? prevR.w) : (prevR.hFt ?? prevR.h);
         const nw = isEW ? nextR.h : nextR.w;
         const nd = isEW ? nextR.w : nextR.h;
-        if (Math.abs(nw - pw) >= 0.08 || Math.abs(nd - pd) >= 0.08) {
+        // The change must be the one asked for, not just any difference.
+        const dir = mod.operation === 'decrease' ? -1 : 1;
+        const total = (cand, room) => cand.floors.flatMap((fl) => fl.rooms)
+          .filter((r) => r.id === room.id || (r.isExtension && r.type === room.type && r.floor === room.floor))
+          .reduce((sum, r) => sum + (r.wFt ?? r.w) * (r.hFt ?? r.h), 0);
+        const area = (total(chosen, nextR) - total(currentCandidate, prevR)) * dir;
+        const along = mod.property === 'depth' || mod.property === 'length' ? nd - pd : nw - pw;
+        const done = mod.operation === 'set'
+          ? Math.abs(nw - mod.target_ft) < Math.abs(pw - mod.target_ft) - 0.08
+          : along * dir >= 0.08 || area >= 2;
+        if (done) {
           anyResizeChanged = true;
         } else {
           unchangedLabels.push(`${nextR.name} (${nw.toFixed(1)}' × ${nd.toFixed(1)}')`);

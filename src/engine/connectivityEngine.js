@@ -1903,18 +1903,18 @@ export function validateFloorConnectivity(floorPlan, plotGeom) {
       }
     }
 
-    // 5. Kitchen must connect to dining (including seamlessly merged dining extension wings!)
+    // 5. Kitchen must open to the dining, or to the hall or passage when the dining sits elsewhere
     const kitchen = rooms.find((r) => r.type === 'kitchen');
     const diningRooms = rooms.filter((r) => r.type === 'dining');
     if (kitchen && diningRooms.length > 0) {
       const kNbrs = [...(graph.get(kitchen.id) || [])];
-      const touchesDining = kNbrs.some((nid) => roomsById.get(nid)?.type === 'dining');
-      if (!touchesDining) {
+      const opensToCommonArea = kNbrs.some((nid) => ['dining', 'living', 'passage'].includes(roomsById.get(nid)?.type));
+      if (!opensToCommonArea) {
         hardFailures.push({
           code: 'KITCHEN_NOT_CONNECTED_TO_DINING',
           roomId: kitchen.id,
           floor: floorPlan.floorIndex,
-          message: 'Kitchen lacks a direct connection to the dining area.',
+          message: 'Kitchen does not open to the dining, hall or passage.',
         });
       }
       // Kitchen must NOT act as a required through-passage to reach unrelated rooms

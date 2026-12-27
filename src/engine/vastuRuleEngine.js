@@ -182,9 +182,11 @@ export function evaluateFloorVastu(floorPlan, plotGeom, isGroundFloor = true, ex
         && neEdges.north
         && (cy < envBounds.y + envBounds.h * 0.5)
         && (cx >= envBounds.x + envBounds.w * 0.20);
+      // Beside the dining instead of the corner: fine on the East outer wall in the northern half, facing east.
+      const onEastWallNorthHalf = neEdges.east && cy <= neEnv.y + neEnv.h * 0.56;
       totalWeight += 25;
 
-      if ((!inNeCorner && !inWestNorthFrontOfBed) || !(neEdges.east || neEdges.north)) {
+      if ((!inNeCorner && !inWestNorthFrontOfBed && !onEastWallNorthHalf) || !(neEdges.east || neEdges.north)) {
         hardFailures.push({
           code: 'POOJA_NOT_IN_NE',
           roomId: room.id,
@@ -214,7 +216,9 @@ export function evaluateFloorVastu(floorPlan, plotGeom, isGroundFloor = true, ex
         deviations.push({
           roomId: room.id,
           floor: floorPlan.floorIndex,
-          message: 'Pooja sits on the North exterior wall directly in front of rear-left Bedroom 2 (East-facing) rather than behind the bedroom at the rear wall.',
+          message: neEdges.east
+            ? 'Pooja is on the East outer wall beside the dining, facing east, instead of the exact Northeast corner.'
+            : 'Pooja is on the North outer wall in front of the corner bedroom, facing east, instead of the exact Northeast corner.',
         });
       }
       details.push(item);
