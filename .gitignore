@@ -5,3 +5,6 @@ node_modules/
 .env
 .env.*
 !.env.example
+generated-houses/
+__pycache__/
+*.pyc
