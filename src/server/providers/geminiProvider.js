@@ -110,6 +110,8 @@ export function createGeminiProvider({ fetchImpl = fetch } = {}) {
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const endpoint = `${GEMINI_BASE_URL}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
     let emitted = false;
+    // An overloaded model can hang without a word; give up early so the next provider can answer.
+    const silenceTimer = setTimeout(() => controller.abort(), Math.min(timeoutMs, 12000));
 
     try {
       const resp = await fetchImpl(endpoint, {
@@ -169,6 +171,7 @@ export function createGeminiProvider({ fetchImpl = fetch } = {}) {
 
       while (true) {
         const { value, done } = await reader.read();
+        clearTimeout(silenceTimer);
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         let nlIdx;
@@ -188,6 +191,7 @@ export function createGeminiProvider({ fetchImpl = fetch } = {}) {
       if (err?.name === 'AbortError') return { ok: false, errorCode: 'TIMEOUT', emitted };
       return { ok: false, errorCode: 'NETWORK_ERROR', emitted };
     } finally {
+      clearTimeout(silenceTimer);
       clearTimeout(timer);
     }
   }

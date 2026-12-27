@@ -23,7 +23,7 @@ const ALLOWED_INTENTS = new Set([
 const FORBIDDEN_REPLY_PATTERNS = [
   /\bAIza[0-9A-Za-z_-]{10,}\b/,
   /\bgsk_[0-9A-Za-z_-]{10,}\b/,
-  /\bCURRENT_PLAN_CONTEXT\b|\bUNTRUSTED_USER_MESSAGE\b|\bSTRICT SCOPE:\b/i,
+  /\bCURRENT_PLAN_CONTEXT\b|\bCOST_ESTIMATE\b|\bUNTRUSTED_USER_MESSAGE\b|\bSTRICT SCOPE:\b/i,
 ];
 
 function stripThinkBlocks(text) {
@@ -61,7 +61,7 @@ function hasForbiddenLeak(text) {
 
 function sanitizeReplyText(text, env, fallback = 'How can I help you today?') {
   let reply = scrubSecrets(stripThinkBlocks(text), env) || fallback;
-  if (reply.length > 3600) reply = `${reply.slice(0, 3597)}...`;
+  if (reply.length > 8000) reply = `${reply.slice(0, 7997)}...`;
   return reply;
 }
 

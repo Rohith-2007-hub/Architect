@@ -82,6 +82,27 @@ export function classifyUserRequest({ message, maxInputChars = 1200 }) {
   return { allowed: true, category: 'allowed', cleanMessage: trimmed };
 }
 
+/** Measured areas and counts used by the cost estimate: numbers only, inside believable limits. */
+function sanitizeMeasure(m) {
+  if (!m || typeof m !== 'object' || !Array.isArray(m.floors) || m.floors.length < 1) return null;
+  const num = (v, max) => Math.max(0, Math.min(max, Math.round(Number(v)) || 0));
+  const floors = m.floors.slice(0, 3).map((f, i) => ({
+    floor: i,
+    enclosedSqFt: num(f?.enclosedSqFt, 20000),
+    openTerraceSqFt: num(f?.openTerraceSqFt, 20000),
+  }));
+  if (floors.some((f) => f.enclosedSqFt < 100)) return null;
+  return {
+    floors,
+    frontSlabSqFt: num(m.frontSlabSqFt, 5000),
+    stairSqFt: num(m.stairSqFt, 600),
+    doors: num(m.doors, 120),
+    windows: num(m.windows, 160),
+    baths: num(m.baths, 30),
+    compoundRunFt: num(m.compoundRunFt, 1000),
+  };
+}
+
 /**
  * Strictly sanitize untrusted planContext sent by client so only allowed numeric/enum/room metadata reaches the prompt.
  */
@@ -212,6 +233,7 @@ export function sanitizePlanContext(raw) {
     strategyId: safeStr(raw.strategyId, 32),
     strategyLabel: safeStr(raw.strategyLabel, 72),
     builtUpSqFt: safeNum(raw.builtUpSqFt),
+    measure: sanitizeMeasure(raw.measure),
     plinthSqFt: safeNum(raw.plinthSqFt),
     porticoSlab: raw.porticoSlab && typeof raw.porticoSlab === 'object' ? {
       frontOffsetFt: safeNum(raw.porticoSlab.frontOffsetFt),
@@ -249,7 +271,7 @@ export function sanitizeHistory(rawHistory, maxTurns = 10) {
     if (!item || typeof item !== 'object') continue;
     const role = item.role === 'assistant' ? 'assistant' : item.role === 'user' ? 'user' : null;
     if (!role) continue;
-    const content = cleanTextInput(item.content, 800);
+    const content = cleanTextInput(item.content, 1800);
     if (!content) continue;
     cleaned.push({ role, content });
   }

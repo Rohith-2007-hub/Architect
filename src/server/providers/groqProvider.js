@@ -16,8 +16,11 @@ function buildRequestBody({ model, systemPrompt, userPrompt, history = [], tools
     model,
     messages,
     temperature: 0.25,
-    max_tokens: maxResponseTokens,
+    // Groq counts this against a small per-minute quota, so keep room for the prompt.
+    max_tokens: Math.min(maxResponseTokens, 1800),
   };
+  // The reasoning models otherwise spend the answer's tokens on thinking.
+  if (/gpt-oss/i.test(model)) body.reasoning_effort = 'low';
   if (stream) body.stream = true;
   if (Array.isArray(tools) && tools.length > 0) {
     body.tools = tools.map((t) => ({
