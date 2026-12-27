@@ -1,39 +1,57 @@
 /**
- * RoomExplorer — manages independent 3D room inspection models built directly
- * from the exact same `sceneData` geometry used in the full 3D house.
+ * RoomExplorer — manages standalone 3D room inspection powered directly by each
+ * room's Blender-exported GLB (`rooms/<id>.glb`), built from the exact same
+ * geometry, PBR materials, and furniture as the complete house model.
  *
- * Supports all 5 mandatory room view modes:
- *   - 'complete'  : Complete Room View (all walls + floor + ceiling + openings + furniture)
- *   - 'interior'  : Interior Perspective View (human eye-level 1.62 m inside room, 360° look)
- *   - 'orbit360'  : 360-Degree Room Inspection (smooth orbit + auto-rotate)
- *   - 'cutaway'   : Cutaway View (ceiling hidden + smart hiding of walls nearest camera!)
- *   - 'top'       : Top View (3D overhead room & furniture arrangement)
- *
- * Also lazily renders cached real 3D mini-thumbnails for every room card.
+ * View modes:
+ *   - 'cutaway'   : Ceiling hidden + smart hiding of walls nearest camera
+ *   - 'complete'  : Complete room (floor, all walls, ceiling, doors, windows, furniture)
+ *   - 'interior'  : Human eye-level interior perspective inside the room
+ *   - 'top'       : Orthographic top-down architectural arrangement
  */
 
 import * as THREE from '../vendor/three/three.module.js';
-import { buildRoomIsolatedModel, disposeObject3D } from './builders/sceneBuilder.js';
+import { disposeGltfTree } from './gltfHouseLoader.js';
 
 export class RoomExplorer {
-  constructor(sceneData, materialManager) {
+  constructor(sceneData, manifest, gltfLoader) {
     this.sceneData = sceneData;
-    this.mats = materialManager;
+    this.manifest = manifest;
+    this.gltfLoader = gltfLoader;
     this.roomScene = new THREE.Scene();
-    this.roomScene.background = new THREE.Color(0xf1f5f9);
+    this.roomScene.background = new THREE.Color(0xeef3f8);
     this._addLights(this.roomScene);
+    this._envTexture = null;
 
     this.currentRoomModel = null;
     this.currentRoomId = null;
-    this.roomViewMode = 'cutaway'; // default crisp architectural cutaway
+    this.roomViewMode = 'cutaway';
     this.showFurniture = true;
     this._thumbnails = new Map();
+    this._maxThumbnails = 32;
+    this._loadSeq = 0;
+    this._disposed = false;
+
+    // Pre-allocated scratch vectors to avoid per-frame allocations
+    this._tmpCamDir = new THREE.Vector3();
+    this._tmpAnchor = new THREE.Vector3();
+    this._tmpTarget = new THREE.Vector3();
+    this._tmpSize = new THREE.Vector3();
+    this._tmpPrevSize = new THREE.Vector2();
+  }
+
+  setEnvironment(envTexture, intensity = 0.72) {
+    this._envTexture = envTexture || null;
+    this.roomScene.environment = this._envTexture;
+    if ('environmentIntensity' in this.roomScene) {
+      this.roomScene.environmentIntensity = intensity;
+    }
   }
 
   _addLights(scene) {
-    const hemi = new THREE.HemisphereLight(0xffffff, 0xd8d3cb, 1.05);
+    const hemi = new THREE.HemisphereLight(0xf6faff, 0xc9c0b2, 0.62);
     scene.add(hemi);
-    const key = new THREE.DirectionalLight(0xfff7ea, 1.25);
+    const key = new THREE.DirectionalLight(0xfff2de, 2.1);
     key.position.set(8, 12, 9);
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
@@ -43,26 +61,42 @@ export class RoomExplorer {
     key.shadow.camera.right = 8;
     key.shadow.camera.top = 8;
     key.shadow.camera.bottom = -8;
-    key.shadow.bias = -0.0005;
+    key.shadow.bias = -0.0008;
+    key.shadow.normalBias = 0.04;
+    key.shadow.radius = 1.8;
     scene.add(key);
-    const fill = new THREE.DirectionalLight(0xe0ecff, 0.45);
+    const fill = new THREE.DirectionalLight(0xfff1de, 0.3);
     fill.position.set(-7, 6, -6);
     scene.add(fill);
   }
 
-  openRoom(roomId, cameraController, mode = 'cutaway') {
+  getRoomMeta(roomId) {
+    return (this.manifest?.rooms || []).find((r) => r.id === roomId) || null;
+  }
+
+  async openRoom(roomId, cameraController, mode = 'cutaway') {
+    const roomMeta = this.getRoomMeta(roomId);
+    if (!roomMeta) throw new Error(`Room model "${roomId}" was not found in the exported bundle.`);
+
+    const seq = ++this._loadSeq;
+    const loaded = await this.gltfLoader.loadRoomModel(roomMeta);
+    if (this._disposed || seq !== this._loadSeq) {
+      disposeGltfTree(loaded.root);
+      return null;
+    }
+
     if (this.currentRoomModel) {
       this.roomScene.remove(this.currentRoomModel.root);
-      disposeObject3D(this.currentRoomModel.root, this.mats);
+      disposeGltfTree(this.currentRoomModel.root);
       this.currentRoomModel = null;
     }
 
-    this.currentRoomModel = buildRoomIsolatedModel(this.sceneData, roomId, this.mats);
+    this.currentRoomModel = loaded;
     this.currentRoomId = roomId;
     this.currentRoomModel.furnitureGroup.visible = this.showFurniture;
     this.roomScene.add(this.currentRoomModel.root);
     this.setRoomViewMode(mode, cameraController, true);
-    return this.currentRoomModel.room;
+    return roomMeta;
   }
 
   setShowFurniture(on) {
@@ -80,28 +114,31 @@ export class RoomExplorer {
     cameraController.setAutoRotate(false);
     cameraController.setInteriorLimits(false);
 
-    // Reset all walls visible before applying mode rules
     for (const we of m.wallEntries) we.group.visible = true;
 
     if (mode === 'complete') {
-      m.ceilingGroup.visible = m.room.hasCeiling;
+      m.ceilingGroup.visible = Boolean(m.room.hasCeiling);
       cameraController.setProjection('perspective');
-      cameraController.goToPreset('iso', m.roomBox, this.sceneData.facing, instant, 1.08);
+      cameraController.goToPreset('iso', m.roomBox, this.sceneData.facing, instant, 1.0, { elevFactor: 0.42, targetYFrac: 0.42 });
     } else if (mode === 'cutaway') {
       m.ceilingGroup.visible = false;
       cameraController.setProjection('perspective');
-      cameraController.goToPreset('iso', m.roomBox, this.sceneData.facing, instant, 1.04);
+      cameraController.goToPreset('iso', m.roomBox, this.sceneData.facing, instant, 1.0, { elevFactor: 0.54, targetYFrac: 0.36 });
       this.updateCutawayWalls(cameraController.active);
     } else if (mode === 'top') {
       m.ceilingGroup.visible = false;
       cameraController.setProjection('orthographic');
       cameraController.goToPreset('top', m.roomBox, this.sceneData.facing, instant, 1.02);
     } else if (mode === 'interior') {
-      m.ceilingGroup.visible = m.room.hasCeiling;
+      m.ceilingGroup.visible = Boolean(m.room.hasCeiling);
       cameraController.setProjection('perspective');
       cameraController.setInteriorLimits(true);
-      const a = m.interiorAnchor.clone();
-      const target = a.clone().add(new THREE.Vector3(0.15, -0.05, -0.15));
+      const a = this._tmpAnchor.copy(m.interiorAnchor);
+      const target = this._tmpTarget;
+      // Look diagonally across room interior instead of always toward one fixed corner
+      const lookX = Math.abs(a.x) > 0.25 ? -Math.sign(a.x) * 0.22 : 0.2;
+      const lookZ = Math.abs(a.z) > 0.25 ? -Math.sign(a.z) * 0.22 : -0.2;
+      target.set(a.x + lookX, a.y - 0.05, a.z + lookZ);
       cameraController.transitionTo(a, target, instant ? 1 : 480);
       if (instant) {
         cameraController.active.position.copy(a);
@@ -111,25 +148,20 @@ export class RoomExplorer {
     }
   }
 
-  /**
-   * Automatically hide exterior/bounding walls lying directly between the orbit camera
-   * and the room center during Cutaway & 360° Orbit modes so furniture is NEVER occluded!
-   */
   updateCutawayWalls(camera) {
     const m = this.currentRoomModel;
     if (!m) return;
-    if (this.roomViewMode !== 'cutaway' && this.roomViewMode !== 'orbit360') {
+    if (this.roomViewMode !== 'cutaway') {
       for (const we of m.wallEntries) we.group.visible = true;
       return;
     }
 
-    const camDir = camera.position.clone().normalize();
+    const camDir = this._tmpCamDir.copy(camera.position).normalize();
     for (const we of m.wallEntries) {
-      if (we.wall.isParapet) {
+      if (we.wall?.isParapet) {
         we.group.visible = true;
         continue;
       }
-      // Compute dot product from room center (0,0,0) toward wall center vs camera direction
       const wLen = Math.hypot(we.cx, we.cz);
       if (wLen < 0.25) {
         we.group.visible = true;
@@ -140,66 +172,81 @@ export class RoomExplorer {
     }
   }
 
-  /**
-   * Lazily render a crisp real 3D cutaway thumbnail dataURL for a room card.
-   */
-  getThumbnail(roomId, renderer) {
+  async getThumbnail(roomId, renderer) {
     if (this._thumbnails.has(roomId)) return this._thumbnails.get(roomId);
-    if (!renderer) return null;
+    if (!renderer || this._disposed) return null;
+    const roomMeta = this.getRoomMeta(roomId);
+    if (!roomMeta) return null;
 
-    const prevSize = new THREE.Vector2();
+    const model = await this.gltfLoader.loadRoomModel(roomMeta);
+    if (this._disposed || !renderer) {
+      disposeGltfTree(model.root);
+      return null;
+    }
+
+    const prevSize = this._tmpPrevSize;
     renderer.getSize(prevSize);
     const prevPixelRatio = renderer.getPixelRatio();
 
     const thumbScene = new THREE.Scene();
-    thumbScene.background = new THREE.Color(0xf1f5f9);
-    const hemi = new THREE.HemisphereLight(0xffffff, 0xd8d3cb, 1.15);
-    thumbScene.add(hemi);
-    const dir = new THREE.DirectionalLight(0xfff7ea, 1.15);
+    thumbScene.background = new THREE.Color(0xeef3f8);
+    if (this._envTexture) {
+      thumbScene.environment = this._envTexture;
+      if ('environmentIntensity' in thumbScene) thumbScene.environmentIntensity = 0.72;
+    }
+    const hemi = new THREE.HemisphereLight(0xf6faff, 0xc9c0b2, 0.7);
+    const dir = new THREE.DirectionalLight(0xfff2de, 2.0);
     dir.position.set(6, 10, 7);
-    thumbScene.add(dir);
+    thumbScene.add(hemi, dir);
 
-    const model = buildRoomIsolatedModel(this.sceneData, roomId, this.mats);
     model.ceilingGroup.visible = false;
-    // Hide the two front-facing walls (+X and +Z) for an instant clear architectural cutaway thumbnail
     for (const we of model.wallEntries) {
       const wLen = Math.hypot(we.cx, we.cz) || 1;
       const dot = (we.cx / wLen) * 0.65 + (we.cz / wLen) * 0.76;
-      we.group.visible = dot < 0.4 || we.wall.isParapet;
+      we.group.visible = dot < 0.4 || Boolean(we.wall?.isParapet);
     }
     thumbScene.add(model.root);
 
-    const sz = new THREE.Vector3();
+    const sz = this._tmpSize;
     model.roomBox.getSize(sz);
     const maxD = Math.max(sz.x, sz.y, sz.z, 2.0);
     const cam = new THREE.PerspectiveCamera(44, 16 / 10, 0.1, 80);
-    cam.position.set(maxD * 0.78, maxD * 0.74, maxD * 0.88);
+    cam.position.set(maxD * 0.78, maxD * 0.72, maxD * 0.88);
     cam.lookAt(0, sz.y * 0.34, 0);
 
-    renderer.setPixelRatio(1);
-    renderer.setSize(224, 140, false);
-    renderer.render(thumbScene, cam);
-    const dataUrl = renderer.domElement.toDataURL('image/jpeg', 0.82);
+    let dataUrl = null;
+    try {
+      renderer.setPixelRatio(1);
+      renderer.setSize(256, 160, false);
+      renderer.render(thumbScene, cam);
+      dataUrl = renderer.domElement.toDataURL('image/jpeg', 0.84);
+    } finally {
+      thumbScene.environment = null;
+      thumbScene.clear();
+      renderer.setPixelRatio(prevPixelRatio);
+      renderer.setSize(prevSize.x, prevSize.y, false);
+      disposeGltfTree(model.root);
+    }
 
-    // Restore renderer size & dispose temp thumbnail model
-    renderer.setPixelRatio(prevPixelRatio);
-    renderer.setSize(prevSize.x, prevSize.y, false);
-    disposeObject3D(model.root, this.mats);
-
+    if (this._disposed || !dataUrl) return null;
+    if (this._thumbnails.size >= this._maxThumbnails) {
+      const oldestKey = this._thumbnails.keys().next().value;
+      if (oldestKey !== undefined) this._thumbnails.delete(oldestKey);
+    }
     this._thumbnails.set(roomId, dataUrl);
     return dataUrl;
   }
 
   getRoomListByFloor() {
-    return this.sceneData.floors.map((fl) => ({
+    return (this.manifest?.floors || []).map((fl) => ({
       floorIndex: fl.floorIndex,
       floorName: fl.floorName,
-      rooms: fl.rooms,
+      rooms: (this.manifest?.rooms || []).filter((r) => r.floorIndex === fl.floorIndex),
     }));
   }
 
   getAdjacentRoomId(offset = 1) {
-    const list = this.sceneData.allRooms;
+    const list = this.manifest?.rooms || [];
     if (list.length === 0) return null;
     const idx = list.findIndex((r) => r.id === this.currentRoomId);
     const nextIdx = (idx + offset + list.length) % list.length;
@@ -207,11 +254,15 @@ export class RoomExplorer {
   }
 
   dispose() {
+    this._disposed = true;
+    this._loadSeq += 1;
     if (this.currentRoomModel) {
       this.roomScene.remove(this.currentRoomModel.root);
-      disposeObject3D(this.currentRoomModel.root, this.mats);
+      disposeGltfTree(this.currentRoomModel.root);
       this.currentRoomModel = null;
     }
+    this.roomScene.environment = null;
+    this._envTexture = null;
     this._thumbnails.clear();
   }
 }

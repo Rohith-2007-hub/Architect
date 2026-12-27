@@ -14,7 +14,7 @@ export class CameraController {
     this.mode = 'perspective'; // 'perspective' | 'orthographic'
     this.orthoHalfH = 12;
 
-    this.persp = new THREE.PerspectiveCamera(45, this.aspect, 0.18, 220);
+    this.persp = new THREE.PerspectiveCamera(45, this.aspect, 0.35, 180);
     this.persp.position.set(18, 14, 22);
 
     this.ortho = new THREE.OrthographicCamera(
@@ -39,6 +39,16 @@ export class CameraController {
     this._tween = null;
     this._onTweenCancel = () => { this._tween = null; };
     this.controls.addEventListener('start', this._onTweenCancel);
+
+    // Pre-allocated scratch vectors to avoid per-frame allocations
+    this._tmpDir = new THREE.Vector3();
+    this._tmpCenter = new THREE.Vector3();
+    this._tmpSize = new THREE.Vector3();
+    this._tmpFront = new THREE.Vector3();
+    this._tmpRight = new THREE.Vector3();
+    this._tmpPos = new THREE.Vector3();
+    this._tmpTarget = new THREE.Vector3();
+    this._upVec = new THREE.Vector3(0, 1, 0);
   }
 
   resize(width, height) {
@@ -131,10 +141,12 @@ export class CameraController {
 
   /**
    * Compute canonical camera preset relative to a bounding box & house road-facing direction.
+   * Defaults to a classic low architectural three-quarter exterior view framing facade,
+   * entrance door, porch/car, windows, staircase, and roof without a steep rooftop angle.
    */
-  goToPreset(preset, box, facing = 'south', instant = false, fitFactor = 1.38) {
-    const center = new THREE.Vector3();
-    const size = new THREE.Vector3();
+  goToPreset(preset, box, facing = 'south', instant = false, fitFactor = 1.24, opts = {}) {
+    const center = this._tmpCenter;
+    const size = this._tmpSize;
     box.getCenter(center);
     box.getSize(size);
     const maxDim = Math.max(size.x, size.y, size.z, 2.0);
@@ -142,48 +154,68 @@ export class CameraController {
     const vTan = Math.tan(fovRad / 2);
     // Keep desktop framing unchanged while ensuring portrait phones do not clip left/right
     const effTan = Math.min(vTan, vTan * Math.max(0.45, this.aspect));
-    const fitDist = (maxDim / (2 * effTan)) * fitFactor;
+    let fitDist = (maxDim / (2 * effTan)) * fitFactor;
+    if (preset === 'iso') {
+      // A three-quarter view sees the box corner-on, so fit its diagonal silhouette.
+      const wide = (size.x + size.z) * 0.72;
+      const hTan = vTan * Math.max(0.42, this.aspect);
+      fitDist = Math.max(wide / (2 * hTan), (size.y + wide * 0.32) / (2 * vTan)) * fitFactor + wide * 0.18;
+    }
 
     // Front unit vector points FROM house center TOWARD road!
-    const frontVecMap = {
-      north: new THREE.Vector3(0, 0, -1),
-      south: new THREE.Vector3(0, 0, 1),
-      east: new THREE.Vector3(1, 0, 0),
-      west: new THREE.Vector3(-1, 0, 0),
-    };
-    const fVec = (frontVecMap[facing] || frontVecMap.south).clone();
-    const rightVec = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), fVec).normalize();
+    const fVec = this._tmpFront;
+    if (facing === 'north') fVec.set(0, 0, -1);
+    else if (facing === 'east') fVec.set(1, 0, 0);
+    else if (facing === 'west') fVec.set(-1, 0, 0);
+    else fVec.set(0, 0, 1);
 
-    const pos = new THREE.Vector3();
-    const target = center.clone();
+    const rightVec = this._tmpRight.crossVectors(this._upVec, fVec).normalize();
+
+    const pos = this._tmpPos;
+    const target = this._tmpTarget.copy(center);
+    const targetYFrac = Number.isFinite(opts.targetYFrac) ? opts.targetYFrac : 0.36;
+    const elevFactor = Number.isFinite(opts.elevFactor) ? opts.elevFactor : 0.34;
     let orthoH = Math.max(size.y, size.x, size.z) * 0.65;
 
     switch (preset) {
       case 'front':
-        pos.copy(center).addScaledVector(fVec, fitDist).add(new THREE.Vector3(0, maxDim * 0.22, 0));
+        target.y = box.min.y + size.y * 0.42;
+        pos.copy(target).addScaledVector(fVec, fitDist);
+        pos.y = Math.max(box.min.y + 1.2, target.y + maxDim * 0.16);
         break;
       case 'back':
-        pos.copy(center).addScaledVector(fVec, -fitDist).add(new THREE.Vector3(0, maxDim * 0.22, 0));
+        target.y = box.min.y + size.y * 0.42;
+        pos.copy(target).addScaledVector(fVec, -fitDist);
+        pos.y = Math.max(box.min.y + 1.2, target.y + maxDim * 0.16);
         break;
       case 'left':
-        pos.copy(center).addScaledVector(rightVec, -fitDist).add(new THREE.Vector3(0, maxDim * 0.22, 0));
+        target.y = box.min.y + size.y * 0.42;
+        pos.copy(target).addScaledVector(rightVec, -fitDist);
+        pos.y = Math.max(box.min.y + 1.2, target.y + maxDim * 0.16);
         break;
       case 'right':
-        pos.copy(center).addScaledVector(rightVec, fitDist).add(new THREE.Vector3(0, maxDim * 0.22, 0));
+        target.y = box.min.y + size.y * 0.42;
+        pos.copy(target).addScaledVector(rightVec, fitDist);
+        pos.y = Math.max(box.min.y + 1.2, target.y + maxDim * 0.16);
         break;
       case 'top':
-        pos.copy(center).add(new THREE.Vector3(0, fitDist * 1.18, 0.05));
+        pos.copy(center);
+        pos.y += fitDist * 1.18;
+        pos.z += 0.05;
         orthoH = Math.max(size.x, size.z) * 0.62;
         break;
       case 'iso':
       default:
-        // Three-quarter architectural hero shot facing road corner!
-        pos.copy(center)
-          .addScaledVector(fVec, fitDist * 0.78)
-          .addScaledVector(rightVec, fitDist * 0.62)
-          .add(new THREE.Vector3(0, fitDist * 0.56, 0));
+        // Classic architectural three-quarter exterior shot facing the front road corner
+        target.y = box.min.y + size.y * targetYFrac;
+        pos.copy(target)
+          .addScaledVector(fVec, fitDist * (opts.frontFactor ?? 0.78))
+          .addScaledVector(rightVec, fitDist * (opts.sideFactor ?? 0.62));
+        pos.y = Math.max(box.min.y + 1.2, target.y + fitDist * elevFactor);
         break;
     }
+
+    if (opts.exactFit) this._fitBoxExactly(box, pos, target, opts);
 
     if (instant) {
       this._tween = null;
@@ -197,6 +229,70 @@ export class CameraController {
     }
   }
 
+  /**
+   * Keep the viewing direction but slide the camera until the box fills the clear part of the
+   * screen (minus `insetTop` / `insetBottom` fractions covered by controls) on any aspect ratio.
+   */
+  _fitBoxExactly(box, pos, target, { margin = 0.94, insetTop = 0, insetBottom = 0 } = {}) {
+    const dir = pos.clone().sub(target).normalize();
+    const right = new THREE.Vector3().crossVectors(this._upVec, dir).normalize();
+    const up = new THREE.Vector3().crossVectors(dir, right);
+    const vTan = Math.tan(THREE.MathUtils.degToRad(this.persp.fov) / 2);
+    const hTan = vTan * this.aspect;
+    const xLim = hTan * margin;
+    const yTop = vTan * (1 - 2 * insetTop) * margin;
+    const yBot = -vTan * (1 - 2 * insetBottom) * margin;
+    const pts = [];
+    for (const x of [box.min.x, box.max.x]) {
+      for (const y of [box.min.y, box.max.y]) {
+        for (const z of [box.min.z, box.max.z]) {
+          const v = new THREE.Vector3(x, y, z);
+          pts.push([v.dot(right), v.dot(up), v.dot(dir)]);
+        }
+      }
+    }
+    // A point is inside a screen edge when |offset| <= limit * depth. The tightest pair of points
+    // on opposite edges fixes both the camera depth and its sideways position on each axis.
+    const solve = (k, lo, hi) => {
+      const a = Math.max(...pts.map((p) => p[k] + hi * p[2]));
+      const b = Math.min(...pts.map((p) => p[k] + lo * p[2]));
+      return { depth: (a - b) / (hi - lo), at: (d) => ((a - hi * d) + (b - lo * d)) / 2 };
+    };
+    const h = solve(0, -xLim, xLim);
+    const v = solve(1, yBot, yTop);
+    const depth = Math.max(h.depth, v.depth);
+    const cx = h.at(depth);
+    const cy = v.at(depth);
+    pos.copy(right).multiplyScalar(cx).addScaledVector(up, cy).addScaledVector(dir, depth);
+    // Orbit around the point the camera looks at, at the depth of the house centre.
+    const centreDepth = depth - box.getCenter(new THREE.Vector3()).dot(dir);
+    target.copy(pos).addScaledVector(dir, -centreDepth);
+  }
+
+  /**
+   * Camera pose that fits `box` seen from `azimuth` (0 = from the road, growing to the right) and
+   * `polar` (0 = straight down), both in radians.
+   */
+  poseForDirection(box, facing, azimuth, polar, opts) {
+    const front = { north: [0, -1], east: [1, 0], west: [-1, 0] }[facing] || [0, 1];
+    const f = Math.cos(azimuth) * Math.sin(polar);
+    const r = Math.sin(azimuth) * Math.sin(polar);
+    const target = box.getCenter(new THREE.Vector3());
+    const position = target.clone().add(new THREE.Vector3(
+      front[0] * f + front[1] * r, Math.cos(polar), front[1] * f - front[0] * r
+    ));
+    this._fitBoxExactly(box, position, target, opts);
+    return { position, target };
+  }
+
+  /** Put the camera somewhere at once. */
+  place({ position, target }) {
+    this._tween = null;
+    this.active.position.copy(position);
+    this.controls.target.copy(target);
+    this.active.lookAt(target);
+  }
+
   zoomBy(factor) {
     this._tween = null;
     if (this.mode === 'orthographic') {
@@ -204,7 +300,7 @@ export class CameraController {
       this._updateOrthoFrustum();
       return;
     }
-    const dir = this.active.position.clone().sub(this.controls.target);
+    const dir = this._tmpDir.copy(this.active.position).sub(this.controls.target);
     const nextLen = THREE.MathUtils.clamp(dir.length() * factor, this.controls.minDistance, this.controls.maxDistance);
     dir.setLength(nextLen);
     this.active.position.copy(this.controls.target).add(dir);
@@ -229,10 +325,9 @@ export class CameraController {
   }
 
   getHeadingDegrees() {
-    const dir = new THREE.Vector3();
-    this.active.getWorldDirection(dir);
+    this.active.getWorldDirection(this._tmpDir);
     // Compass rotation so North (-Z) points UP (0 deg) when looking toward -Z
-    return THREE.MathUtils.radToDeg(Math.atan2(dir.x, -dir.z));
+    return THREE.MathUtils.radToDeg(Math.atan2(this._tmpDir.x, -this._tmpDir.z));
   }
 
   dispose() {

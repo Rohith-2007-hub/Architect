@@ -15,8 +15,10 @@ export class FloorVisibilityController {
     this._explodeCurrent = 0;
     this._explodeTarget = 0;
     this._explodeGapM = 3.2;
-    this._clonedGhostMats = new Set();
-    this._origMaterials = new WeakMap();
+    this._meshGhostMats = new Map();
+    this._meshOrigState = new Map();
+    this._explodeDirty = true;
+    this._apply();
   }
 
   setSelectedFloor(floorKey) {
@@ -42,29 +44,52 @@ export class FloorVisibilityController {
   setExploded(on) {
     this.exploded = Boolean(on) && this.house.floorHandles.length > 1;
     this._explodeTarget = this.exploded ? 1 : 0;
+    this._explodeDirty = true;
     this._apply();
+  }
+
+  _disposeGhostEntry(mesh) {
+    const ghostMat = this._meshGhostMats.get(mesh);
+    if (ghostMat) {
+      if (Array.isArray(ghostMat)) {
+        for (const m of ghostMat) m?.dispose?.();
+      } else {
+        ghostMat.dispose?.();
+      }
+      this._meshGhostMats.delete(mesh);
+    }
+    const orig = this._meshOrigState.get(mesh);
+    if (orig) {
+      mesh.material = orig.material;
+      mesh.castShadow = orig.castShadow;
+      this._meshOrigState.delete(mesh);
+    }
+  }
+
+  _cloneGhostMaterial(mat) {
+    if (!mat || typeof mat.clone !== 'function') return mat;
+    const cloned = mat.clone();
+    cloned.transparent = true;
+    cloned.opacity = 0.14;
+    cloned.depthWrite = false;
+    return cloned;
   }
 
   _setGroupGhost(group, ghost) {
     group.traverse((child) => {
       if (!child.isMesh) return;
       if (ghost) {
-        if (!this._origMaterials.has(child)) {
-          this._origMaterials.set(child, child.material);
-        }
-        const orig = this._origMaterials.get(child);
-        if (!Array.isArray(orig) && orig) {
-          const cloned = orig.clone();
-          cloned.transparent = true;
-          cloned.opacity = 0.14;
-          cloned.depthWrite = false;
-          this._clonedGhostMats.add(cloned);
-          child.material = cloned;
-          child.castShadow = false;
-        }
-      } else if (this._origMaterials.has(child)) {
-        child.material = this._origMaterials.get(child);
-        child.castShadow = true;
+        if (this._meshGhostMats.has(child)) return;
+        const origMat = child.material;
+        this._meshOrigState.set(child, { material: origMat, castShadow: child.castShadow });
+        const cloned = Array.isArray(origMat)
+          ? origMat.map((m) => this._cloneGhostMaterial(m))
+          : this._cloneGhostMaterial(origMat);
+        this._meshGhostMats.set(child, cloned);
+        child.material = cloned;
+        child.castShadow = false;
+      } else if (this._meshGhostMats.has(child) || this._meshOrigState.has(child)) {
+        this._disposeGhostEntry(child);
       }
     });
   }
@@ -106,8 +131,10 @@ export class FloorVisibilityController {
   }
 
   update(dtSec = 0.016) {
+    if (!this._explodeDirty && this._explodeCurrent === this._explodeTarget) return;
     if (Math.abs(this._explodeCurrent - this._explodeTarget) < 0.002) {
       this._explodeCurrent = this._explodeTarget;
+      this._explodeDirty = false;
     } else {
       const speed = Math.min(1, dtSec * 6.5);
       this._explodeCurrent += (this._explodeTarget - this._explodeCurrent) * speed;
@@ -122,12 +149,14 @@ export class FloorVisibilityController {
   }
 
   dispose() {
-    // Restore original materials first so scene disposal stays clean
-    for (const fh of this.house.floorHandles) {
-      this._setGroupGhost(fh.group, false);
-      if (fh.stairTierGroup) this._setGroupGhost(fh.stairTierGroup, false);
+    // Restore original materials & castShadow flags first, disposing every ghost clone
+    for (const mesh of Array.from(this._meshGhostMats.keys())) {
+      this._disposeGhostEntry(mesh);
     }
-    for (const m of this._clonedGhostMats) m.dispose();
-    this._clonedGhostMats.clear();
+    for (const mesh of Array.from(this._meshOrigState.keys())) {
+      this._disposeGhostEntry(mesh);
+    }
+    this._meshGhostMats.clear();
+    this._meshOrigState.clear();
   }
 }
