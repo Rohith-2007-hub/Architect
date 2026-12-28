@@ -1,5 +1,5 @@
 /**
- * Brings in the finished Blender house without swapping or copying it. For the length of the
+ * Brings in the finished house without swapping or copying it. For the length of the
  * reveal its own materials get a cut line that rises from the ground; afterwards every material is
  * put back exactly as it was. Both shader versions are compiled beforehand, so neither change
  * causes a stutter.

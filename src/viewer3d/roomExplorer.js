@@ -1,6 +1,6 @@
 /**
  * RoomExplorer — manages standalone 3D room inspection powered directly by each
- * room's Blender-exported GLB (`rooms/<id>.glb`), built from the exact same
+ * room's own model (`rooms/<id>.glb`, or built in the browser by webhouse/), made from the exact same
  * geometry, PBR materials, and furniture as the complete house model.
  *
  * View modes:
@@ -68,6 +68,42 @@ export class RoomExplorer {
     const fill = new THREE.DirectionalLight(0xfff1de, 0.3);
     fill.position.set(-7, 6, -6);
     scene.add(fill);
+    this._lights = { hemi, key, fill };
+  }
+
+  /** Match the house: `look` comes from the viewer, `reflections` mirrors the room in its floor. */
+  /** `showing`: a room is on screen now. Reflections belong to whatever is shown, so only then capture. */
+  setLook(look, reflections, showing) {
+    this._look = look;
+    this._reflections = reflections;
+    this._thumbnails.clear();
+    this.roomScene.background.set(look.roomBackground);
+    this._lights.fill.visible = false;
+    this._lights.hemi.intensity = look.hemi;
+    this._lights.key.color.set(look.sunColor);
+    this._relight(showing);
+  }
+
+  _relight(showing = true) {
+    const look = this._look;
+    const m = this.currentRoomModel;
+    if (!look) return;
+    // With the lid off, sunlight floods in from above: keep it gentle.
+    const open = this.roomViewMode === 'cutaway' || this.roomViewMode === 'top';
+    this._lights.key.intensity = look.sun * (open ? 0.42 : 0.7);
+    if (!this._reflections || !showing) {
+      this.roomScene.environment = this._envTexture;
+      return;
+    }
+    if (this.roomViewMode === 'interior' && m) {
+      const { wM, dM } = m.room.bbox;
+      const h = m.room.wallHeightM || 2.9;
+      this._reflections.captureNow(this.roomScene, {
+        id: `room:${m.room.id}`, min: { x: -wM / 2, y: 0, z: -dM / 2 }, max: { x: wM / 2, y: h, z: dM / 2 },
+      });
+    } else {
+      this._reflections.leave(this.roomScene);
+    }
   }
 
   getRoomMeta(roomId) {
@@ -115,6 +151,8 @@ export class RoomExplorer {
     cameraController.setInteriorLimits(false);
 
     for (const we of m.wallEntries) we.group.visible = true;
+    m.ceilingGroup.visible = Boolean(m.room.hasCeiling) && mode !== 'cutaway' && mode !== 'top';
+    this._relight();
 
     if (mode === 'complete') {
       m.ceilingGroup.visible = Boolean(m.room.hasCeiling);
@@ -196,6 +234,12 @@ export class RoomExplorer {
     }
     const hemi = new THREE.HemisphereLight(0xf6faff, 0xc9c0b2, 0.7);
     const dir = new THREE.DirectionalLight(0xfff2de, 2.0);
+    if (this._look) {
+      thumbScene.background.set(this._look.roomBackground);
+      thumbScene.environmentIntensity = 1;
+      hemi.intensity = this._look.hemi;
+      dir.intensity = this._look.sun * 0.42;
+    }
     dir.position.set(6, 10, 7);
     thumbScene.add(hemi, dir);
 
