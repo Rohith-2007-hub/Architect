@@ -114,7 +114,7 @@ fs.writeFileSync(new URL('../assets/site/house.json', import.meta.url), JSON.str
 const line = ([ax, az, bx, bz]) => `M${(ax * 10).toFixed(0)} ${(az * 10).toFixed(0)}L${(bx * 10).toFixed(0)} ${(bz * 10).toFixed(0)}`;
 fs.writeFileSync(
   new URL('../assets/site/plan-lines.svg', import.meta.url),
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-96 -66 192 132" fill="none" stroke="#2c5c9e" stroke-width=".55" stroke-linecap="round"><style>path{stroke-dasharray:1;animation:d 7s ease-in-out both}@keyframes d{from{stroke-dashoffset:1}}@media (prefers-reduced-motion:reduce){path{animation:none}}</style>${strokes
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-96 -66 192 132" fill="none" stroke="#5b83a5" stroke-width=".55" stroke-linecap="round"><style>path{stroke-dasharray:1;animation:d 7s ease-in-out both}@keyframes d{from{stroke-dashoffset:1}}@media (prefers-reduced-motion:reduce){path{animation:none}}</style>${strokes
     .map((s, i) => `<path pathLength="1" d="${line(s)}" style="animation-delay:${(i * 0.09).toFixed(2)}s"/>`)
     .join('')}</svg>`
 );

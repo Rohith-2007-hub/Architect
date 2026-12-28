@@ -28,7 +28,7 @@ export const PAGES = Object.freeze({
   '/studio': { studio: true, access: 'member', title: 'Design studio' },
 });
 
-const MARK = `<svg class="mark" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#1f5bb5"/><path d="M7 25V13.5L16 7l9 6.5V25z" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/><path d="M16 16h9v9h-9z" fill="#ffb938"/><path d="M7 16h18M16 16v9" stroke="#fff" stroke-width="2.4"/></svg>`;
+const MARK = `<svg class="mark" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#7b5b45"/><path d="M7 25V13.5L16 7l9 6.5V25z" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/><path d="M16 16h9v9h-9z" fill="#d2b496"/><path d="M7 16h18M16 16v9" stroke="#fff" stroke-width="2.4"/></svg>`;
 const logo = (href) => `<a class="logo" href="${href}">${MARK}<span>${BRAND}</span></a>`;
 
 const link = (href, text, here) => `<a href="${href}"${href === here ? ' aria-current="page"' : ''}>${text}</a>`;
@@ -69,7 +69,7 @@ function shell({ title, layout, file, script, top, body, foot = '' }) {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="${layout === 'app' ? '#eef3f9' : '#0c2347'}">
+<meta name="theme-color" content="${layout === 'app' ? '#f1f0ee' : '#2d2926'}">
 <meta name="description" content="Enter your plot size, get Vastu-friendly house plans in seconds, and walk through the finished home in 3D.">
 <title>${esc(title)} | ${BRAND}</title>
 <link rel="preload" href="/assets/site/fonts/Inter.woff2" as="font" type="font/woff2" crossorigin>
