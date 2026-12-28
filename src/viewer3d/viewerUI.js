@@ -1,12 +1,13 @@
 /**
- * ViewerUI — clean, adaptive, mobile + laptop Blender-powered 3D House Viewer.
+ * ViewerUI — clean, adaptive 3D house viewer for phones, tablets and computers.
  *
  * Pipeline:
- *   Existing 2D Floor Plan → adaptFloorPlanTo3D → Backend Blender 5.x Generator
- *   → house.glb + floors/*.glb + rooms/*.glb + preview.png + manifest.json
- *   → Three.js GLTFLoader Interactive Viewer
+ *   Existing 2D Floor Plan → adaptFloorPlanTo3D
+ *   → made by the server with Blender (house.glb, rooms/*.glb, preview.png, manifest.json),
+ *     or, where it has no Blender, by this browser from the same rules (webhouse/)
+ *   → interactive viewer
  *
- * There is NO legacy procedural box-house fallback.
+ * Visitors never need anything but a browser.
  */
 
 import * as THREE from '../vendor/three/three.module.js';
@@ -18,6 +19,7 @@ import { GltfHouseLoader, buildingBoxFor, disposeGltfTree } from './gltfHouseLoa
 import { CameraController } from './cameraController.js';
 import { FloorVisibilityController } from './floorVisibilityController.js';
 import { RoomExplorer } from './roomExplorer.js';
+import { RoomReflections, setBakedLevels } from './bakedLight.js';
 import { WalkthroughController } from './walkthroughController.js';
 import { ConstructionShow } from './construction/constructionShow.js';
 import { ConstructionPanel } from './construction/constructionPanel.js';
@@ -107,6 +109,27 @@ function createPlotDimension(lengthM, label, labelAt = 0.5) {
   return holder;
 }
 
+/** Light settings for a house whose soft light was computed in Blender. */
+const LOOKS = {
+  day: {
+    sun: 2.7, sunColor: 0xfff0d8, hemi: 0.66, day: 1, dayTint: [1, 1, 1], lamps: 0.45, dusk: 0,
+    fog: 0xdfe8ec, roomBackground: 0xeef3f8, exposure: { house: 0.98, room: 1.05, walkthrough: 1.15 },
+  },
+  evening: {
+    sun: 0.42, sunColor: 0xd2cfe0, hemi: 0.2, day: 0.13, dayTint: [0.86, 0.93, 1.16], lamps: 1.35, dusk: 1,
+    outside: 0.34, outsideTint: [0.95, 0.96, 1.12], // blue hour: the sky still lights the street when the rooms already need lamps
+    fog: 0x3d4a66, roomBackground: 0x232b3b, exposure: { house: 2.1, room: 1.45, walkthrough: 1.45 },
+  },
+};
+
+/** Picture quality the person can choose; `still` is used once nothing moves. */
+const QUALITY = {
+  fast: { ratio: 1, still: 1, shadow: 1024, reflections: 0 },
+  balanced: { ratio: 1.75, still: 2, shadow: 2048, reflections: 128 },
+  best: { ratio: 2, still: 2, supersample: 1.35, shadow: 4096, reflections: 256 },
+};
+let chosenQuality = null; // kept until the page is reloaded; the app stores nothing in the browser
+
 export class Viewer3DModal {
   constructor() {
     this.el = null;
@@ -132,6 +155,10 @@ export class Viewer3DModal {
     this._contextLost = false;
     this._envRT = null;
     this._sunLight = null;
+    this._hemi = null;
+    this._extraLights = [];
+    this._reflections = null;
+    this.timeOfDay = 'day';
     this._roomLoadSeq = 0;
     this._raycaster = new THREE.Raycaster();
     this._ndc = new THREE.Vector2();
@@ -172,6 +199,7 @@ export class Viewer3DModal {
       this._contextLost = false;
       if (!this.isOpen || !this.renderer || this._disposed) return;
       this._rebuildEnvironment();
+      this._applyLook(); // captured reflections were lost with the context
       this._hideStatus();
       this._startLoop();
     };
@@ -265,6 +293,21 @@ export class Viewer3DModal {
               <label class="v3d-toggle"><input id="v3dChkRoof" type="checkbox" checked /><span>Roof</span></label>
               <label class="v3d-toggle"><input id="v3dChkFurn" type="checkbox" checked /><span>Furniture</span></label>
               <label id="v3dExplodeWrap" class="v3d-toggle"><input id="v3dChkExplode" type="checkbox" /><span>Lift floors apart</span></label>
+            </div>
+          </div>
+          <div id="v3dTimeSection">
+            <h4 class="v3d-section-title">Time of day</h4>
+            <div class="v3d-choice" role="group" aria-label="Time of day">
+              <button class="v3d-btn" data-time="day" type="button">Day</button>
+              <button class="v3d-btn" data-time="evening" type="button">Evening</button>
+            </div>
+          </div>
+          <div>
+            <h4 class="v3d-section-title">Picture quality</h4>
+            <div class="v3d-choice" role="group" aria-label="Picture quality">
+              <button class="v3d-btn" data-quality="fast" type="button">Fast</button>
+              <button class="v3d-btn" data-quality="balanced" type="button">Balanced</button>
+              <button class="v3d-btn" data-quality="best" type="button">Best</button>
             </div>
           </div>
           <div>
@@ -431,6 +474,19 @@ export class Viewer3DModal {
       this.floorVis?.setExploded(e.target.checked);
     });
 
+    for (const btn of this.el.querySelectorAll('[data-time]')) {
+      btn.addEventListener('click', () => {
+        this.timeOfDay = btn.dataset.time;
+        this._applyLook();
+      });
+    }
+    for (const btn of this.el.querySelectorAll('[data-quality]')) {
+      btn.addEventListener('click', () => {
+        chosenQuality = btn.dataset.quality;
+        this._applyQuality(btn.dataset.quality);
+      });
+    }
+
     q('#v3dZoomIn').addEventListener('click', () => this.camCtrl?.zoomBy(0.8));
     q('#v3dZoomOut').addEventListener('click', () => this.camCtrl?.zoomBy(1.25));
 
@@ -559,15 +615,17 @@ export class Viewer3DModal {
         this._showStatus('Opening your house in 3D…', '', { showClose: true, loading: true });
       }
 
-      const job = await generateBlenderModel(this.sceneData, {
-        signal,
-        onProgress: ({ stage, status }) => {
-          if (!signal.aborted) show?.setServerStage(stage, status);
-        },
+      const { manifest, webHouse } = await this._makeHouse(signal, ({ stage, status }) => {
+        if (!signal.aborted) show?.setServerStage(stage, status);
       });
-      if (signal.aborted || !this.isOpen) return;
+      if (signal.aborted || !this.isOpen) {
+        webHouse?.dispose();
+        return;
+      }
 
-      this.manifest = job.manifest;
+      this.manifest = manifest;
+      this._webHouse = webHouse;
+      this.gltfLoader.webHouse = webHouse;
       const build = await this.gltfLoader.loadCompleteHouse(this.manifest, this.sceneData);
       if (signal.aborted || !this.isOpen || this._disposed) {
         disposeGltfTree(build.root);
@@ -575,6 +633,7 @@ export class Viewer3DModal {
       }
       this.houseBuild = build;
       this._addPlotDimensions();
+      this._setBakedLevels(); // the reveal must not start with the last house's evening light
       build.root.visible = !show;
       this.houseScene.add(build.root);
       if (show) {
@@ -586,6 +645,8 @@ export class Viewer3DModal {
       const { handover } = this;
       this._stopConstruction();
       this._bindControllersAfterLoad();
+      this._applyLook();
+      this._applyQuality(this._qualityName());
       this._populateFloorAndRoomControls();
       this.el.querySelector('#v3dPreviewBtn').hidden = !this.manifest.previewUrl;
       this._switchMode('house', { instant: handover !== 'glide', keepView: handover === 'keep' });
@@ -593,14 +654,27 @@ export class Viewer3DModal {
       this._startLoop();
     } catch (err) {
       if (err?.name === 'AbortError' || signal.aborted) return;
-      console.error('Blender 3D viewer error:', err);
+      console.error('3D viewer error:', err);
       this._disposeThree();
       this._showStatus(
         'The 3D house could not be built',
-        String(err?.message || 'The 3D service is not running. Your floor plan is safe; try again in a minute.'),
+        'Please check your internet connection and try again. Your floor plan is safe.',
         { showClose: true, retry: true }
       );
     }
+  }
+
+  /** The server makes the house when it can; otherwise this phone or computer does it by itself. */
+  async _makeHouse(signal, onProgress) {
+    try {
+      const { manifest } = await generateBlenderModel(this.sceneData, { signal, projectId: this.projectId, onProgress });
+      return { manifest, webHouse: null };
+    } catch (err) {
+      if (err?.name === 'AbortError' || signal.aborted) throw err;
+    }
+    const { WebHouse } = await import('./webhouse/webHouse.js');
+    const webHouse = await WebHouse.build(this.sceneData, { signal, mobile: this._isMobile, onProgress });
+    return { manifest: webHouse.manifest, webHouse };
   }
 
   /** Play the construction of this exact plan while the real house is being generated. */
@@ -661,7 +735,104 @@ export class Viewer3DModal {
     this.camCtrl.controls.enabled = true;
   }
 
-  _rebuildEnvironment() {
+  _qualityName() {
+    return QUALITY[chosenQuality] ? chosenQuality : this._isMobile ? 'fast' : 'balanced';
+  }
+
+  /** Sharpness, shadow detail and room reflections. The model itself never changes. */
+  _applyQuality(name) {
+    if (!this.renderer) return;
+    const cfg = QUALITY[name];
+    const dpr = (window.devicePixelRatio || 1) * (cfg.supersample || 1);
+    Object.assign(this._quality, { ratio: Math.min(dpr, cfg.ratio), full: Math.min(dpr, cfg.still), ema: 16, frames: 0 });
+    if (this._isMobile) this._quality.ratio = Math.min(this._quality.ratio, 1.5);
+    this.renderer.setPixelRatio(this._quality.ratio);
+    const { shadow } = this._sunLight;
+    if (shadow.mapSize.x !== cfg.shadow) {
+      shadow.mapSize.set(cfg.shadow, cfg.shadow);
+      shadow.map?.dispose();
+      shadow.map = null;
+    }
+    this._reflections?.dispose(this.houseScene);
+    this._reflections = cfg.reflections && this.gltfLoader?.baked ? new RoomReflections(this.renderer, { size: cfg.reflections }) : null;
+    if (this._reflections) this._reflections.sky = this._envRT?.texture;
+    else if (this.houseScene && this._envRT) this.houseScene.environment = this._envRT.texture;
+    if (this.gltfLoader?.baked) this.roomExplorer?.setLook(LOOKS[this.timeOfDay], this._reflections, this.mode === 'room');
+    for (const b of this.el.querySelectorAll('[data-quality]')) b.classList.toggle('active', b.dataset.quality === name);
+    this._sharpShown = false;
+    this._requestShadows();
+    this._wake();
+  }
+
+  /** Day or evening. Only houses with baked light can switch; older ones keep their fixed daylight. */
+  _applyLook() {
+    const baked = Boolean(this.gltfLoader?.baked);
+    this.el.querySelector('#v3dTimeSection').hidden = !baked;
+    for (const b of this.el.querySelectorAll('[data-time]')) b.classList.toggle('active', b.dataset.time === this.timeOfDay);
+    if (!baked || !this.houseScene) return;
+    const look = LOOKS[this.timeOfDay];
+    this._sunLight.intensity = look.sun;
+    this._sunLight.color.set(look.sunColor);
+    this._hemi.intensity = look.hemi;
+    for (const l of this._extraLights) l.visible = false; // their work is in the baked light now
+    this.houseScene.fog.color.set(look.fog);
+    this.houseScene.background?.dispose?.();
+    this.houseScene.background = createSkyTexture(look.dusk);
+    this._reflections?.clear(this.houseScene);
+    this._rebuildEnvironment(look.dusk);
+    this.houseScene.environmentIntensity = 1;
+    if (this._reflections) this._reflections.sky = this._envRT.texture;
+    this.roomExplorer?.setEnvironment(this._envRT.texture, 1);
+    this.roomExplorer?.setLook(look, this._reflections, this.mode === 'room');
+    this._setExposure();
+    if (this.mode === 'gallery') this._renderGallery();
+    this._requestShadows();
+    this._wake();
+  }
+
+  /** How strong the stored daylight and lamps are for this time of day, outdoors or indoors. */
+  _setBakedLevels() {
+    const look = LOOKS[this.timeOfDay];
+    const outside = this.mode === 'house';
+    setBakedLevels((outside && look.outside) || look.day, look.lamps, (outside && look.outsideTint) || look.dayTint);
+  }
+
+  _setExposure() {
+    if (!this.renderer) return;
+    if (this.gltfLoader?.baked && !this.show) {
+      const look = LOOKS[this.timeOfDay];
+      this.renderer.toneMappingExposure = look.exposure[this.mode] ?? look.exposure.room;
+      this._setBakedLevels();
+    } else {
+      // Eyes adapt indoors: lift the exposure a little for the walkthrough.
+      this.renderer.toneMappingExposure = this.mode === 'walkthrough' ? 1.18 : 0.98;
+    }
+  }
+
+  /** Reflections follow the visitor from room to room. */
+  _trackReflections() {
+    if (!this._reflections) return;
+    const p = this.camCtrl.persp.position;
+    let found = null;
+    for (const fl of this.sceneData.floors) {
+      if (p.y < fl.baseElevM || p.y > fl.baseElevM + fl.clearWallHeightM) continue;
+      for (const rm of fl.rooms) {
+        if (rm.type === 'open_terrace') continue;
+        const i = rm.parts.findIndex(({ bounds: b }) => p.x > b.minXM && p.x < b.maxXM && p.z > b.minZM && p.z < b.maxZM);
+        if (i < 0) continue;
+        const b = rm.parts[i].bounds;
+        found = {
+          id: `${rm.id}:${i}`,
+          min: { x: b.minXM, y: fl.baseElevM, z: b.minZM },
+          max: { x: b.maxXM, y: fl.baseElevM + fl.clearWallHeightM, z: b.maxZM },
+        };
+      }
+    }
+    this._reflections.enter(this.houseScene, found);
+    this._reflections.step(this.houseScene);
+  }
+
+  _rebuildEnvironment(dusk = this.gltfLoader?.baked ? LOOKS[this.timeOfDay].dusk : 0) {
     if (!this.renderer || !this.houseScene) return;
     if (this._envRT) {
       this._envRT.dispose();
@@ -673,6 +844,7 @@ export class Viewer3DModal {
       side: THREE.BackSide,
       depthWrite: false,
       toneMapped: false,
+      uniforms: { uDusk: { value: dusk } },
       vertexShader: `
         varying vec3 vWorldDir;
         void main() {
@@ -683,6 +855,7 @@ export class Viewer3DModal {
       `,
       fragmentShader: `
         varying vec3 vWorldDir;
+        uniform float uDusk;
         void main() {
           float h = clamp(vWorldDir.y, -1.0, 1.0);
           vec3 ground = vec3(0.50, 0.50, 0.42);
@@ -695,7 +868,9 @@ export class Viewer3DModal {
           vec3 sunDir = normalize(vec3(0.56, 0.70, 0.44));
           float sunDot = max(dot(normalize(vWorldDir), sunDir), 0.0);
           col += vec3(1.0, 0.96, 0.88) * (pow(sunDot, 48.0) * 1.15 + pow(sunDot, 8.0) * 0.18);
-          gl_FragColor = vec4(col, 1.0);
+          vec3 duskCol = mix(vec3(0.20, 0.13, 0.12), vec3(0.018, 0.035, 0.085), smoothstep(-0.02, 0.5, h));
+          if (h < 0.0) duskCol = mix(vec3(0.10, 0.07, 0.07), vec3(0.02, 0.02, 0.025), smoothstep(0.0, -0.4, h));
+          gl_FragColor = vec4(mix(col, duskCol, uDusk), 1.0);
         }
       `,
     });
@@ -795,6 +970,7 @@ export class Viewer3DModal {
     // Balanced daylight rig illuminating PBR textures & crisp acne-free shadows
     const hemi = new THREE.HemisphereLight(0xfaf6ee, 0xc4b8a4, 0.66);
     this.houseScene.add(hemi);
+    this._hemi = hemi;
 
     const sun = new THREE.DirectionalLight(0xfff0d8, 2.7);
     sun.position.set(22, 30, 20);
@@ -822,6 +998,7 @@ export class Viewer3DModal {
     const interiorWarm = new THREE.PointLight(0xffdfb0, 0.25, 28, 1.25);
     interiorWarm.position.set(obCenter.cxM, this.sceneData.envelope.plinthHeightM + 2.5, obCenter.czM);
     this.houseScene.add(interiorWarm);
+    this._extraLights = [fill, interiorWarm];
 
     this._canvasEl = this.renderer.domElement;
     this._canvasEl.addEventListener('pointerdown', this._onCanvasPointerDown);
@@ -939,6 +1116,7 @@ export class Viewer3DModal {
     gal.querySelector('#v3dGalBackHouse').addEventListener('click', () => this._switchMode('house'));
 
     const thumbQueue = [];
+    const seq = (this._gallerySeq = (this._gallerySeq || 0) + 1);
     for (const fg of this.roomExplorer.getRoomListByFloor()) {
       const sec = document.createElement('section');
       sec.className = 'v3d-gallery-floor';
@@ -969,7 +1147,7 @@ export class Viewer3DModal {
     const activeRenderer = this.renderer;
     (async () => {
       for (const item of thumbQueue) {
-        if (this.mode !== 'gallery' || this.roomExplorer !== activeExplorer || !activeRenderer || this._disposed || this._contextLost) return;
+        if (seq !== this._gallerySeq || this.mode !== 'gallery' || this.roomExplorer !== activeExplorer || !activeRenderer || this._disposed || this._contextLost) return;
         try {
           const url = await activeExplorer.getThumbnail(item.roomId, activeRenderer);
           if (item.el) {
@@ -1136,8 +1314,8 @@ export class Viewer3DModal {
     }
     this.mode = nextMode;
     if (this._plotDims) this._plotDims.visible = nextMode === 'house';
-    // Eyes adapt indoors: lift the exposure a little for the walkthrough.
-    if (this.renderer) this.renderer.toneMappingExposure = nextMode === 'walkthrough' ? 1.18 : 0.98;
+    this._setExposure();
+    if (nextMode !== 'walkthrough') this._reflections?.leave(this.houseScene);
 
     const q = (id) => this.el.querySelector(id);
     q('#v3dModeHouse').classList.toggle('active', nextMode === 'house');
@@ -1381,6 +1559,7 @@ export class Viewer3DModal {
           lastWalkLabel = wLbl;
           walkFloorEl.textContent = wLbl;
         }
+        this._trackReflections();
         this.renderer.render(this.houseScene, this.camCtrl.persp);
       } else if (this.mode === 'room' && this.roomExplorer) {
         this.camCtrl?.update();
@@ -1436,13 +1615,19 @@ export class Viewer3DModal {
       this.houseScene.clear();
       this.houseScene = null;
     }
+    this._reflections?.dispose(null);
+    this._reflections = null;
     this._sunLight = null;
+    this._hemi = null;
+    this._extraLights = [];
     if (this._envRT) {
       this._envRT.dispose();
       this._envRT = null;
     }
     this.houseBuild = null;
     this.gltfLoader = null;
+    this._webHouse?.dispose();
+    this._webHouse = null;
     if (this.renderer) {
       this.renderer.dispose();
       this.renderer.domElement?.remove();
@@ -1460,6 +1645,7 @@ export class Viewer3DModal {
     this.manifest = null;
     this.sceneData = null;
     this.candidate = null;
+    this.timeOfDay = 'day';
     if (this.el) {
       this.el.querySelector('#v3dFloorBtns').innerHTML = '';
       this.el.querySelector('#v3dSidebarRooms').innerHTML = '';

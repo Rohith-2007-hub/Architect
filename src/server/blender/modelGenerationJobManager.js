@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process';
 import { BlenderExecutableManager } from './blenderExecutableManager.js';
 import { validateSceneInputForBlender, validateExportedBundle } from './modelValidationService.js';
 
-export const MODEL_CACHE_VERSION = 'b53_v16';
+export const MODEL_CACHE_VERSION = 'b53_v27';
 
 const HASH_RE = /^[a-f0-9]{16,64}$/;
 const ALLOWED_REL_EXT = new Set(['.glb', '.json', '.png']);
@@ -129,7 +129,7 @@ export class ModelGenerationJobManager {
     this.modelsRoot = path.join(this.rootDir, 'generated-houses');
     this.blenderScript = path.join(this.rootDir, 'blender', 'generate_house.py');
     this.texturesDir = path.join(this.rootDir, 'assets', 'textures');
-    this.timeoutMs = Math.max(30000, Number(env.BLENDER_TIMEOUT_MS) || 180000);
+    this.timeoutMs = Math.max(30000, Number(env.BLENDER_TIMEOUT_MS) || 300000);
     this.maxConcurrent = Math.max(1, Number(env.BLENDER_MAX_CONCURRENT) || 1);
     this.renderPreview = String(env.BLENDER_PREVIEW_RENDER ?? 'true').toLowerCase() !== 'false';
     this.maxCachedModels = Math.max(5, Number(maxCachedModels) || MAX_CACHED_MODELS);
@@ -321,7 +321,7 @@ export class ModelGenerationJobManager {
       return {
         ok: false,
         status: 'unavailable',
-        error: sanitizePublicErrorMessage(info.error, 'Blender is not available on this server.'),
+        error: 'This server does not make 3D files. The house is built in the browser instead.',
       };
     }
 

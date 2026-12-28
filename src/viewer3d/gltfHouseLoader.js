@@ -1,14 +1,15 @@
 /**
- * GltfHouseLoader — loads Blender-exported architectural GLB models (`house.glb`
- * and standalone `rooms/*.glb`) via Three.js `GLTFLoader` and binds interactive
- * handles strictly from the Blender scene hierarchy & `manifest.json`.
+ * GltfHouseLoader — opens the finished house and its single rooms, and binds doors, windows,
+ * fans and floors from the named parts and the manifest.
  *
- * The browser renders the EXACT Blender-generated geometry, PBR textures, and
- * furniture — it never constructs procedural replacement boxes.
+ * The house comes either as files from the server (`house.glb`, `rooms/*.glb`, made with Blender)
+ * or, where the server cannot make them, from webhouse/webHouse.js, which builds the same parts
+ * in this browser from the same rules.
  */
 
 import * as THREE from '../vendor/three/three.module.js';
 import { GLTFLoader } from '../vendor/three/loaders/GLTFLoader.js';
+import { applyBakedLight } from './bakedLight.js';
 
 // `nc_` marks merged receive-only meshes from blender/scene_optimizer.py.
 const NO_SHADOW_CASTER_RE = /^(nc_.*|ground_outside|plot_lawn|road_asphalt|road_dash_\d+|parking_paving|pedestrian_path|.*apron.*|tile_f\d+_.*|rm_tile_.*|slab_f0_.*|rm_sub_.*|ceil_f\d+_.*|rm_ceil_.*)$/i;
@@ -203,6 +204,7 @@ export function disposeGltfTree(root) {
 
   for (const g of geometries) g.dispose();
   for (const t of textures) {
+    if (t.userData?.shared) continue; // still used by other rooms; webHouse.js lets go of these
     if (t.source?.data && typeof t.source.data.close === 'function') {
       try { t.source.data.close(); } catch { /* ignore */ }
     }
@@ -212,8 +214,10 @@ export function disposeGltfTree(root) {
 }
 
 export class GltfHouseLoader {
-  constructor(renderer = null) {
+  constructor(renderer = null, webHouse = null) {
+    this.webHouse = webHouse;
     this.loader = new GLTFLoader();
+    this.baked = false; // older models carry no light of their own
     this.maxAnisotropy = renderer ? Math.min(16, renderer.capabilities.getMaxAnisotropy?.() || 4) : 4;
   }
 
@@ -224,10 +228,11 @@ export class GltfHouseLoader {
   }
 
   async loadCompleteHouse(manifest, sceneData) {
-    const gltf = await this._loadAsync(manifest.houseUrl);
-    const root = gltf.scene;
+    const root = this.webHouse ? this.webHouse.root : (await this._loadAsync(manifest.houseUrl)).scene;
     root.name = 'blender_house_root';
     configurePbrSubtree(root, { castShadow: true, receiveShadow: true, maxAnisotropy: this.maxAnisotropy });
+    this.baked = manifest.lighting === 'baked-v1';
+    if (this.baked) applyBakedLight(root);
 
     const floorHandles = [];
     for (const fl of manifest.floors || []) {
@@ -268,11 +273,19 @@ export class GltfHouseLoader {
     };
   }
 
-  async loadRoomModel(roomMeta) {
-    const gltf = await this._loadAsync(roomMeta.url);
-    const root = gltf.scene;
+  async loadRoomModel(meta) {
+    let roomMeta = meta;
+    let root;
+    if (this.webHouse) {
+      const made = await this.webHouse.room(meta.id);
+      root = made.root;
+      roomMeta = { ...meta, ...made.info };
+    } else {
+      root = (await this._loadAsync(meta.url)).scene;
+    }
     root.name = `blender_room_${roomMeta.id}`;
     configurePbrSubtree(root, { castShadow: true, receiveShadow: true, maxAnisotropy: this.maxAnisotropy });
+    if (this.baked) applyBakedLight(root);
 
     const ceilingGroup = root.getObjectByName('room_ceiling') || new THREE.Group();
     const furnitureGroup = root.getObjectByName('room_furniture') || new THREE.Group();

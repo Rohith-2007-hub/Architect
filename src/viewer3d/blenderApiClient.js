@@ -1,9 +1,8 @@
 /**
- * BlenderApiClient — communicates with the backend Blender generation service
- * (`/api/3d/status`, `/api/3d/generate`, `/api/3d/jobs/:jobId`) to build and
- * fetch exact Blender-generated architectural GLB models & preview renders.
+ * Asks the server to make the 3D house (`/api/3d/generate`, `/api/3d/jobs/:jobId`) and waits for it.
  *
- * The browser never invokes Blender or accesses local filesystem paths directly.
+ * Not every server can: Blender may not be there, or may be busy. That is never the visitor's
+ * problem — viewerUI.js then builds the house in the browser (webhouse/webHouse.js).
  */
 
 export async function checkBlenderStatus(signal) {
@@ -47,14 +46,14 @@ function delayWithSignal(ms, signal) {
  * Request Blender generation of the given validated `sceneData` (reusing cached
  * GLB bundles automatically on the server) and poll live progress until ready.
  */
-export async function generateBlenderModel(sceneData, { onProgress, signal, pollMs = 550 } = {}) {
+export async function generateBlenderModel(sceneData, { onProgress, signal, pollMs = 550, projectId = null, patienceMs = 120000 } = {}) {
   onProgress?.({ stage: 'preparing', status: 'running' });
 
   const payload = serializeSceneDataForTransport(sceneData);
   const submitRes = await fetch('/api/3d/generate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ sceneData: payload }),
+    body: JSON.stringify({ sceneData: payload, ...(projectId ? { projectId } : {}) }),
     signal,
   });
 
@@ -66,7 +65,7 @@ export async function generateBlenderModel(sceneData, { onProgress, signal, poll
   }
 
   if (!submitRes.ok || !job?.ok) {
-    const err = new Error(job?.error || `3D generation service unavailable (HTTP ${submitRes.status}).`);
+    const err = new Error(job?.error || job?.message || `3D generation service unavailable (HTTP ${submitRes.status}).`);
     err.status = job?.status || 'failed';
     throw err;
   }
@@ -85,8 +84,10 @@ export async function generateBlenderModel(sceneData, { onProgress, signal, poll
     throw new Error('3D generation job did not return a job identifier.');
   }
 
+  const giveUpAt = Date.now() + patienceMs;
   while (true) {
     await delayWithSignal(pollMs, signal);
+    if (Date.now() > giveUpAt) throw new Error('The server is taking too long to make the 3D house.');
     const pollRes = await fetch(`/api/3d/jobs/${encodeURIComponent(jobId)}`, {
       method: 'GET',
       headers: { Accept: 'application/json' },
