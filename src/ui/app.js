@@ -18,6 +18,7 @@ import { Viewer3DModal } from '../viewer3d/viewerUI.js';
 import { downloadFloorImagePng, downloadMultiFloorPdf } from './exportUtils.js';
 import { initAiAssistant } from './aiAssistant.js';
 import { initPlotBoard, readPlotFeet, segmentSelect, toUnitInput } from './plotBoard.js';
+import { initProjectSession } from './projectSession.js';
 
 const viewer3d = new Viewer3DModal();
 
@@ -31,6 +32,7 @@ const state = {
   activeAiPreferences: null,
   aiUndoStack: [],
   drawnInput: '',
+  drawnFrom: null,
   pickedRoom: null,
 };
 
@@ -369,7 +371,8 @@ function buildCompactPlanContext() {
 
 function runGeneration({ clearAiPrefs = false } = {}) {
   if (clearAiPrefs) state.activeAiPreferences = null;
-  const res = generateFloorPlans(readRawInput());
+  state.drawnFrom = readRawInput();
+  const res = generateFloorPlans(state.drawnFrom);
   state.drawnInput = inputKey();
   state.lastResult = res;
   state.selectedCandidateIdx = 0;
@@ -500,6 +503,7 @@ function renderAll() {
       state.planVersion += 1;
       renderAll();
       aiAssistant?.notifyContextUpdated(state.planVersion);
+      project.viewChanged();
     });
     els.candidateTabs.appendChild(b);
   });
@@ -514,6 +518,7 @@ function renderAll() {
     b.addEventListener('click', () => {
       state.selectedFloorIdx = idx;
       renderAll();
+      project.viewChanged();
     });
     els.floorTabs.appendChild(b);
   });
@@ -782,6 +787,7 @@ els.buildingType.addEventListener('change', () => {
 els.form.addEventListener('submit', (e) => {
   e.preventDefault();
   runGeneration({ clearAiPrefs: true });
+  project.planDrawn(drawnPlan());
   setView('plan');
 });
 // Registered after the handlers above, so the bedroom list is already up to date here.
@@ -829,10 +835,12 @@ window.addEventListener('resize', () => {
 });
 els.btnDownloadImage.addEventListener('click', downloadImage);
 els.btnDownloadPdf.addEventListener('click', downloadPdf);
-els.btnView3d.addEventListener('click', () => {
+els.btnView3d.addEventListener('click', async () => {
   const cand = state.lastResult?.candidates?.[state.selectedCandidateIdx] || state.lastResult?.candidates?.[0];
   if (cand && state.lastResult?.feasible) {
-    viewer3d.open(cand, els.unit.value);
+    els.btnView3d.disabled = true;
+    await openIn3d(cand);
+    els.btnView3d.disabled = false;
   }
 });
 
@@ -851,13 +859,15 @@ function applyUpdatedPlanFromAi(result, updatedInput) {
   state.activeAiPreferences = updatedInput?.aiPreferences || null;
   syncFormFromInput(updatedInput);
   state.lastResult = result;
+  state.drawnFrom = readRawInput();
   state.selectedCandidateIdx = 0;
   state.selectedFloorIdx = 0;
   state.planVersion += 1;
   renderAll();
+  project.planDrawn(drawnPlan());
   if (viewer3d.isOpen) {
     const cand = result.candidates[0];
-    if (cand) viewer3d.open(cand, els.unit.value);
+    if (cand) openIn3d(cand);
   }
 }
 
@@ -867,13 +877,15 @@ function undoLastAiPlan() {
   state.activeAiPreferences = prev.aiPreferences || null;
   syncFormFromInput(prev.rawInput);
   state.lastResult = prev.result;
+  state.drawnFrom = readRawInput();
   state.selectedCandidateIdx = prev.selectedCandidateIdx ?? 0;
   state.selectedFloorIdx = prev.selectedFloorIdx ?? 0;
   state.planVersion += 1;
   renderAll();
+  project.planDrawn(drawnPlan());
   if (viewer3d.isOpen) {
     const cand = prev.result?.candidates?.[state.selectedCandidateIdx];
-    if (cand) viewer3d.open(cand, els.unit.value);
+    if (cand) openIn3d(cand);
   }
   return true;
 }
@@ -896,7 +908,46 @@ const aiAssistant = initAiAssistant({
   undoLastPlan: undoLastAiPlan,
 });
 
+/** The plan is saved first, so that the house is noted against the right version of the project. */
+async function openIn3d(cand) {
+  const plan = state.lastResult;
+  const wasOpen = viewer3d.isOpen;
+  viewer3d.projectId = await project.projectForModel(drawnPlan()).catch(() => null);
+  // Not if another plan was drawn, or the 3D view was closed, while it was being saved.
+  if (state.lastResult === plan && viewer3d.isOpen === wasOpen) viewer3d.open(cand, els.unit.value);
+}
+
+const drawnPlan = () => ({ input: state.drawnFrom, result: state.lastResult });
+
+/** Put a saved plan back exactly as it was drawn, without drawing it again. */
+function restorePlan(plan) {
+  state.activeAiPreferences = plan.input.aiPreferences || null;
+  syncFormFromInput(plan.input);
+  state.drawnFrom = plan.input;
+  state.lastResult = plan.result;
+  state.selectedCandidateIdx = Math.min(plan.option || 0, plan.result.candidates.length - 1);
+  state.selectedFloorIdx = Math.min(plan.floor || 0, plan.result.candidates[state.selectedCandidateIdx].floors.length - 1);
+  state.pickedRoom = null;
+  state.aiUndoStack = [];
+  state.planVersion += 1;
+  renderAll();
+  aiAssistant.notifyContextUpdated(state.planVersion);
+}
+
+const project = initProjectSession({
+  getView: () => ({ option: state.selectedCandidateIdx, floor: state.selectedFloorIdx }),
+  restore: restorePlan,
+});
+
 populateBhkDropdown(els.floors.value);
 refreshControls();
 plotBoard.render();
-runGeneration({ clearAiPrefs: true });
+els.workspace.inert = true; // nothing can be drawn over a project that is still opening
+const saved = await project.start();
+els.workspace.inert = false;
+if (saved) {
+  restorePlan(saved);
+  setView('plan');
+} else {
+  runGeneration({ clearAiPrefs: true });
+}

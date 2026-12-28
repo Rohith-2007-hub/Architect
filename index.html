@@ -3,20 +3,26 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#1d4a40" />
-  <title>Vastu Floor Plan Studio</title>
+  <meta name="theme-color" content="#eef3f9" />
+  <title>Design studio | PlanMyHome</title>
+  <link rel="icon" href="assets/site/icon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="src/web/kit.css" />
   <link rel="stylesheet" href="src/viewer3d/viewer3d.css" />
 </head>
 <body>
   <header class="app-header">
-    <div class="brand">
-      <svg class="brand-mark" viewBox="0 0 30 30" width="30" height="30" aria-hidden="true">
-        <rect width="30" height="30" fill="#1d4a40"/>
-        <path d="M15 0h15v15H15z" fill="#f0b429"/>
-        <path d="M4.5 4.5h21v21h-21zM15 4.5v21M4.5 15h21" fill="none" stroke="#fff" stroke-width="2"/>
-      </svg>
-      <h1>Vastu Floor Plan Studio</h1>
+    <a class="brand" href="/" title="PlanMyHome home page">
+      <svg class="brand-mark" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#1f5bb5"/><path d="M7 25V13.5L16 7l9 6.5V25z" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/><path d="M16 16h9v9h-9z" fill="#ffb938"/><path d="M7 16h18M16 16v9" stroke="#fff" stroke-width="2.4"/></svg>
+      <h1>PlanMyHome</h1>
+    </a>
+    <a class="btn btn-quiet home-link" href="/"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg><span>Home</span></a>
+    <div id="projectBar" class="project-bar" hidden>
+      <a href="/projects">My projects</a>
+      <input id="projectName" type="text" maxlength="80" placeholder="Untitled project" aria-label="Project name" autocomplete="off" />
+      <span id="saveState" class="save-state" role="status"></span>
+      <button id="btnSaveAgain" class="btn btn-quiet" type="button" hidden>Save again</button>
+      <button id="btnVersions" class="btn btn-quiet" type="button" hidden>Earlier versions</button>
     </div>
     <button id="btnOpenAiAssistant" class="btn btn-quiet" type="button" aria-expanded="false" aria-controls="aiAssistantDrawer"><span>Ask<span class="wide-only"> the assistant</span></span></button>
   </header>

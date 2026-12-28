@@ -1,23 +1,15 @@
 /*
- * Vastu Floor Plan Studio
- * Green oxide flooring, lime wash and turmeric: the plot board is the one loud element,
- * everything around it stays plain.
+ * PlanMyHome design studio. Colours and type come from the website's theme; the drawing sits on
+ * its own sheet in the middle, with the questions and the room list as cards beside it.
  */
+@import url("src/web/theme.css");
+
 :root {
-  --oxide: #1d4a40;
-  --oxide-deep: #12332c;
-  --turmeric: #f0b429;
-  --limewash: #edf2ee;
-  --paper: #ffffff;
-  --ink: #16241f;
-  --muted: #52635c;
-  --line: #cfdbd4;
-  --kumkum: #a8243b;
-  --ok: #1f6b4a;
-  --warn: #8a5a00;
-  --warn-soft: #fdf1d3;
-  --err: var(--kumkum);
-  --err-soft: #fbeaed;
+  --ok: #17704a;
+  --warn: #8a5600;
+  --warn-soft: #fff1d6;
+  --err: var(--alert);
+  --err-soft: #fbe9e7;
 }
 
 * {
@@ -34,10 +26,9 @@ body {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--limewash);
+  background: var(--sheet);
   color: var(--ink);
-  /* Humanist faces made to sit beside Indian scripts; all ship with the device. */
-  font: 14px/1.45 "Nirmala UI", "Kohinoor Devanagari", "Noto Sans", Roboto, "Segoe UI", sans-serif;
+  font: 14px/1.45 var(--type);
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -54,7 +45,7 @@ button {
 }
 
 :focus-visible {
-  outline: 3px solid var(--turmeric);
+  outline: 3px solid var(--lamp);
   outline-offset: 2px;
 }
 
@@ -77,9 +68,9 @@ h2 {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 16px;
-  background: var(--paper);
-  border-bottom: 1px solid var(--line);
+  min-height: 66px;
+  padding: 10px 20px;
+  background: none;
 }
 
 .brand {
@@ -106,12 +97,13 @@ h2 {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 38px;
-  padding: 6px 14px;
+  min-height: 40px;
+  padding: 6px 17px;
   border: 1px solid transparent;
-  border-radius: 4px;
-  font-weight: 700;
+  border-radius: 999px;
+  font-weight: 620;
   white-space: nowrap;
+  transition: background 0.2s, border-color 0.2s;
 }
 
 .btn svg {
@@ -125,22 +117,22 @@ h2 {
 
 .btn-main,
 .btn-primary {
-  background: var(--oxide);
+  background: var(--blue);
   color: #fff;
 }
 
 .btn-main:hover,
 .btn-primary:hover {
-  background: var(--oxide-deep);
+  background: var(--deep);
 }
 
 .btn-3d {
-  background: var(--turmeric);
+  background: var(--lamp);
   color: var(--ink);
 }
 
 .btn-3d:hover:not(:disabled) {
-  background: #ffc53d;
+  background: #ffca66;
 }
 
 .btn-quiet,
@@ -151,16 +143,16 @@ h2 {
 
 .btn-quiet:hover,
 .btn-secondary:hover {
-  border-color: var(--oxide);
+  border-color: var(--blue);
 }
 
 /* A short choice shown as joined buttons */
 .segments {
   display: flex;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  overflow: hidden;
-  background: var(--paper);
+  gap: 3px;
+  padding: 3px;
+  border-radius: 14px;
+  background: var(--sheet);
 }
 
 .floor-tabs {
@@ -181,21 +173,18 @@ h2 {
   min-height: 34px;
   padding: 4px 10px;
   border: 0;
-  border-left: 1px solid var(--line);
+  border-radius: 11px;
   background: none;
   white-space: nowrap;
-}
-
-.segments button:first-child {
-  border-left: 0;
+  transition: background 0.2s;
 }
 
 .segments button:hover {
-  background: var(--limewash);
+  background: var(--paper);
 }
 
 .segments button[aria-pressed="true"] {
-  background: var(--oxide);
+  background: var(--blue);
   color: #fff;
   font-weight: 700;
 }
@@ -209,19 +198,23 @@ h2 {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 316px minmax(0, 1fr) 312px;
+  grid-template-columns: 308px minmax(0, 1fr) 334px;
+  gap: 14px;
+  padding: 0 14px 14px;
 }
 
 .plot-panel,
 .inspector {
   overflow-y: auto;
+  border-radius: 26px;
   background: var(--paper);
+  box-shadow: var(--soft);
   scrollbar-width: thin;
 }
 
 /* Questions about the plot and house */
 .plot-panel {
-  padding: 14px 16px 0;
+  padding: 20px 20px 0;
 }
 
 .ask {
@@ -266,8 +259,8 @@ h2 {
   width: 100%;
   min-height: 40px;
   padding: 4px 8px;
-  border: 1px solid #8fa39a;
-  border-radius: 4px;
+  border: 1px solid var(--edge);
+  border-radius: 13px;
   background: var(--paper);
 }
 
@@ -294,12 +287,7 @@ h2 {
 .segments label {
   position: relative;
   flex: 1;
-  border-left: 1px solid var(--line);
   cursor: pointer;
-}
-
-.segments label:first-child {
-  border-left: 0;
 }
 
 .segments label input {
@@ -314,31 +302,34 @@ h2 {
   display: grid;
   place-items: center;
   min-height: 34px;
+  border-radius: 11px;
+  transition: background 0.2s;
 }
 
 .segments label:hover span {
-  background: var(--limewash);
+  background: var(--paper);
 }
 
 .segments label input:checked + span {
-  background: var(--oxide);
+  background: var(--blue);
   color: #fff;
   font-weight: 700;
 }
 
 .segments label input:focus-visible + span {
-  outline: 3px solid var(--turmeric);
+  outline: 3px solid var(--lamp);
   outline-offset: -3px;
 }
 
 .plot-summary {
   display: grid;
-  grid-template-columns: 124px 1fr;
+  grid-template-columns: 104px 1fr;
   align-items: center;
-  gap: 14px;
-  margin: 0 -16px 13px;
-  padding: 8px 16px;
-  background: var(--oxide);
+  gap: 12px;
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: 20px;
+  background: linear-gradient(120deg, #0c2347, #1f5bb5);
   color: #fff;
 }
 
@@ -356,9 +347,9 @@ h2 {
   line-height: 1.3;
 }
 
-.pb-road { fill: #4d5a56; }
+.pb-road { fill: #0a1c39; }
 .pb-road-name { fill: #fff; font-size: 12px; text-anchor: middle; }
-.pb-plot { fill: #f7f3df; stroke: var(--turmeric); stroke-width: 2.5; }
+.pb-plot { fill: #e6effb; stroke: var(--lamp); stroke-width: 2.5; }
 .pb-plot.is-unknown { fill: none; stroke-dasharray: 5 4; }
 .pb-size { fill: var(--ink); font-size: 13px; font-weight: 700; text-anchor: middle; }
 
@@ -380,15 +371,15 @@ h2 {
   width: 19px;
   height: 19px;
   margin: 0;
-  accent-color: var(--oxide);
+  accent-color: var(--blue);
 }
 
 .draw-bar {
   position: sticky;
   bottom: 0;
-  margin: 0 -16px;
-  padding: 8px 16px 12px;
-  background: var(--paper);
+  margin: 0 -20px;
+  padding: 10px 20px 18px;
+  background: linear-gradient(transparent, var(--paper) 22%);
 }
 
 .draw-bar .btn {
@@ -399,6 +390,10 @@ h2 {
 
 /* Plan stage */
 .stage {
+  overflow: hidden;
+  border-radius: 26px;
+  background: var(--sky);
+  box-shadow: var(--soft);
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -428,7 +423,7 @@ h2 {
   padding: 8px 14px;
   border: 1px solid transparent;
   border-bottom: 0;
-  border-radius: 4px 4px 0 0;
+  border-radius: 16px 16px 0 0;
   background: none;
   white-space: nowrap;
 }
@@ -444,7 +439,6 @@ h2 {
 
 .option-tabs .tab-btn.active {
   background: var(--paper);
-  border-color: var(--line);
   font-weight: 700;
   position: relative;
 }
@@ -472,7 +466,6 @@ h2 {
   gap: 8px 18px;
   padding: 7px 16px;
   background: var(--paper);
-  border-top: 1px solid var(--line);
 }
 
 .layer-toggles {
@@ -493,7 +486,7 @@ h2 {
   width: 16px;
   height: 16px;
   margin: 0;
-  accent-color: var(--oxide);
+  accent-color: var(--blue);
 }
 
 .zoom-controls {
@@ -507,12 +500,12 @@ h2 {
   min-width: 34px;
   min-height: 32px;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 12px;
   background: var(--paper);
 }
 
 .icon-btn:hover {
-  border-color: var(--oxide);
+  border-color: var(--blue);
 }
 
 #zoomLabel {
@@ -537,7 +530,9 @@ h2 {
   overflow: auto;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-x pan-y pinch-zoom;
-  background: var(--paper);
+  background: var(--paper) linear-gradient(#eaf1fa 1px, transparent 1px) 0 0 / 26px 26px;
+  background-image: linear-gradient(#edf3fb 1px, transparent 1px), linear-gradient(90deg, #edf3fb 1px, transparent 1px);
+  background-size: 26px 26px;
 }
 
 .canvas-container {
@@ -554,19 +549,19 @@ h2 {
 }
 
 .room-hit:hover {
-  fill: var(--turmeric);
+  fill: var(--lamp);
   fill-opacity: 0.12;
 }
 
 .room-hit.is-picked {
-  fill: var(--turmeric);
+  fill: var(--lamp);
   fill-opacity: 0.34;
-  stroke: #b97f00;
+  stroke: #c17d00;
   stroke-width: 2;
 }
 
 .callout {
-  border-radius: 4px;
+  border-radius: 18px;
   padding: 12px 14px;
   margin: 12px;
   max-width: 640px;
@@ -596,8 +591,7 @@ h2 {
 
 /* Rooms and details */
 .inspector {
-  padding: 14px 16px 16px;
-  border-left: 1px solid var(--line);
+  padding: 20px;
 }
 
 .inspector h2 {
@@ -648,11 +642,11 @@ h2 {
 }
 
 .room-table tr[data-room]:hover {
-  background: var(--limewash);
+  background: var(--sheet);
 }
 
 .room-table tr[data-room].is-picked {
-  background: #fbe5ae;
+  background: #ffe7bd;
 }
 
 .facts {
@@ -706,14 +700,16 @@ h2 {
 }
 
 .bar {
-  height: 6px;
-  background: var(--limewash);
+  height: 7px;
+  border-radius: 99px;
+  background: var(--sheet);
+  overflow: hidden;
 }
 
 .bar > span {
   display: block;
   height: 100%;
-  background: var(--oxide);
+  background: var(--blue);
 }
 
 .deviation-list {
@@ -756,13 +752,12 @@ h2 {
   }
 
   .stage {
-    height: calc(100dvh - 55px);
+    height: calc(100dvh - 82px);
     min-height: 460px;
   }
 
   .inspector {
-    border-left: 0;
-    border-top: 1px solid var(--line);
+    grid-column: 2;
   }
 }
 
@@ -787,11 +782,13 @@ h2 {
 
   .workspace {
     display: block;
+    padding: 0;
     overflow: hidden;
   }
 
   .workspace > * {
     height: 100%;
+    border-radius: 24px 24px 0 0;
     overflow-y: auto;
   }
 
@@ -828,7 +825,7 @@ h2 {
   }
 
   .view-tabs button[aria-pressed="true"] {
-    border-top-color: var(--oxide);
+    border-top-color: var(--blue);
     color: var(--ink);
     font-weight: 700;
   }
@@ -947,14 +944,13 @@ h2 {
 
 .ai-drawer {
   position: fixed;
-  top: 62px;
+  top: 72px;
   right: 14px;
   bottom: 14px;
   width: min(420px, calc(100vw - 24px));
   background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  box-shadow: 0 12px 40px rgba(18, 51, 44, 0.28);
+  border-radius: 28px;
+  box-shadow: var(--lift);
   display: flex;
   flex-direction: column;
   z-index: 950;
@@ -971,7 +967,7 @@ h2 {
   justify-content: space-between;
   gap: 8px;
   padding: 11px 13px;
-  background: var(--oxide);
+  background: linear-gradient(120deg, #0c2347, #1f5bb5);
   color: #ffffff;
 }
 
@@ -1003,11 +999,19 @@ h2 {
 .ai-ctx-badge {
   margin: 2px 0 0;
   font-size: 12px;
-  color: #c9dbd3;
+  color: #d3e1f5;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 205px;
+}
+
+/* Long plot details shorten instead of running under the buttons. */
+.ai-title-wrap > div:last-child {
+  min-width: 0;
+}
+
+.ai-header-controls {
+  flex-shrink: 0;
 }
 
 .ai-header-controls {
@@ -1033,8 +1037,8 @@ h2 {
 }
 
 .ai-mini-btn.ai-mini-primary {
-  background: var(--oxide);
-  border-color: var(--oxide);
+  background: var(--blue);
+  border-color: var(--blue);
 }
 
 .ai-close-btn {
@@ -1048,7 +1052,7 @@ h2 {
 
 .ai-admin-panel {
   padding: 9px 12px;
-  background: var(--limewash);
+  background: var(--sheet);
   border-bottom: 1px solid var(--line);
 }
 
@@ -1077,7 +1081,7 @@ h2 {
   padding: 8px 11px;
   overflow-x: auto;
   border-bottom: 1px solid var(--line);
-  background: var(--limewash);
+  background: var(--sheet);
   flex: none;
 }
 
@@ -1085,9 +1089,9 @@ h2 {
   flex: none;
   border: 1px solid var(--line);
   background: #ffffff;
-  color: var(--oxide);
-  border-radius: 4px;
-  padding: 4px 10px;
+  color: var(--blue);
+  border-radius: 999px;
+  padding: 5px 13px;
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
@@ -1095,8 +1099,8 @@ h2 {
 }
 
 .ai-chip-btn:hover {
-  background: var(--limewash);
-  border-color: var(--oxide);
+  background: var(--sheet);
+  border-color: var(--blue);
 }
 
 .ai-messages {
@@ -1106,7 +1110,7 @@ h2 {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  background: var(--limewash);
+  background: var(--sheet);
 }
 
 .ai-msg {
@@ -1125,8 +1129,8 @@ h2 {
 
 .ai-msg-bubble {
   max-width: 90%;
-  padding: 9px 12px;
-  border-radius: 6px;
+  padding: 10px 14px;
+  border-radius: 18px;
   font-size: 14px;
   line-height: 1.5;
   white-space: pre-wrap;
@@ -1134,16 +1138,16 @@ h2 {
 }
 
 .ai-msg-user .ai-msg-bubble {
-  background: var(--oxide);
+  background: var(--blue);
   color: #ffffff;
-  border-bottom-right-radius: 3px;
+  border-bottom-right-radius: 5px;
 }
 
 .ai-msg-assistant .ai-msg-bubble {
   background: #ffffff;
   color: var(--ink);
   border: 1px solid var(--line);
-  border-bottom-left-radius: 3px;
+  border-bottom-left-radius: 5px;
 }
 
 .ai-msg-assistant .ai-msg-bubble { white-space: normal; }
@@ -1163,15 +1167,15 @@ h2 {
 .ai-preview-card {
   width: 100%;
   background: #ffffff;
-  border: 1px solid var(--turmeric);
-  border-radius: 6px;
+  border: 1px solid var(--lamp);
+  border-radius: 18px;
   padding: 10px 11px;
   font-size: 12px;
 }
 
 .ai-preview-title {
   font-weight: 700;
-  color: var(--oxide);
+  color: var(--blue);
   margin-bottom: 6px;
 }
 
@@ -1238,17 +1242,17 @@ h2 {
 .ai-input-wrap textarea {
   width: 100%;
   resize: none;
-  padding: 7px 9px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  padding: 9px 13px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
   font-family: inherit;
   font-size: 12.5px;
   color: var(--ink);
 }
 
 .ai-input-wrap textarea:focus {
-  outline: 2px solid var(--turmeric);
-  border-color: var(--oxide);
+  outline: 2px solid var(--lamp);
+  border-color: var(--blue);
 }
 
 .ai-input-meta {
@@ -1259,7 +1263,7 @@ h2 {
 }
 
 .ai-loading-hint {
-  color: var(--oxide);
+  color: var(--blue);
   font-weight: 600;
 }
 
@@ -1297,5 +1301,181 @@ h2 {
   .ai-send-btn {
     min-height: 42px;
     padding: 10px 14px;
+  }
+}
+
+/* The open project: its name, whether it is saved, and its earlier versions */
+.app-header .brand {
+  color: inherit;
+  text-decoration: none;
+}
+
+.project-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  margin-left: 8px;
+}
+
+.project-bar a {
+  color: var(--blue);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.project-bar input {
+  width: min(260px, 30vw);
+  min-width: 0;
+  min-height: 38px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: none;
+  font-weight: 650;
+  text-overflow: ellipsis;
+}
+
+.project-bar input:hover,
+.project-bar input:focus {
+  border-color: var(--edge);
+  background: #fff;
+}
+
+.save-state {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.save-state[data-kind='ok'] {
+  color: var(--ok);
+}
+
+.save-state[data-kind='bad'] {
+  color: var(--err);
+  white-space: normal;
+}
+
+.project-bar #btnVersions {
+  margin-left: auto;
+}
+
+.version-list {
+  display: grid;
+  gap: 8px;
+  max-height: 52dvh;
+  margin-bottom: 18px;
+  overflow: auto;
+}
+
+.version {
+  display: grid;
+  grid-template-columns: 72px 1fr auto;
+  align-items: center;
+  gap: 14px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+
+.version img {
+  width: 72px;
+  height: 72px;
+  object-fit: contain;
+}
+
+.version small {
+  display: block;
+  color: var(--muted);
+}
+
+@media (max-width: 800px) {
+  .in-account .app-header {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .in-account .project-bar {
+    order: 3;
+    flex: 1 0 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .project-bar input {
+    flex: 1;
+    width: 0;
+  }
+
+  .project-bar #btnVersions {
+    padding-inline: 10px;
+  }
+}
+
+.brand {
+  color: var(--ink);
+  letter-spacing: -0.03em;
+}
+
+.home-link {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.home-link:hover {
+  color: var(--blue);
+}
+
+/* The rest of the page settles in around the sheet; a new drawing is unrolled onto it. */
+.plot-panel,
+.inspector,
+.stage {
+  animation: settle 0.6s var(--glide) backwards;
+}
+
+.stage {
+  animation-delay: 0.06s;
+}
+
+.inspector {
+  animation-delay: 0.12s;
+}
+
+@keyframes settle {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+@media (max-width: 800px) {
+  .home-link {
+    min-width: 42px;
+    padding: 0;
+  }
+
+  .home-link span {
+    display: none;
+  }
+
+  .app-header .brand h1 {
+    display: none;
+  }
+
+  .in-account .app-header {
+    padding-bottom: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plot-panel,
+  .inspector,
+  .stage {
+    animation: none;
   }
 }

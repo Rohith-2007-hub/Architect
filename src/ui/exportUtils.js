@@ -285,7 +285,7 @@ export async function downloadMultiFloorPdf({ candidate, unit, svgs, filename })
     pages.push({
       title: `${floorName} - ${facing}-Facing ${floorsStr} ${bhk}`,
       subtitle: `Plot: ${plotText}  |  Score: ${candidate.scores?.overall ?? '-'}/100  |  ${candidate.strategyLabel || 'Individual House'}  |  ${new Date().toLocaleDateString()}`,
-      footer: 'Vastu Floor Plan Studio - Verify local municipal rules, setbacks & structural design before construction.',
+      footer: 'PlanMyHome - Verify local municipal rules, setbacks & structural design before construction.',
       jpegBytes,
       imgW: canvas.width,
       imgH: canvas.height,
