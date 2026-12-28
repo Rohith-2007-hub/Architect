@@ -11,8 +11,8 @@ const BOX = 13;
 const EDGE = 15;
 const [GLASS, SET_OUT, INK, FLOOR] = [4, 5, 6, 7];
 const COLOURS = [
-  0xf4f2ec, 0xc9d2de, 0x24416e, 0x9a6237, 0x9fc4ea, 0xdfe6ef, 0xffffff,
-  0xe3cba6, 0x8e5a34, 0x2f66b5, 0xfdfdfb, 0x8595aa, 0x4f8a5b,
+  0xf4f2ec, 0xd3ccc2, 0x4f4339, 0x8a5f40, 0xa9b4b6, 0xe6e2dc, 0x4a3b30,
+  0xe3cba6, 0x8e5a34, 0x8c7f74, 0xfdfdfb, 0xa49b91, 0x8a9078,
 ];
 
 const GROW = `
@@ -53,7 +53,7 @@ const BOX_IN = `
 const BOX_MOVE = `
   vec3 whole = iCentre + position * iSize;
   vec3 transformed = growPart(whole, iCentre.xz, iAnim, iGrow, iCentre.y - iSize.y * 0.5);
-  // Strokes of the plan ride up on the floor slab and turn from white to blue as it whitens.
+  // Strokes of the plan ride up on the floor slab and darken once it is cast.
   vUp = iGrow.y > 0.025 ? 0.0 : ease5(clamp((uTime - uSlab.x) / uSlab.y, 0.0, 1.0));
   if (iTone > 5.5 && iTone < 6.5) transformed.y += uSlab.z * vUp;
   vTint = iTint;
@@ -149,8 +149,7 @@ function makeParts(house, fx) {
       .replace('#include <emissivemap_fragment>', `
         if (glass) totalEmissiveRadiance += vec3(1.0, 0.56, 0.17) * 2.1 * smoothstep(vSeed * 0.6, vSeed * 0.6 + 0.35, uDusk);
         else if (vTone > 5.5 && vTone < 6.5) {
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03, 0.12, 0.35), smoothstep(0.0, 0.3, vUp));
-          totalEmissiveRadiance += vec3(0.85, 0.93, 1.0) * 0.9 * (1.0 - smoothstep(0.0, 0.3, vUp));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.07, 0.045, 0.03), smoothstep(0.0, 0.3, vUp));
         }
         else if (vTone > 6.5) totalEmissiveRadiance += vTint * vec3(1.0, 0.7, 0.4) * 0.35 * uDusk;`);
   };
@@ -171,7 +170,7 @@ function makeParts(house, fx) {
       vertexShader: `${GROW}
         attribute vec2 aMid; attribute vec4 aAnim; attribute vec2 aGrow; attribute float aFrom;
         void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(growPart(position, aMid, aAnim, aGrow, aFrom), 1.0); }`,
-      fragmentShader: 'uniform float uDusk; void main() { gl_FragColor = vec4(0.09, 0.22, 0.42, mix(0.55, 0.25, uDusk)); }',
+      fragmentShader: 'uniform float uDusk; void main() { gl_FragColor = vec4(0.25, 0.20, 0.16, mix(0.55, 0.25, uDusk)); }',
     })
   );
   lines.frustumCulled = false;
@@ -198,9 +197,9 @@ function makeBoard(plot) {
   const paper = document.createElement('canvas');
   paper.width = paper.height = 256;
   const c = paper.getContext('2d');
-  c.fillStyle = '#3a6db4';
+  c.fillStyle = '#cbc8c3';
   c.fillRect(0, 0, 256, 256);
-  c.strokeStyle = 'rgba(255,255,255,.13)';
+  c.strokeStyle = 'rgba(70,62,55,.17)';
   for (let i = 0; i <= 4; i++) {
     c.lineWidth = i % 4 ? 1.5 : 4;
     c.beginPath();
@@ -215,19 +214,19 @@ function makeBoard(plot) {
   map.repeat.set(0.328, 0.328); // one bold square is ten feet
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 8;
-  const board = new THREE.Mesh(slab, [new THREE.MeshStandardMaterial({ map, roughness: 0.95 }), new THREE.MeshStandardMaterial({ color: 0x234f8f, roughness: 0.8 })]);
+  const board = new THREE.Mesh(slab, [new THREE.MeshStandardMaterial({ map, roughness: 0.95 }), new THREE.MeshStandardMaterial({ color: 0x8b6b50, roughness: 0.8 })]);
   board.rotation.x = -Math.PI / 2;
   board.position.set(cx, -0.632, 0);
   board.receiveShadow = true;
   group.add(board);
 
-  const road = new THREE.Mesh(new THREE.PlaneGeometry(2.7, d - 0.2), new THREE.MeshStandardMaterial({ color: 0x22406e, roughness: 1 }));
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(2.7, d - 0.2), new THREE.MeshStandardMaterial({ color: 0x8d8780, roughness: 1 }));
   road.rotation.x = -Math.PI / 2;
   road.position.set(plot[1] + 2.45, 0.004, 0);
   road.receiveShadow = true;
   group.add(road);
   for (let i = 0; i < 7; i++) {
-    const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 1.3), new THREE.MeshBasicMaterial({ color: 0xb9cdea }));
+    const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 1.3), new THREE.MeshBasicMaterial({ color: 0xf0ebe4 }));
     dash.rotation.x = -Math.PI / 2;
     dash.position.set(plot[1] + 2.45, 0.01, -6.9 + i * 2.3);
     group.add(dash);
@@ -238,7 +237,7 @@ function makeBoard(plot) {
 const TREES = [[-9.9, -7.3, 1.1], [-10.1, 0.6, 0.85], [-9.6, 7.4, 1.2], [-3.2, 7.4, 0.85], [3.4, 7.4, 1], [9.9, 7.5, 0.7], [-2.6, -7.4, 0.9], [4.6, -7.4, 0.75]];
 
 function makeTrees() {
-  const leaf = new THREE.MeshStandardMaterial({ color: 0x7fae86, roughness: 1 });
+  const leaf = new THREE.MeshStandardMaterial({ color: 0x98a083, roughness: 1 });
   const bark = new THREE.MeshStandardMaterial({ color: 0x8a6a4c, roughness: 1 });
   const ball = new THREE.IcosahedronGeometry(1, 3);
   const trunk = new THREE.CylinderGeometry(0.07, 0.11, 1.6, 8);
@@ -264,8 +263,8 @@ function makeTrees() {
 
 function makeCar() {
   const car = new THREE.Group();
-  const paint = new THREE.MeshStandardMaterial({ color: 0xffb938, roughness: 0.35, metalness: 0.1 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x14233d, roughness: 0.25 });
+  const paint = new THREE.MeshStandardMaterial({ color: 0xb9b2a8, roughness: 0.35, metalness: 0.1 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x35302c, roughness: 0.25 });
   const slice = (points, width, material, bevel) => {
     const s = new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x, y)));
     const g = new THREE.ExtrudeGeometry(s, { depth: width - bevel * 2, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 4 });
@@ -336,9 +335,9 @@ export async function createHouse(host, { goal: first = {}, start = {}, sway = 0
   });
   scene.add(sun, sky, ...lamps);
   const dayTo = (a, b) => [new THREE.Color(a), new THREE.Color(b)];
-  const [sunDay, sunDusk] = dayTo(0xfff0d8, 0x9dbcf5);
-  const [skyDay, skyDusk] = dayTo(0xdbe9ff, 0x5f86cc);
-  const [groundDay, groundDusk] = dayTo(0x7d97c4, 0x1c2f57);
+  const [sunDay, sunDusk] = dayTo(0xfff6ea, 0xc9b6a6);
+  const [skyDay, skyDusk] = dayTo(0xf3efe9, 0x9a8c82);
+  const [groundDay, groundDusk] = dayTo(0xaca8a2, 0x45413d);
 
   const goal = { t: house.total, lift: 0, dusk: 0, az: 0.62, el: 0.4, dist: 36, y: 2.4, shift: 0, rise: 0, ...first };
   const now = { ...goal, ...(still ? {} : start) };
