@@ -507,6 +507,12 @@ def ensure_textures(out_dir: str, size: int = 512) -> dict:
             "rough": os.path.join(out_dir, f"{n}_rough.png"),
             "normal": os.path.join(out_dir, f"{n}_normal.png"),
         }
+    # Scanned / high-resolution sets prepared once by blender/tools/prepare_scans.py.
+    hd_dir = os.path.join(out_dir, "hd")
+    for f in sorted(os.listdir(hd_dir)) if os.path.isdir(hd_dir) else ():
+        if f.endswith("_albedo.jpg"):
+            n = f[:-11]
+            result[f"hd_{n}"] = {k: os.path.join(hd_dir, f"{n}_{k}.jpg") for k in ("albedo", "rough", "normal")}
     return result
 
 

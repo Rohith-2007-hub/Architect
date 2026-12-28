@@ -32,8 +32,11 @@ if SCRIPT_DIR not in sys.path:
 from generate_textures import ensure_textures
 from material_library import build_material_library
 from architectural_builder import build_house_scene, build_isolated_room_scene, get_or_make_collection
-from furniture_assets import g2b
 from scene_optimizer import optimize_scene
+from furniture_assets import g2b
+from light_baker import apply_solution, bake_house
+from glb_compact import compact
+from room_styling import style_rooms
 from wall_junctions import seal_wall_junctions
 
 
@@ -48,7 +51,7 @@ def clear_scene():
 def clear_objects():
     """Empty the scene but keep loaded materials/images, so each room export starts instantly."""
     bpy.data.batch_remove(list(bpy.data.objects))
-    bpy.data.batch_remove(list(bpy.data.meshes))
+    bpy.data.batch_remove([m for m in bpy.data.meshes if not m.name.startswith("decor_")])
     bpy.data.batch_remove(list(bpy.data.collections))
 
 
@@ -62,6 +65,23 @@ def _cache_exporter_images():
         original = ExportImage.encode
         cache = {}
 
+        def _original_file(fills):
+            """Channels used straight from one JPEG: embed that file instead of re-encoding it.
+
+            The exporter also asks for a white metal channel; it only matters on real metals.
+            """
+            imgs = {f.image for f in fills.values() if hasattr(f, "image")}
+            img = imgs.pop() if len(imgs) == 1 else None
+            if img is None or not img.packed_file or any(int(getattr(f, "src_chan", dst)) != int(dst) for dst, f in fills.items()):
+                return None
+            for m in bpy.data.materials:
+                nodes = m.node_tree.nodes if m.node_tree else ()
+                if any(n.type == "TEX_IMAGE" and n.image == img for n in nodes) and any(
+                        n.type == "BSDF_PRINCIPLED" and n.inputs["Metallic"].default_value > 0 for n in nodes):
+                    return None
+            data = bytes(img.packed_file.data)
+            return (data, None) if data[:2] == b"\xff\xd8" else None
+
         def encode(self, mime_type, export_settings):
             if self.numpy_calc is not None or not self.fills:
                 return original(self, mime_type, export_settings)
@@ -71,7 +91,7 @@ def _cache_exporter_images():
                 ) for dst, fill in sorted(self.fills.items(), key=lambda kv: str(kv[0]))
             )
             if key not in cache:
-                cache[key] = original(self, mime_type, export_settings)
+                cache[key] = _original_file(self.fills) or original(self, mime_type, export_settings)
             return cache[key]
 
         ExportImage.encode = encode
@@ -98,6 +118,7 @@ def export_glb(filepath: str, use_selection: bool = False):
         export_draco_mesh_compression_enable=False,
     )
     bpy.ops.export_scene.gltf(**kwargs)
+    compact(filepath)
 
 
 def select_hierarchy(objs):
@@ -378,6 +399,8 @@ def main():
         scene_data = json.load(f)
     print(f"SEALED_JUNCTIONS:{seal_wall_junctions(scene_data)}", flush=True)
 
+    style_rooms(scene_data)
+
     _cache_exporter_images()
     stage("textures")
     textures = ensure_textures(args.textures, size=512)
@@ -399,7 +422,8 @@ def main():
     bpy.ops.wm.save_as_mainfile(filepath=blend_path)
 
     stage("exporting")
-    optimize_scene(built["doors"], built["windows"])
+    dynamic = optimize_scene(built["doors"], built["windows"])
+    light = bake_house(scene_data, dynamic)
     house_glb = os.path.join(args.output, "house.glb")
     export_glb(house_glb, use_selection=False)
 
@@ -452,7 +476,9 @@ def main():
             clear_objects()
             rm_col = get_or_make_collection(f"ROOM_{rm['id']}")
             rm_info = build_isolated_room_scene(rm, rm_mats, rm_col)
-            optimize_scene(rm_info["doors"], rm_info["windows"])
+            origin = g2b(rm["bbox"]["cxM"], rm["baseElevM"], rm["bbox"]["czM"])
+            optimize_scene(rm_info["doors"], rm_info["windows"], origin)
+            apply_solution(light, origin)
             rel_file = f"rooms/{rm['id']}.glb"
             export_glb(os.path.join(args.output, rel_file), use_selection=False)
             rooms_manifest.append({
@@ -477,6 +503,7 @@ def main():
     # Write manifest.json consumed by modelValidationService.js & Three.js GLTFLoader viewer
     manifest = {
         "version": "blender-5.3-v2",
+        "lighting": "baked-v1",
         "blenderVersion": bpy.app.version_string,
         "facing": scene_data["facing"],
         "floorCount": len(scene_data["floors"]),

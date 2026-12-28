@@ -37,7 +37,8 @@ def room_face_specs(rooms):
             elif kind in ("counter", "kitchen_counter", "stove", "sink"):
                 counters.append(b)
         for p in rm.get("parts") or []:
-            specs.append({"type": rm["type"], "b": p["bounds"], "accents": accents, "panel": panel, "counters": counters})
+            specs.append({"type": rm["type"], "b": p["bounds"], "accents": accents, "panel": panel, "counters": counters,
+                          "items": [f["bounds"] for f in list(rm.get("furniture") or []) + list(rm.get("extras") or []) if f.get("bounds") and f["kind"] not in ("rug", "art")]})
     return specs
 
 
@@ -59,6 +60,34 @@ def wall_faces(wall, specs):
         elif abs(b[p_lo] - r[p_hi]) < 0.17:
             faces.append((-1, "south" if is_h else "east", u0, u1, s))
     return faces
+
+
+def drapes_reach_floor(wall, op, specs):
+    """Full-length curtains only where no furniture stands under the window."""
+    b, is_h = wall["bounds"], wall["orientation"] == "h"
+    c, half = float(op["cxM" if is_h else "czM"]), float(op["widthM"]) / 2 + 0.28
+    lo, hi, pl, ph = ("minXM", "maxXM", "minZM", "maxZM") if is_h else ("minZM", "maxZM", "minXM", "maxXM")
+    for _, _, _, _, s in wall_faces(wall, specs):
+        for f in s["items"]:
+            if f[lo] < c + half and f[hi] > c - half and f[pl] < b[ph] + 0.24 and f[ph] > b[pl] - 0.24:
+                return False
+    return True
+
+
+def drape_reach(wall, op, specs):
+    """How far a curtain rod may run each way from the window's centre before the room ends."""
+    b, is_h = wall["bounds"], wall["orientation"] == "h"
+    c = float(op["cxM" if is_h else "czM"])
+    lo, hi = ("minXM", "maxXM") if is_h else ("minZM", "maxZM")
+    near = [s for _, _, _, _, s in wall_faces(wall, specs)]
+    here = next((s for s in near if s["b"][lo] <= c <= s["b"][hi]), None)
+    if not here:
+        return 9.0, 9.0
+    a, z = here["b"][lo], here["b"][hi]
+    for s in near:  # an L-shaped room carries on into its next part
+        if s["accents"] is here["accents"] and s["b"][lo] <= z + 0.02 and s["b"][hi] >= a - 0.02:
+            a, z = min(a, s["b"][lo]), max(z, s["b"][hi])
+    return c - a, z - c
 
 
 def _rects_minus_openings(u0, u1, v0, v1, openings, pad=0.0):
@@ -108,7 +137,7 @@ def apply_wall_finishes(wall, specs, base, mats, col, parent, make_box, prefix="
         tag = f"{prefix}{wall['id']}_fin{fi}"
         key = "pos" if sign > 0 else "neg"
         if s["type"] in BATH_TYPES:
-            for i, r in enumerate(_rects_minus_openings(u0, u1, 0.026, min(2.13, h - 0.05), ops)):
+            for i, r in enumerate(_rects_minus_openings(u0, u1, 0.026, h - 0.026, ops)):
                 _panel(make_box, f"{tag}_t{i}", wall, sign, base, r, TILE_T, mats["wall_tile"], col, parent, 1.2)
             no_skirt[key].append((u0, u1))
             continue
@@ -127,10 +156,19 @@ def apply_wall_finishes(wall, specs, base, mats, col, parent, make_box, prefix="
                     merged.append([a, c])
             for k, (a, c) in enumerate(merged):
                 for i, r in enumerate(_rects_minus_openings(a, c, 0.88, 1.52, ops)):
-                    _panel(make_box, f"{tag}_k{k}_{i}", wall, sign, base, r, TILE_T, mats["backsplash"], col, parent, 0.8)
+                    _panel(make_box, f"{tag}_k{k}_{i}", wall, sign, base, r, TILE_T, mats["backsplash"], col, parent, 0.52)
         if side in s["accents"]:
             for i, r in enumerate(_rects_minus_openings(u0, u1, 0.026, h - 0.024, ops)):
                 _panel(make_box, f"{tag}_a{i}", wall, sign, base, r, PAINT_T, mats[s["accents"][side]], col, parent, 2.4)
+            if u1 - u0 > 0.75 and not any(float(o["localStartM"]) < u1 and float(o["localEndM"]) > u0 for o in ops):
+                # Slim picture-frame mouldings painted in with the wall.
+                k = max(2, int(round((u1 - u0) / 0.95)))
+                w = (u1 - u0 - 0.14 * (k + 1)) / k
+                for i in range(k):
+                    a = u0 + 0.14 + i * (w + 0.14)
+                    z0, z1, m = 0.24, h - 0.34, 0.022
+                    for j, r in enumerate(((a, a + w, z0, z0 + m), (a, a + w, z1 - m, z1), (a, a + m, z0 + m, z1 - m), (a + w - m, a + w, z0 + m, z1 - m))):
+                        _panel(make_box, f"{tag}_mo{i}{j}", wall, sign, base, r, 0.015, mats[s["accents"][side]], col, parent, 2.4)
         if s["panel"] and s["panel"][0] == side:
             tb = s["panel"][1]
             a, c = max(u0, tb[lo] - axis0 - 0.22), min(u1, tb[hi] - axis0 + 0.22)
@@ -141,26 +179,59 @@ def apply_wall_finishes(wall, specs, base, mats, col, parent, make_box, prefix="
                 pitch = (c - a) / n
                 for i in range(n):
                     um = a + (i + 0.5) * pitch
-                    _panel(make_box, f"{tag}_ps{i}", wall, sign, base, (um - pitch * 0.31, um + pitch * 0.31, 0.12, top), 0.028, mats["wood_oak"], col, parent, 1.0)
+                    _panel(make_box, f"{tag}_ps{i}", wall, sign, base, (um - pitch * 0.31, um + pitch * 0.31, 0.124, top - 0.004), 0.028, mats["wood_oak"], col, parent, 1.0)
     return no_skirt
 
 
+def _downlight(name, x, y, z, mats, col, parent):
+    """Recessed spot: white trim ring around a warm lens (the lens is turned over, so +z is down)."""
+    from furniture_assets import g2b
+    from shapes import lathe
+    loc = g2b(x, y, z)
+    lathe(f"{name}_tr", [(0.030, -0.0025), (0.034, -0.006), (0.044, -0.005), (0.046, 0.001)], mats["ceiling_trim"], col, parent, loc, 14, cap_bottom=False)
+    lathe(f"{name}_ln", [(0.031, 0.003), (0.001, 0.003)], mats["lamp_glow"], col, parent, loc, 12, rot=(3.14159, 0, 0), cap_bottom=False)
+
+
 def build_cove_panel(room, y_ceil, mats, col, parent, make_box, prefix=""):
-    """Floating gypsum panel with a warm concealed strip and flush downlights."""
-    if room["type"] not in COVE_TYPES or not room.get("hasCeiling"):
+    """Gypsum tray ceiling: dropped border, hidden warm strip washing the centre, recessed spots."""
+    if not room.get("hasCeiling") or room["type"] == "open_terrace":
         return
     prim = next((p for p in room["parts"] if not p.get("isExtension")), room["parts"][0])["bounds"]
-    if min(prim["wM"], prim["dM"]) < 2.7:
+    w, d, cx, cz = prim["wM"], prim["dM"], prim["cxM"], prim["czM"]
+    n = f"{prefix}cove_{room['id']}"
+    if room["type"] not in COVE_TYPES or min(w, d) < 2.7:
+        gap = 1.15 if room["type"] == "kitchen" else 1.5  # worktops need closer spots
+        nx, nz = max(1, min(3, round(w / gap))), max(1, min(3, round(d / gap)))
+        for i in range(nx):
+            for j in range(nz):
+                x, z = cx + ((i + 0.5) / nx - 0.5) * w, cz + ((j + 0.5) / nz - 0.5) * d
+                if room["type"] == "dining" and nx % 2 and nz % 2 and i == nx // 2 and j == nz // 2:
+                    continue  # the fan hangs here
+                _downlight(f"{n}_s{i}{j}", x, y_ceil - 0.024, z, mats, col, parent)
         return
-    w, d = prim["wM"] - 1.0, prim["dM"] - 1.0
-    cx, cz, n = prim["cxM"], prim["czM"], f"{prefix}cove_{room['id']}"
-    make_box(f"{n}_panel", w, 0.05, d, cx, y_ceil - 0.105, cz, mats["ceiling"], col, 2.2, parent, bevel=0.006)
-    make_box(f"{n}_core", w - 0.24, 0.054, d - 0.24, cx, y_ceil - 0.053, cz, mats["cove_glow"], col, 1.0, parent)
-    for sx in (-1, 1):
-        for sz in (-1, 1):
-            x, z = cx + sx * (w / 2 - 0.32), cz + sz * (d / 2 - 0.32)
-            make_box(f"{n}_dr{sx}{sz}", 0.11, 0.008, 0.11, x, y_ceil - 0.133, z, mats["ceramic"], col, 1.0, parent)
-            make_box(f"{n}_dl{sx}{sz}", 0.075, 0.006, 0.075, x, y_ceil - 0.139, z, mats["lamp_glow"], col, 1.0, parent)
+    b, t = min(0.48, min(w, d) * 0.14), 0.085
+    y = y_ceil - 0.105
+    c = mats["ceiling"]
+    make_box(f"{n}_n", w, t, b, cx, y, cz - d / 2 + b / 2, c, col, 2.2, parent)
+    make_box(f"{n}_s", w, t, b, cx, y, cz + d / 2 - b / 2, c, col, 2.2, parent)
+    make_box(f"{n}_w", b, t, d - 2 * b, cx - w / 2 + b / 2, y, cz, c, col, 2.2, parent)
+    make_box(f"{n}_e", b, t, d - 2 * b, cx + w / 2 - b / 2, y, cz, c, col, 2.2, parent)
+    # Fine shadow-line moulding on the inner edge, and the LED strip hidden above it.
+    iw, idp, tr = w - 2 * b, d - 2 * b, mats["ceiling_trim"]
+    ly = y + t / 2 + 0.006
+    for s in (-1, 1):
+        make_box(f"{n}_mx{s}", iw, 0.016, 0.012, cx, y - t / 2 + 0.018, cz + s * (idp / 2 - 0.006), tr, col, 1.0, parent)
+        make_box(f"{n}_mz{s}", 0.012, 0.016, idp - 0.024, cx + s * (iw / 2 - 0.006), y - t / 2 + 0.018, cz, tr, col, 1.0, parent)
+        make_box(f"{n}_lx{s}", iw + 0.10, 0.010, 0.014, cx, ly, cz + s * (idp / 2 + 0.05), mats["cove_glow"], col, 1.0, parent)
+        make_box(f"{n}_lz{s}", 0.014, 0.010, idp + 0.08, cx + s * (iw / 2 + 0.05), ly, cz, mats["cove_glow"], col, 1.0, parent)
+    kx, kz = max(2, round(w / 1.45)), max(2, round(d / 1.45))
+    yl = y - t / 2 - 0.0005
+    for i in range(kx):
+        for s in (-1, 1):
+            _downlight(f"{n}_dx{i}{s}", cx + ((i + 0.5) / kx - 0.5) * w, yl, cz + s * (d / 2 - b / 2), mats, col, parent)
+    for j in range(1, kz - 1):
+        for s in (-1, 1):
+            _downlight(f"{n}_dz{j}{s}", cx + s * (w / 2 - b / 2), yl, cz + ((j + 0.5) / kz - 0.5) * d, mats, col, parent)
 
 
 def apply_facade(wall, facing, base, mats, col, parent, make_box, specs=()):
@@ -186,6 +257,12 @@ def apply_facade(wall, facing, base, mats, col, parent, make_box, specs=()):
         for i, r in enumerate(_rects_minus_openings(u0, u1, 0.0, h, ops)):
             _panel(make_box, f"{wall['id']}_stone{i}", wall, sign, base, r, 0.022, mats["stone_clad"], col, parent, 1.5)
         spans = [(0.0, u0), (u1, length)]
+        for k, u in enumerate((float(main["localStartM"]) - 0.36, float(main["localEndM"]) + 0.36)):
+            if 0.1 < u < length - 0.1 and not any(float(o["localStartM"]) - 0.1 < u < float(o["localEndM"]) + 0.1 for o in ops):
+                # Up-and-down wall lights beside the entrance.
+                _panel(make_box, f"{wall['id']}_wl{k}", wall, sign, base, (u - 0.045, u + 0.045, 1.72, 2.00), 0.10, mats["railing"], col, parent, 1.0)
+                for v in (1.712, 2.0):
+                    _panel(make_box, f"{wall['id']}_wg{k}{v}", wall, sign, base, (u - 0.032, u + 0.032, v, v + 0.008), 0.085, mats["lamp_glow"], col, parent, 1.0)
     else:
         spans = [(0.0, length)]
     wins = [o for o in ops if o.get("kind") == "window"]

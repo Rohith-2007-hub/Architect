@@ -18,7 +18,11 @@ import bmesh
 from mathutils import Vector
 
 from material_library import floor_mat_for_room, tile_span_for_room
-from finishes import apply_facade, apply_wall_finishes, build_cove_panel, room_face_specs
+from exterior import RAIL_BASE_H, balcony_rail, gate_lantern, planting_beds, porch_lights
+from finishes import apply_facade, apply_wall_finishes, build_cove_panel, drape_reach, drapes_reach_floor, room_face_specs
+from luxury_furniture import add_curtains
+from room_styling import build_extras, build_pendants
+from shapes import box as fine_box, lathe, tube
 from furniture_assets import (
     g2b,
     link_obj,
@@ -33,6 +37,7 @@ from furniture_assets import (
 )
 
 FAN_ROOM_TYPES = {"living", "family_lounge", "drawing", "dining", "master_bedroom", "other_bedroom"}
+WOOD_MATS = {"Mat_Door_Frame", "Mat_Door_Panel", "Mat_Main_Door_Panel", "Mat_Wood_Walnut", "Mat_Wood_Oak"}
 SKIRTING_H = 0.095
 SKIRTING_T = 0.014
 TILE_TOP_OFFSET = 0.025  # furniture_assets rests at base_elev_m + 0.026
@@ -86,6 +91,13 @@ def make_uv_box(name, w_m, h_m, d_m, cx_m, cy_m, cz_m, mat, col, uv_scale_m=1.0,
             bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bw, segments=1, affect="EDGES", clamp_overlap=True)
     loc = g2b(cx_m, cy_m, cz_m)
     _assign_box_uvs(bm, uv_scale_m, origin_b=loc)
+    if mat.name in WOOD_MATS:  # grain follows the length of the board
+        uvl = bm.loops.layers.uv.active
+        for f in bm.faces:
+            ax = max(range(3), key=lambda i: abs(f.normal[i]))
+            if (ax != 2 and h_m > (d_m if ax == 0 else w_m)) or (ax == 2 and d_m > w_m):
+                for lp in f.loops:
+                    lp[uvl].uv = lp[uvl].uv.yx
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
     bm.free()
@@ -317,6 +329,9 @@ def _build_wall_and_openings(
     mat = mats["parapet"] if is_parapet else (mats["wall_exterior"] if is_ext else mats["wall_interior"])
     uv_scale = 2.6 if is_ext else 2.4
     wid = f"{id_prefix}{wall['id']}"
+    # Balcony edges on upper floors: low kerb with a glass railing up to the same planned height.
+    skin = thick_m + (0.004 if is_parapet else 0.0)  # stands clear of the terrace tile edge below it
+    railed = is_parapet and floor_index > 0 and wall_h > 0.75
 
     def push_seg(u0, u1, v0, v1, solid=True, tag="seg"):
         seg_len, seg_h = u1 - u0, v1 - v0
@@ -324,9 +339,17 @@ def _build_wall_and_openings(
             return
         u_mid = (u0 + u1) / 2
         y_mid = base_elev_m + (v0 + v1) / 2
+        if railed and tag in ("full", "pier"):
+            seg_h = RAIL_BASE_H
+            y_mid = base_elev_m + seg_h / 2
+            start = b["minXM"] if is_h else b["minZM"]
+            line = b["czM"] if is_h else b["cxM"]
+            cw, cd = (seg_len + 0.004, thick_m + 0.056) if is_h else (thick_m + 0.056, seg_len + 0.004)
+            make_uv_box(f"{wid}_kcap_{u0:.2f}", cw, 0.065, cd, start + u_mid if is_h else line, base_elev_m + seg_h + 0.0335, line if is_h else start + u_mid, mats["compound_cap"], col, 1.0, parent, bevel=0.006)
+            balcony_rail(f"{wid}_rail_{u0:.2f}", make_uv_box, is_h, line, start + u0, start + u1, base_elev_m, wall_h, mats, col, parent)
         if is_h:
             cx = b["minXM"] + u_mid
-            make_uv_box(f"{wid}_{tag}_{u0:.2f}_{v0:.2f}", seg_len, seg_h, thick_m, cx, y_mid, b["czM"], mat, col, uv_scale, parent)
+            make_uv_box(f"{wid}_{tag}_{u0:.2f}_{v0:.2f}", seg_len, seg_h, skin, cx, y_mid, b["czM"], mat, col, uv_scale, parent)
             if solid and v0 < 1.8 and v1 > 0.3 and colliders is not None:
                 colliders.append({
                     "minX": round(b["minXM"] + u0, 4), "maxX": round(b["minXM"] + u1, 4),
@@ -336,7 +359,7 @@ def _build_wall_and_openings(
                 })
         else:
             cz = b["minZM"] + u_mid
-            make_uv_box(f"{wid}_{tag}_{u0:.2f}_{v0:.2f}", thick_m, seg_h, seg_len, b["cxM"], y_mid, cz, mat, col, uv_scale, parent)
+            make_uv_box(f"{wid}_{tag}_{u0:.2f}_{v0:.2f}", skin, seg_h, seg_len, b["cxM"], y_mid, cz, mat, col, uv_scale, parent)
             if solid and v0 < 1.8 and v1 > 0.3 and colliders is not None:
                 colliders.append({
                     "minX": round(b["minXM"], 4), "maxX": round(b["maxXM"], 4),
@@ -391,14 +414,14 @@ def _build_wall_and_openings(
                         f"{wid}_sk_{side_tag}_{idx_s}",
                         seg_l, SKIRTING_H, SKIRTING_T,
                         b["minXM"] + u_mid, sk_y, b["czM"] + s_sign * (thick_m * 0.5 + SKIRTING_T * 0.5 + 0.001),
-                        mats["skirting"], col, 1.4, parent,
+                        mats["skirting_int"], col, 1.4, parent,
                     )
                 else:
                     make_uv_box(
                         f"{wid}_sk_{side_tag}_{idx_s}",
                         SKIRTING_T, SKIRTING_H, seg_l,
                         b["cxM"] + s_sign * (thick_m * 0.5 + SKIRTING_T * 0.5 + 0.001), sk_y, b["minZM"] + u_mid,
-                        mats["skirting"], col, 1.4, parent,
+                        mats["skirting_int"], col, 1.4, parent,
                     )
 
     # A junction seal can form an outer corner, so its two end faces need skirting as well.
@@ -408,12 +431,14 @@ def _build_wall_and_openings(
         for e_sign, edge in ((-1.0, b["minXM"] if is_h else b["minZM"]), (1.0, b["maxXM"] if is_h else b["maxZM"])):
             pos = edge + e_sign * off
             if is_h:
-                make_uv_box(f"{wid}_ske{e_sign:.0f}", SKIRTING_T, SKIRTING_H, thick_m, pos, sk_y, b["czM"], mats["skirting"], col, 1.4, parent)
+                make_uv_box(f"{wid}_ske{e_sign:.0f}", SKIRTING_T, SKIRTING_H, thick_m, pos, sk_y, b["czM"], mats["skirting_int"], col, 1.4, parent)
             else:
-                make_uv_box(f"{wid}_ske{e_sign:.0f}", thick_m, SKIRTING_H, SKIRTING_T, b["cxM"], sk_y, pos, mats["skirting"], col, 1.4, parent)
+                make_uv_box(f"{wid}_ske{e_sign:.0f}", thick_m, SKIRTING_H, SKIRTING_T, b["cxM"], sk_y, pos, mats["skirting_int"], col, 1.4, parent)
 
     # Coping cap on parapet walls (separated +1mm to prevent coplanar z-fighting)
-    if is_parapet:
+    if railed:
+        pass  # each kerb segment already has its own cap
+    elif is_parapet:
         cap_y = base_elev_m + wall_h + 0.001 + 0.0325
         if is_h:
             make_uv_box(f"{wid}_cap", length_m + 0.02, 0.065, thick_m + 0.056, b["cxM"], cap_y, b["czM"], mats["compound_cap"], col, 1.0, parent, bevel=0.006)
@@ -421,11 +446,11 @@ def _build_wall_and_openings(
             make_uv_box(f"{wid}_cap", thick_m + 0.056, 0.065, length_m + 0.02, b["cxM"], cap_y, b["czM"], mats["compound_cap"], col, 1.0, parent, bevel=0.006)
     elif is_ext:
         # Subtle modern horizontal facade cornice reveal band at top slab height
-        band_y = base_elev_m + wall_h - 0.075
+        band_y = base_elev_m + wall_h - 0.061  # closes against the slab edge above it
         if is_h:
-            make_uv_box(f"{wid}_band", length_m, 0.13, thick_m + 0.028, b["cxM"], band_y, b["czM"], mats["wall_trim"], col, 1.2, parent)
+            make_uv_box(f"{wid}_band", length_m + 0.028, 0.13, thick_m + 0.028, b["cxM"], band_y, b["czM"], mats["wall_trim"], col, 1.2, parent)
         else:
-            make_uv_box(f"{wid}_band", thick_m + 0.028, 0.13, length_m, b["cxM"], band_y, b["czM"], mats["wall_trim"], col, 1.2, parent)
+            make_uv_box(f"{wid}_band", thick_m + 0.028, 0.13, length_m + 0.028, b["cxM"], band_y, b["czM"], mats["wall_trim"], col, 1.2, parent)
 
     # Openings (doors, arches, windows, vents)
     for op in (wall.get("openings") or []):
@@ -433,7 +458,7 @@ def _build_wall_and_openings(
         if kind == "open_arch":
             _build_arch(op, thick_m, base_elev_m, is_parapet, mats, col, parent, wid)
         elif kind in ("window", "ventilator"):
-            _build_window(op, thick_m, base_elev_m, is_ext, wall.get("side"), floor_index, mats, col, windows_meta, parent, wid, allow_curtain=allow_curtain)
+            _build_window(op, thick_m, base_elev_m, is_ext, wall.get("side"), floor_index, mats, col, windows_meta, parent, wid, allow_curtain=allow_curtain, drape_floor=drapes_reach_floor(wall, op, face_specs), reach=drape_reach(wall, op, face_specs))
         else:
             _build_door(op, thick_m, base_elev_m, floor_index, mats, col, doors_meta, parent, wid)
 
@@ -499,6 +524,40 @@ def _build_entry_canopy(prefix, did, is_h, ext_s, w, h, thick_m, base_elev_m, cx
         make_uv_box(f"{prefix}_{did}_can_sof", depth - 0.10, 0.018, can_w - 0.12, can_cx - ext_s * 0.01, can_y - can_thick * 0.5 - 0.010, cz, mats["wood_walnut"], col, 1.2, parent)
 
 
+def _door_leaf(n, s, yaw, w, t, h, panel_mat, grand, mats, col, pivot):
+    """Hinged leaf with raised mouldings, lever or pull bar, and hinges. X runs from the hinge."""
+    g = make_empty_group(f"{n}_lf", (0, 0, 0), col, pivot)
+    g.rotation_euler = (0, 0, yaw)
+    fine_box(f"{n}_leaf", (w, t, h), (s * w / 2, 0, h / 2), panel_mat, col, g, 0.003, 2, None, "z")
+    frame = mats["door_frame"]
+    if grand:
+        # Vertical grooved planks with slim brass inlays.
+        for i in range(1, 5):
+            for y in (-1, 1):
+                fine_box(f"{n}_in{i}{y}", (0.006, 0.004, h - 0.20), (s * w * i / 5, y * (t / 2 + 0.001), h / 2), mats["brass"], col, g, 0)
+        for y in (-1, 1):
+            x = s * (w - 0.10)
+            tube(f"{n}_pull{y}", [(x, y * (t / 2 + 0.050), 0.62), (x, y * (t / 2 + 0.050), 1.52)], 0.013, mats["brass"], col, g, sides=12)
+            for z in (0.74, 1.40):
+                tube(f"{n}_ps{y}{z}", [(x, y * t / 2, z), (x, y * (t / 2 + 0.050), z)], 0.008, mats["brass"], col, g, sides=8)
+            lathe(f"{n}_lk{y}", [(0.024, 0), (0.022, 0.008), (0.001, 0.009)], mats["brass"], col, g, (x, y * t / 2, 1.62), 18, rot=(-y * math.pi / 2, 0, 0))
+    else:
+        m, d = 0.024, 0.011
+        for k, (z0, z1) in enumerate(((0.16, h * 0.40), (h * 0.46, h - 0.14))):
+            x0, x1 = 0.12, w - 0.12
+            for y in (-1, 1):
+                yy = y * (t / 2 + d / 2 - 0.001)
+                for j, (sz, c) in enumerate((((x1 - x0, d, m), ((x0 + x1) / 2, z0)), ((x1 - x0, d, m), ((x0 + x1) / 2, z1)), ((m, d, z1 - z0), (x0, (z0 + z1) / 2)), ((m, d, z1 - z0), (x1, (z0 + z1) / 2)))):
+                    fine_box(f"{n}_mo{k}{y}{j}", sz, (s * c[0], yy, c[1]), frame, col, g, 0.004, 2)
+        for y in (-1, 1):
+            x = s * (w - 0.065)
+            lathe(f"{n}_rs{y}", [(0.025, 0), (0.024, 0.007), (0.010, 0.009), (0.009, 0.042)], mats["brass"], col, g, (x, y * t / 2, 0.98), 18, rot=(-y * math.pi / 2, 0, 0))
+            yy = y * (t / 2 + 0.044)
+            tube(f"{n}_lv{y}", [(x + s * 0.008, yy, 0.98), (x - s * 0.06, yy, 0.98), (x - s * 0.125, yy, 0.976)], 0.0085, mats["brass"], col, g, sides=8)
+    for z in (0.20, h / 2, h - 0.20):
+        tube(f"{n}_hg{z:.2f}", [(s * 0.002, t / 2 + 0.004, z - 0.045), (s * 0.002, t / 2 + 0.004, z + 0.045)], 0.006, mats["brass"], col, g, sides=8)
+
+
 def _build_door(op, thick_m, base_elev_m, floor_index, mats, col, doors_meta, parent, prefix):
     is_h = op["orientation"] == "h"
     is_main = op.get("kind") == "main_door" or bool(op.get("isMainEntrance"))
@@ -516,6 +575,8 @@ def _build_door(op, thick_m, base_elev_m, floor_index, mats, col, doors_meta, pa
     frame_mat = mats["door_frame"]
     sill_mat = mats["window_sill"]
     did = op.get("id") or f"door_{floor_index}_{cx:.2f}_{cz:.2f}"
+    if floor_index:  # plan ids restart on every floor; the viewer finds the moving part by name
+        did = f"f{floor_index}_{did}"
 
     # Fixed frame (non-overlapping jambs beneath head rail), casing & threshold
     if is_h:
@@ -587,19 +648,7 @@ def _build_door(op, thick_m, base_elev_m, floor_index, mats, col, doors_meta, pa
                 "floorIndex": int(floor_index),
             },
         )
-        make_beveled_box(f"{prefix}_{did}_leaf", (leaf_w, leaf_t, leaf_h), (dir_sign * leaf_w / 2, 0, leaf_h / 2), panel_mat, col, 0.007, 1, pivot)
-        for frac_z in (0.27, 0.68):
-            make_beveled_box(f"{prefix}_{did}_pnl_{frac_z:.2f}", (leaf_w * 0.70, leaf_t + 0.016, leaf_h * 0.25), (dir_sign * leaf_w / 2, 0, leaf_h * frac_z), mats["door_frame"], col, 0.005, 1, pivot)
-        hx_loc = dir_sign * (leaf_w - 0.11)
-        if is_main or is_upper_main:
-            # Sleek vertical architectural brass pull bar
-            for sy in (-1, 1):
-                make_cylinder(f"{prefix}_{did}_hdl_{sy}", 0.012, 0.42, (hx_loc, sy * (leaf_t / 2 + 0.036), 1.02), mats["brass"], col, 10, parent=pivot)
-                for oz in (0.86, 1.18):
-                    make_beveled_box(f"{prefix}_{did}_stf_{sy}_{oz:.2f}", (0.022, 0.032, 0.022), (hx_loc, sy * (leaf_t / 2 + 0.018), oz), mats["brass"], col, 0.003, 1, pivot)
-        else:
-            for sy in (-1, 1):
-                make_beveled_box(f"{prefix}_{did}_hdl_{sy}", (0.11, 0.026, 0.020), (hx_loc - dir_sign * 0.04, sy * (leaf_t / 2 + 0.026), 0.96), mats["brass"], col, 0.004, 1, pivot)
+        _door_leaf(f"{prefix}_{did}", dir_sign, 0.0, leaf_w, leaf_t, leaf_h, panel_mat, is_main or is_upper_main, mats, col, pivot)
         collider = {
             "minX": round(cx - w / 2, 4), "maxX": round(cx + w / 2, 4),
             "minZ": round(cz - thick_m / 2 - 0.04, 4), "maxZ": round(cz + thick_m / 2 + 0.04, 4),
@@ -627,18 +676,7 @@ def _build_door(op, thick_m, base_elev_m, floor_index, mats, col, doors_meta, pa
             },
         )
         # In Blender Z-up, glTF +Z maps to Blender -Y!
-        make_beveled_box(f"{prefix}_{did}_leaf", (leaf_t, leaf_w, leaf_h), (0, -dir_sign * leaf_w / 2, leaf_h / 2), panel_mat, col, 0.007, 1, pivot)
-        for frac_z in (0.27, 0.68):
-            make_beveled_box(f"{prefix}_{did}_pnl_{frac_z:.2f}", (leaf_t + 0.016, leaf_w * 0.70, leaf_h * 0.25), (0, -dir_sign * leaf_w / 2, leaf_h * frac_z), mats["door_frame"], col, 0.005, 1, pivot)
-        hz_loc = -dir_sign * (leaf_w - 0.11)
-        if is_main or is_upper_main:
-            for sx in (-1, 1):
-                make_cylinder(f"{prefix}_{did}_hdl_{sx}", 0.012, 0.42, (sx * (leaf_t / 2 + 0.036), hz_loc, 1.02), mats["brass"], col, 10, parent=pivot)
-                for oz in (0.86, 1.18):
-                    make_beveled_box(f"{prefix}_{did}_stf_{sx}_{oz:.2f}", (0.032, 0.022, 0.022), (sx * (leaf_t / 2 + 0.018), hz_loc, oz), mats["brass"], col, 0.003, 1, pivot)
-        else:
-            for sx in (-1, 1):
-                make_beveled_box(f"{prefix}_{did}_hdl_{sx}", (0.026, 0.11, 0.020), (sx * (leaf_t / 2 + 0.026), hz_loc + dir_sign * 0.04, 0.96), mats["brass"], col, 0.004, 1, pivot)
+        _door_leaf(f"{prefix}_{did}", dir_sign, -math.pi / 2, leaf_w, leaf_t, leaf_h, panel_mat, is_main or is_upper_main, mats, col, pivot)
         collider = {
             "minX": round(cx - thick_m / 2 - 0.04, 4), "maxX": round(cx + thick_m / 2 + 0.04, 4),
             "minZ": round(cz - w / 2, 4), "maxZ": round(cz + w / 2, 4),
@@ -659,39 +697,21 @@ def _build_door(op, thick_m, base_elev_m, floor_index, mats, col, doors_meta, pa
         })
 
 
-def _build_pleated_curtains(prefix, wid, is_h, ext_s, w, h, thick_m, y_mid, cx, cz, mats, col, parent):
-    """Tailored pleated side curtains hung from a slim dark metal rod with end brackets."""
-    rod_y = y_mid + h * 0.5 + 0.14
-    rod_w = w + 0.44
-    cur_w = min(0.30, w * 0.24)
-    cur_h = h + 0.34
-    fold_n = 3
-    fold_w = cur_w / fold_n
-    if is_h:
-        in_z = cz - ext_s * (thick_m * 0.5 + 0.085)
-        rod = make_cylinder(f"{prefix}_{wid}_rod", 0.011, rod_w, g2b(cx, rod_y, in_z), mats["window_frame"], col, 10, (0, math.pi * 0.5, 0), parent=parent)
-        _ = rod
-        for sx in (-1, 1):
-            # Mounting bracket
-            make_uv_box(f"{prefix}_{wid}_brk{sx}", 0.022, 0.022, 0.075, cx + sx * (rod_w * 0.5 - 0.08), rod_y, in_z + ext_s * 0.036, mats["window_frame"], col, 1.0, parent)
-            edge_x = cx + sx * (w * 0.5 + 0.14 - cur_w * 0.5)
-            for fi in range(fold_n):
-                fx = edge_x + (fi - (fold_n - 1) * 0.5) * (fold_w * 0.88)
-                fz = in_z + (0.014 if fi % 2 == 0 else -0.014)
-                make_uv_box(f"{prefix}_{wid}_cur{sx}_{fi}", fold_w * 1.02, cur_h, 0.022, fx, y_mid - 0.02, fz, mats["curtain"], col, 1.0, parent)
-    else:
-        in_x = cx - ext_s * (thick_m * 0.5 + 0.085)
-        make_cylinder(f"{prefix}_{wid}_rod", 0.011, rod_w, g2b(in_x, rod_y, cz), mats["window_frame"], col, 10, (math.pi * 0.5, 0, 0), parent=parent)
-        for sz in (-1, 1):
-            make_uv_box(f"{prefix}_{wid}_brk{sz}", 0.075, 0.022, 0.022, in_x + ext_s * 0.036, rod_y, cz + sz * (rod_w * 0.5 - 0.08), mats["window_frame"], col, 1.0, parent)
-            edge_z = cz + sz * (w * 0.5 + 0.14 - cur_w * 0.5)
-            for fi in range(fold_n):
-                fz = edge_z + (fi - (fold_n - 1) * 0.5) * (fold_w * 0.88)
-                fx = in_x + (0.014 if fi % 2 == 0 else -0.014)
-                make_uv_box(f"{prefix}_{wid}_cur{sz}_{fi}", 0.022, cur_h, fold_w * 1.02, fx, y_mid - 0.02, fz, mats["curtain"], col, 1.0, parent)
+def _build_curtains(prefix, wid, is_h, ext_s, w, h, thick_m, y0, base_elev_m, cx, cz, mats, col, parent, to_floor, reach):
+    """Rod with sheer and pleated drapes; full length where nothing stands below the window."""
+    off = thick_m * 0.5 + 0.090
+    gx, gz = (cx, cz - ext_s * off) if is_h else (cx - ext_s * off, cz)
+    g = make_empty_group(f"{prefix}_{wid}_cset", g2b(gx, base_elev_m, gz), col, parent)
+    # Local +Y points at the wall, so local +X runs against the plan axis on south and west walls.
+    wall_dir = Vector(g2b(0, 0, ext_s) if is_h else g2b(ext_s, 0, 0))
+    g.rotation_euler = (0, 0, math.atan2(-wall_dir.x, wall_dir.y))
+    sill = y0 - base_elev_m
+    top = sill + h + 0.15
+    drop = top - 0.050 if to_floor else h + 0.36
+    add_curtains(f"{prefix}_{wid}", w, top, drop, mats, col, g, seed=int(abs(cx * 31 + cz * 17)), reach=reach[::-1] if (ext_s > 0) == is_h else reach)
 
 
-def _build_window(op, thick_m, base_elev_m, is_ext, wall_side, floor_index, mats, col, windows_meta, parent, prefix, allow_curtain=True):
+def _build_window(op, thick_m, base_elev_m, is_ext, wall_side, floor_index, mats, col, windows_meta, parent, prefix, allow_curtain=True, drape_floor=False, reach=(9.0, 9.0)):
     is_h = op["orientation"] == "h"
     is_vent = op.get("kind") == "ventilator"
     w = float(op["widthM"])
@@ -703,6 +723,8 @@ def _build_window(op, thick_m, base_elev_m, is_ext, wall_side, floor_index, mats
     f_d = min(thick_m - 0.01, 0.15)
     jamb_h = max(0.08, h - 2 * f_t - 0.002)
     wid = op.get("id") or f"win_{floor_index}_{cx:.2f}_{cz:.2f}"
+    if floor_index:  # plan ids restart on every floor; the viewer finds the moving part by name
+        wid = f"f{floor_index}_{wid}"
     ext_s = (-1 if wall_side == "north" else 1) if is_h else (-1 if wall_side == "west" else 1)
     sash_t = 0.030
     sash_d = 0.034
@@ -762,7 +784,7 @@ def _build_window(op, thick_m, base_elev_m, is_ext, wall_side, floor_index, mats
                     "slideDist": slide_dist, "basePos": round(cx + half_w * 0.5, 4), "floorIndex": int(floor_index),
                 })
             if is_ext and allow_curtain and wall_side and w >= 1.05:
-                _build_pleated_curtains(prefix, wid, True, ext_s, w, h, thick_m, y_mid, cx, cz, mats, col, parent)
+                _build_curtains(prefix, wid, True, ext_s, w, h, thick_m, y0, base_elev_m, cx, cz, mats, col, parent, drape_floor, reach)
     else:
         make_uv_box(f"{prefix}_{wid}_sill", thick_m + 0.13, 0.044, w + 0.16, cx, y0 + 0.018, cz, mats["window_sill"], col, 1.0, parent, bevel=0.005)
         if is_ext and not is_vent and wall_side:
@@ -812,7 +834,7 @@ def _build_window(op, thick_m, base_elev_m, is_ext, wall_side, floor_index, mats
                     "slideDist": slide_dist, "basePos": round(cz + half_w * 0.5, 4), "floorIndex": int(floor_index),
                 })
             if is_ext and allow_curtain and wall_side and w >= 1.05:
-                _build_pleated_curtains(prefix, wid, False, ext_s, w, h, thick_m, y_mid, cx, cz, mats, col, parent)
+                _build_curtains(prefix, wid, False, ext_s, w, h, thick_m, y0, base_elev_m, cx, cz, mats, col, parent, drape_floor, reach)
 
 
 def _build_union_roof_parapets(plates, p_h, p_t, y_base, cutouts, mats, col, colliders, floor_index, parent):
@@ -968,19 +990,19 @@ def _build_external_staircase(es, floor_to_floor_m, mats, col, colliders, stair_
             if direction == "south":
                 p0_w = (fb["cxM"], f_start_y - 0.036, fb["minZM"])
                 p1_w = (fb["cxM"], f_end_y - 0.036, fb["maxZM"])
-                w_slab = fb["wM"] - 0.004
+                w_slab = fb["wM"] - 0.03
             elif direction == "north":
                 p0_w = (fb["cxM"], f_start_y - 0.036, fb["maxZM"])
                 p1_w = (fb["cxM"], f_end_y - 0.036, fb["minZM"])
-                w_slab = fb["wM"] - 0.004
+                w_slab = fb["wM"] - 0.03
             elif direction == "east":
                 p0_w = (fb["minXM"], f_start_y - 0.036, fb["czM"])
                 p1_w = (fb["maxXM"], f_end_y - 0.036, fb["czM"])
-                w_slab = fb["dM"] - 0.004
+                w_slab = fb["dM"] - 0.03
             else:
                 p0_w = (fb["maxXM"], f_start_y - 0.036, fb["czM"])
                 p1_w = (fb["minXM"], f_end_y - 0.036, fb["czM"])
-                w_slab = fb["dM"] - 0.004
+                w_slab = fb["dM"] - 0.03
             make_inclined_slab(f"st_waist_{ti}_{fi}", p0_w, p1_w, w_slab, 0.16, is_z, mats["wall_exterior"], col, 1.5, tg)
 
             for si in range(steps):
@@ -1674,21 +1696,23 @@ def build_house_scene(scene_data: dict, mats: dict) -> dict:
 
     # Gentle paved apron/walkway bordering non-road sides of compound wall (top=-0.015, no overlap w/ road or plot_lawn)
     ap_w = 1.20
+    tuck = 0.04  # paving runs in under the compound wall, so no grass shows in the joint
     ap_h = 0.062
     ap_y = -0.015 - ap_h * 0.5
     if facing != "north":
-        make_uv_box("site_apron_n", pb["wM"] + 2 * ap_w, ap_h, ap_w, pb["cxM"], ap_y, pb["minZM"] - ap_w * 0.5 - 0.004, mats["ped_path"], site_col, 1.8, site_root)
+        make_uv_box("site_apron_n", pb["wM"] + 2 * ap_w, ap_h, ap_w, pb["cxM"], ap_y, pb["minZM"] - ap_w * 0.5 + tuck, mats["ped_path"], site_col, 1.8, site_root)
     if facing != "south":
-        make_uv_box("site_apron_s", pb["wM"] + 2 * ap_w, ap_h, ap_w, pb["cxM"], ap_y, pb["maxZM"] + ap_w * 0.5 + 0.004, mats["ped_path"], site_col, 1.8, site_root)
-    z0_side = pb["minZM"] - (0.0 if facing == "north" else 0.004)
-    z1_side = pb["maxZM"] + (0.0 if facing == "south" else 0.004)
+        make_uv_box("site_apron_s", pb["wM"] + 2 * ap_w, ap_h, ap_w, pb["cxM"], ap_y, pb["maxZM"] + ap_w * 0.5 - tuck, mats["ped_path"], site_col, 1.8, site_root)
+    z0_side = pb["minZM"] - (0.0 if facing == "north" else -tuck)
+    z1_side = pb["maxZM"] + (0.0 if facing == "south" else -tuck)
     if facing != "west":
-        make_uv_box("site_apron_w", ap_w, ap_h, z1_side - z0_side, pb["minXM"] - ap_w * 0.5 - 0.004, ap_y, (z0_side + z1_side) * 0.5, mats["ped_path"], site_col, 1.8, site_root)
+        make_uv_box("site_apron_w", ap_w, ap_h, z1_side - z0_side, pb["minXM"] - ap_w * 0.5 + tuck, ap_y, (z0_side + z1_side) * 0.5, mats["ped_path"], site_col, 1.8, site_root)
     if facing != "east":
-        make_uv_box("site_apron_e", ap_w, ap_h, z1_side - z0_side, pb["maxXM"] + ap_w * 0.5 + 0.004, ap_y, (z0_side + z1_side) * 0.5, mats["ped_path"], site_col, 1.8, site_root)
+        make_uv_box("site_apron_e", ap_w, ap_h, z1_side - z0_side, pb["maxXM"] + ap_w * 0.5 - tuck, ap_y, (z0_side + z1_side) * 0.5, mats["ped_path"], site_col, 1.8, site_root)
 
     # Crisp plot lawn (top = +0.012, strictly above road_asphalt -0.025 and aprons -0.015)
-    make_uv_box("plot_lawn", pb["wM"], 0.087, pb["dM"], pb["cxM"], -0.0315, pb["czM"], mats["lawn"], site_col, 3.0, site_root)
+    lawn_in = float(plot.get("compoundWallThicknessM") or 0.1524)  # ends under the compound wall, not flush with its face
+    make_uv_box("plot_lawn", pb["wM"] - 1.3 * lawn_in, 0.087, pb["dM"] - 1.3 * lawn_in, pb["cxM"], -0.0315, pb["czM"], mats["lawn"], site_col, 3.0, site_root)
 
     # Compound wall (zero corner overlap!) + piers + modern slatted steel gates
     comp_root = make_empty_group("compound_walls", (0, 0, 0), site_col)
@@ -1706,10 +1730,18 @@ def build_house_scene(scene_data: dict, mats: dict) -> dict:
                 cuts.append((g["minXM"], g["maxXM"]) if is_h else (g["minZM"], g["maxZM"]))
         pier_cuts = [(c0 - 0.082, c1 + 0.082) for c0, c1 in cuts if c1 - c0 >= 0.5]
         segs = _subtract_intervals(u0, u1, pier_cuts, min_keep=0.06)
-        cap_u0 = u0 + (cap_oh + 0.002 if trim_caps else 0.0)
-        cap_u1 = u1 - (cap_oh + 0.002 if trim_caps else 0.0)
+        cap_u0 = u0 + (cap_oh - 0.004 if trim_caps else 0.0)
+        cap_u1 = u1 - (cap_oh - 0.004 if trim_caps else 0.0)
         cap_segs = _subtract_intervals(cap_u0, cap_u1, pier_cuts, min_keep=0.04)
+        road_side = side == facing
         for idx, (s0, s1) in enumerate(segs):
+            if road_side and s1 - s0 > 0.3:  # split-stone cladding on the street face
+                out = -1 if side in ("north", "west") else 1
+                face = fixed + out * (ct / 2 + 0.009)
+                if is_h:
+                    make_uv_box(f"cw_clad_{idx}", s1 - s0 - 0.004, ch - 0.02, 0.018, (s0 + s1) / 2, (ch - 0.02) / 2, face, mats["stone_clad"], site_col, 1.5, comp_root)
+                else:
+                    make_uv_box(f"cw_clad_{idx}", 0.018, ch - 0.02, s1 - s0 - 0.004, face, (ch - 0.02) / 2, (s0 + s1) / 2, mats["stone_clad"], site_col, 1.5, comp_root)
             if is_h:
                 make_uv_box(f"cw_{side}_{idx}", s1 - s0, ch, ct, (s0 + s1) / 2, ch / 2, fixed, mats["compound_wall"], site_col, 2.8, comp_root)
                 colliders.append({"minX": round(s0, 4), "maxX": round(s1, 4), "minZ": round(fixed - ct / 2, 4), "maxZ": round(fixed + ct / 2, 4), "minY": 0, "maxY": round(ch, 4), "floorIndex": 0})
@@ -1728,18 +1760,20 @@ def build_house_scene(scene_data: dict, mats: dict) -> dict:
             pier_h = ch + 0.16
             if is_h:
                 for ptag, px in (("pA", c0), ("pB", c1)):
-                    make_uv_box(f"gate_{ptag}_{side}_{idx}", 0.16, pier_h, ct + 0.09, px, pier_h * 0.5, fixed, mats["compound_wall"], site_col, 1.8, comp_root)
+                    make_uv_box(f"gate_{ptag}_{side}_{idx}", 0.16, pier_h, ct + 0.09, px, pier_h * 0.5, fixed, mats["stone_clad"], site_col, 1.5, comp_root)
                     make_uv_box(f"gate_{ptag}_cap_{side}_{idx}", 0.22, 0.055, ct + 0.15, px, pier_h + 0.029, fixed, mats["compound_cap"], site_col, 1.0, comp_root, bevel=0.005)
             else:
                 for ptag, pz in (("pA", c0), ("pB", c1)):
-                    make_uv_box(f"gate_{ptag}_{side}_{idx}", ct + 0.09, pier_h, 0.16, fixed, pier_h * 0.5, pz, mats["compound_wall"], site_col, 1.8, comp_root)
+                    make_uv_box(f"gate_{ptag}_{side}_{idx}", ct + 0.09, pier_h, 0.16, fixed, pier_h * 0.5, pz, mats["stone_clad"], site_col, 1.5, comp_root)
                     make_uv_box(f"gate_{ptag}_cap_{side}_{idx}", ct + 0.15, 0.055, 0.22, fixed, pier_h + 0.029, pz, mats["compound_cap"], site_col, 1.0, comp_root, bevel=0.005)
+            for ptag, pu in (("pA", c0), ("pB", c1)):
+                gate_lantern(f"gate_lamp_{ptag}_{side}_{idx}", pu if is_h else fixed, pier_h + 0.058, fixed if is_h else pu, mats, site_col, comp_root)
             _build_slatted_gate(side, idx, is_h, c0, c1, gh, fixed, mats, site_col, comp_root)
 
     emit_comp_edge("north", True, pb["minZM"] + ct / 2, pb["minXM"], pb["maxXM"], trim_caps=False)
     emit_comp_edge("south", True, pb["maxZM"] - ct / 2, pb["minXM"], pb["maxXM"], trim_caps=False)
-    emit_comp_edge("west", False, pb["minXM"] + ct / 2, pb["minZM"] + ct + 0.001, pb["maxZM"] - ct - 0.001, trim_caps=True)
-    emit_comp_edge("east", False, pb["maxXM"] - ct / 2, pb["minZM"] + ct + 0.001, pb["maxZM"] - ct - 0.001, trim_caps=True)
+    emit_comp_edge("west", False, pb["minXM"] + ct / 2, pb["minZM"] + ct - 0.001, pb["maxZM"] - ct + 0.001, trim_caps=True)  # 1 mm lap: no hairline at the corners
+    emit_comp_edge("east", False, pb["maxXM"] - ct / 2, pb["minZM"] + ct - 0.001, pb["maxZM"] - ct + 0.001, trim_caps=True)  # 1 mm lap: no hairline at the corners
 
     # Parking bay (top = 0.058), pedestrian path (top = 0.072), & vehicles (base = 0.060)
     if pk:
@@ -1784,6 +1818,7 @@ def build_house_scene(scene_data: dict, mats: dict) -> dict:
     ob_env = env["outerBounds"]
     pk_box = (pk or {}).get("bayBounds")
     rb_box = (rbath or {}).get("bounds")
+    planters = []
     for ci, (cx_p, cz_p) in enumerate([
         (pb["minXM"] + 0.58, pb["minZM"] + 0.58),
         (pb["maxXM"] - 0.58, pb["minZM"] + 0.58),
@@ -1795,6 +1830,13 @@ def build_house_scene(scene_data: dict, mats: dict) -> dict:
         if hits_box(pk_box, 0.9) or hits_box(rb_box, 0.8) or hits_box(ob_env, 0.55):
             continue
         build_shrub_planter(f"shrub_{ci}", cx_p, cz_p, mats, site_col, dark=(ci % 2 == 0))
+        planters.append({"minXM": cx_p - 0.4, "maxXM": cx_p + 0.4, "minZM": cz_p - 0.4, "maxZM": cz_p + 0.4})
+
+    keep = [bx for bx in (pk_box, (pk or {}).get("pedestrianPath"), rb_box, ob_env, env.get("frontWingOuterBounds"), (scene_data.get("externalStair") or {}).get("bounds"), *gates, *planters) if bx]
+    keep += [c["bounds"] for c in (env.get("frontCeilingSlab") or {}).get("columns") or []]
+    # Leave room to walk in through each gate.
+    keep += [{"minXM": g["minXM"] - (0 if facing in ("north", "south") else 1.6), "maxXM": g["maxXM"] + (0 if facing in ("north", "south") else 1.6), "minZM": g["minZM"] - (1.6 if facing in ("north", "south") else 0), "maxZM": g["maxZM"] + (1.6 if facing in ("north", "south") else 0)} for g in gates]
+    planting_beds(pb, ct, facing, keep, mats, site_col, site_root)
 
     # 2. Plinth under Ground Floor + crisp drip coping edge (NO coplanar overlap w/ slab_f0!)
     plinth_h = float(env["plinthHeightM"])
@@ -1880,7 +1922,7 @@ def build_house_scene(scene_data: dict, mats: dict) -> dict:
         # Corner pillars sealing perpendicular wall joins + matching continuous exterior facade cornice band
         for pi, cp in enumerate(fl.get("cornerPillars") or []):
             make_uv_box(f"cpil_f{fi}_{pi}", cp["wM"], clear_h, cp["dM"], cp["cxM"], y_top + clear_h * 0.5, cp["czM"], mats["wall_exterior"], fl_col, 2.4, walls_grp)
-            make_uv_box(f"cpil_band_f{fi}_{pi}", cp["wM"] + 0.028, 0.13, cp["dM"] + 0.028, cp["cxM"], y_top + clear_h - 0.075, cp["czM"], mats["wall_trim"], fl_col, 1.2, walls_grp)
+            make_uv_box(f"cpil_band_f{fi}_{pi}", cp["wM"] + 0.028, 0.13, cp["dM"] + 0.028, cp["cxM"], y_top + clear_h - 0.061, cp["czM"], mats["wall_trim"], fl_col, 1.2, walls_grp)
         for pi, cp in enumerate(fl.get("parapetCornerPillars") or []):
             ph = float(fl["parapetHeightM"])
             make_uv_box(f"pcpil_f{fi}_{pi}", cp["wM"], ph, cp["dM"], cp["cxM"], y_top + ph * 0.5, cp["czM"], mats["parapet"], fl_col, 2.4, walls_grp)
@@ -1909,6 +1951,8 @@ def build_house_scene(scene_data: dict, mats: dict) -> dict:
                 make_uv_box(f"pcol_sh_{ci}", b["wM"], shaft_h, b["dM"], b["cxM"], ped_top + 0.032 + shaft_h * 0.5, b["czM"], mats["wall_exterior"], fl_col, 1.8, walls_grp)
                 make_uv_box(f"pcol_cap_{ci}", b["wM"] + 0.06, cap_h, b["dM"] + 0.06, b["cxM"], cap_bot + cap_h * 0.5, b["czM"], mats["wall_trim"], fl_col, 1.0, walls_grp, bevel=0.006)
                 colliders.append({"minX": round(b["minXM"], 4), "maxX": round(b["maxXM"], 4), "minZ": round(b["minZM"], 4), "maxZ": round(b["maxZM"], 4), "minY": 0, "maxY": round(y_ceil, 4), "floorIndex": 0})
+            for bi, fb in enumerate(front_outers):
+                porch_lights(f"porch_lt_f{fi}_{bi}", fb, ceil_bot, [p["bounds"] for p in fl.get("parts", []) if p["type"] != "open_terrace"] + [c["bounds"] for c in fcs["columns"]], mats, fl_col, walls_grp)
             # Crisp structural drop-beams connecting the porch columns under the extended slab
             if front_outers:
                 beam_h = 0.16
@@ -1930,12 +1974,16 @@ def build_house_scene(scene_data: dict, mats: dict) -> dict:
             rm_walls = rm.get("walls") or fl_walls
             for idx, item in enumerate(rm.get("furniture") or []):
                 build_furniture_item(_prepare_furniture_item(item, rm, rm_walls), y_top, mats, furn_col, furn_grp, idx)
+            build_extras(rm, y_top, mats, furn_col, furn_grp)
             build_cove_panel(rm, y_ceil, mats, fl_col, ceil_grp, make_uv_box)
+            fan_at = None
             if rm.get("type") in FAN_ROOM_TYPES and rm.get("hasCeiling"):
                 prim = next((p for p in rm["parts"] if not p.get("isExtension")), rm["parts"][0])
                 min_span = min(prim["bounds"]["wM"], prim["bounds"]["dM"])
                 if min_span >= 2.05:
+                    fan_at = (prim["bounds"]["cxM"], prim["bounds"]["czM"])
                     build_ceiling_fan(f"fan_{rm['id']}", prim["bounds"]["cxM"], y_ceil - 0.025, prim["bounds"]["czM"], min_span, mats, fl_col, ceil_grp)
+            build_pendants(rm, y_top, y_ceil, mats, fl_col, ceil_grp, fan_at)
 
         # Ceiling planes & top-floor roof slab + continuous union parapet (water tank strictly OPT-IN!)
         ceil_in = [_clamp_plate(p["bounds"], 0.12 if p.get("mergeGroup") else 0.11, pb) for p in fl.get("parts", []) if p["type"] != "open_terrace"]
@@ -2080,6 +2128,7 @@ def build_isolated_room_scene(room: dict, mats: dict, col) -> dict:
     rm_walls = room.get("walls") or []
     for idx, item in enumerate(room.get("furniture") or []):
         build_furniture_item(_prepare_furniture_item(item, room, rm_walls), y_top, mats, col, furn_grp, idx)
+    build_extras(room, y_top, mats, col, furn_grp)
 
     if room.get("hasCeiling"):
         y_ceil = y_top + float(room["wallHeightM"])
@@ -2087,11 +2136,14 @@ def build_isolated_room_scene(room: dict, mats: dict, col) -> dict:
             b = p["bounds"]
             make_uv_box(f"rm_ceil_{p['id']}", b["wM"] + 0.22, 0.06, b["dM"] + 0.22, b["cxM"], y_ceil + 0.022, b["czM"], mats["ceiling"], col, 1.8, ceil_grp)
         build_cove_panel(room, y_ceil, mats, col, ceil_grp, make_uv_box, "rm_")
+        fan_at = None
         if room["type"] in FAN_ROOM_TYPES:
             prim = next((p for p in room["parts"] if not p.get("isExtension")), room["parts"][0])
             min_span = min(prim["bounds"]["wM"], prim["bounds"]["dM"])
             if min_span >= 2.05:
+                fan_at = (prim["bounds"]["cxM"], prim["bounds"]["czM"])
                 build_ceiling_fan(f"fan_{room['id']}", prim["bounds"]["cxM"], y_ceil - 0.025, prim["bounds"]["czM"], min_span, mats, col, ceil_grp)
+        build_pendants(room, y_top, y_ceil, mats, col, ceil_grp, fan_at, "rm_")
 
     prim = next((p for p in room["parts"] if not p.get("isExtension")), room["parts"][0])
     return {

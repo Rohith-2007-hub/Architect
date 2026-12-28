@@ -160,32 +160,36 @@ def _create_pbr_mat(
 
     if alpha < 0.99 and hasattr(mat, "blend_method"):
         mat.blend_method = "BLEND"
+    # Single-layer cloth and open lamp shades are seen from both sides; solids are not.
+    mat.use_backface_culling = not any(k in name for k in ("Curtain", "Shade", "Foliage", "Throw", "Duvet", "Pendant", "Brass", "Glass"))
     return mat
 
 
 def build_material_library(textures: dict) -> dict:
     """Create and return the full coordinated modern Indian residential material dict."""
+    def hd(name, fallback):
+        """Scanned set when it is installed, else the procedural one."""
+        return textures.get(f"hd_{name}") or textures.get(fallback)
+
     mats = {
         # Architecture
         "wall_exterior": _create_pbr_mat(
-            "Mat_Wall_Exterior", textures.get("ext_stucco"),
-            base_color=(0.89, 0.86, 0.80, 1.0), roughness=0.88, normal_strength=0.45,
-            specular_ior=0.32,
+            "Mat_Wall_Exterior", hd("plaster", "ext_stucco"),
+            base_color=(0.89, 0.86, 0.80, 1.0), roughness=0.88, normal_strength=0.6,
+            tint=(0.95, 0.925, 0.88, 1.0), specular_ior=0.32,
         ),
         "wall_interior": _create_pbr_mat(
-            "Mat_Wall_Interior", textures.get("int_plaster"),
-            base_color=(0.95, 0.93, 0.89, 1.0), roughness=0.92, normal_strength=0.22,
-            specular_ior=0.28,
+            "Mat_Wall_Interior", hd("plaster", "int_plaster"), base_color=(0.9, 0.87, 0.82, 1.0), roughness=0.86, normal_strength=0.35, tint=(0.93, 0.895, 0.84, 1.0), specular_ior=0.25,
         ),
         "wall_trim": _create_pbr_mat(
             "Mat_Wall_Trim", textures.get("ext_stucco"),
             base_color=(0.76, 0.72, 0.66, 1.0), roughness=0.80, normal_strength=0.32,
-            tint=(0.84, 0.81, 0.77, 1.0), specular_ior=0.35,
+            tint=(0.40, 0.375, 0.35, 1.0), specular_ior=0.35,
         ),
         "parapet": _create_pbr_mat(
-            "Mat_Parapet", textures.get("ext_stucco"),  # same finish as the compound wall below
-            base_color=(0.81, 0.78, 0.72, 1.0), roughness=0.90, normal_strength=0.45,
-            tint=(0.66, 0.61, 0.55, 1.0), specular_ior=0.28,
+            "Mat_Parapet", hd("plaster", "ext_stucco"),
+            base_color=(0.81, 0.78, 0.72, 1.0), roughness=0.90, normal_strength=0.6,
+            tint=(0.95, 0.925, 0.88, 1.0), specular_ior=0.28,
         ),
         "compound_wall": _create_pbr_mat(
             "Mat_Compound_Wall", textures.get("ext_stucco"),
@@ -208,14 +212,12 @@ def build_material_library(textures: dict) -> dict:
             tint=(0.84, 0.83, 0.81, 1.0), specular_ior=0.30,
         ),
         "ceiling": _create_pbr_mat(
-            "Mat_Ceiling_White", textures.get("int_plaster"),
-            base_color=(0.95, 0.94, 0.92, 1.0), roughness=0.94, normal_strength=0.14,
-            specular_ior=0.22,
+            "Mat_Ceiling_White", hd("plaster", "int_plaster"), base_color=(0.95, 0.94, 0.92, 1.0), roughness=0.92, normal_strength=0.1, tint=(0.985, 0.975, 0.955, 1.0), specular_ior=0.2,
         ),
         "roof": _create_pbr_mat(
             "Mat_Roof_Tile", textures.get("roof_tile"),
             base_color=(0.80, 0.77, 0.72, 1.0), roughness=0.84, normal_strength=0.38,
-            specular_ior=0.28,
+            tint=(0.74, 0.66, 0.57, 1.0), specular_ior=0.28,
         ),
         "skirting": _create_pbr_mat(
             "Mat_Skirting_Granite", textures.get("granite_dark"),
@@ -225,9 +227,7 @@ def build_material_library(textures: dict) -> dict:
 
         # Finishes (finishes.py)
         "wall_tile": _create_pbr_mat(
-            "Mat_Tile_Wall", textures.get("bath_tile"),
-            base_color=(0.80, 0.78, 0.73, 1.0), roughness=0.30, normal_strength=0.40,
-            tint=(0.86, 0.82, 0.75, 1.0), coat=0.35, coat_roughness=0.15,
+            "Mat_Tile_Wall", hd("bath_slab", "bath_tile"), base_color=(0.72, 0.69, 0.65, 1.0), roughness=0.18, normal_strength=0.5, specular_ior=0.5,
         ),
         "backsplash": _create_pbr_mat(
             "Mat_Tile_Wall_Kitchen", textures.get("metro_tile"),
@@ -235,42 +235,33 @@ def build_material_library(textures: dict) -> dict:
             coat=0.45, coat_roughness=0.12,
         ),
         "accent_master": _create_pbr_mat(
-            "Mat_Accent_Sage", textures.get("int_plaster"), roughness=0.92, normal_strength=0.22,
-            tint=(0.36, 0.42, 0.36, 1.0), specular_ior=0.25,
+            "Mat_Accent_Sage", hd("plaster", "int_plaster"), roughness=0.88, normal_strength=0.35, tint=(0.42, 0.455, 0.385, 1.0), specular_ior=0.22,
         ),
         "accent_bedroom": _create_pbr_mat(
-            "Mat_Accent_Clay", textures.get("int_plaster"), roughness=0.92, normal_strength=0.22,
-            tint=(0.62, 0.43, 0.33, 1.0), specular_ior=0.25,
+            "Mat_Accent_Clay", hd("plaster", "int_plaster"), roughness=0.88, normal_strength=0.35, tint=(0.7, 0.565, 0.465, 1.0), specular_ior=0.22,
         ),
         "stone_clad": _create_pbr_mat(
-            "Mat_Stone_Clad", textures.get("ledge_stone"),
-            base_color=(0.42, 0.38, 0.33, 1.0), roughness=0.86, normal_strength=0.9, specular_ior=0.30,
+            "Mat_Stone_Clad", hd("stone_wall", "ledge_stone"), base_color=(0.5, 0.45, 0.39, 1.0), roughness=0.8, normal_strength=1.0, specular_ior=0.3,
         ),
+        "balcony_glass": _create_pbr_mat("Mat_Balcony_Glass", base_color=(0.80, 0.90, 0.90, 1.0), roughness=0.05, alpha=0.22),
+        "headlamp": _create_pbr_mat("Mat_Headlamp", base_color=(0.86, 0.90, 0.94, 1.0), roughness=0.08, metallic=0.55, coat=1.0, coat_roughness=0.03),
+        "tail_lamp": _create_pbr_mat("Mat_Tail_Lamp", base_color=(0.42, 0.015, 0.02, 1.0), roughness=0.12, coat=1.0, coat_roughness=0.04),
         "facade_wood": _create_pbr_mat(
-            "Mat_Facade_Wood", textures.get("teak_wood"),
-            base_color=(0.45, 0.28, 0.16, 1.0), roughness=0.55, normal_strength=0.40, specular_ior=0.35,
-            tint=(0.62, 0.60, 0.60, 1.0),
+            "Mat_Facade_Wood", hd("teak", "teak_wood"), base_color=(0.4, 0.26, 0.17, 1.0), roughness=0.5, normal_strength=0.35, uv_scale=(0.5, 0.5), coat=0.08, coat_roughness=0.14, specular_ior=0.45, tint=(0.72, 0.6, 0.5, 1.0),
         ),
         "cove_glow": _create_pbr_mat(
-            "Mat_Cove_Glow", base_color=(1.0, 0.90, 0.74, 1.0), roughness=0.6,
-            emission=(1.0, 0.80, 0.52, 1.0), emission_strength=1.6,
+            "Mat_Cove_Glow", base_color=(1.0, 0.86, 0.66, 1.0), roughness=0.6, emission=(1.0, 0.72, 0.42, 1.0), emission_strength=2.6,
         ),
 
         # Floors (uv_scale stays 1.0; metric span comes from tile_span_for_room())
         "floor_living": _create_pbr_mat(
-            "Mat_Floor_Marble", textures.get("marble_tile"),
-            base_color=(0.92, 0.90, 0.86, 1.0), roughness=0.28, normal_strength=0.26,
-            coat=0.12, coat_roughness=0.22, specular_ior=0.46,
+            "Mat_Floor_Marble", hd("statuario", "marble_tile"), base_color=(0.9, 0.88, 0.85, 1.0), roughness=0.13, normal_strength=0.4, specular_ior=0.5,
         ),
         "floor_bedroom": _create_pbr_mat(
-            "Mat_Floor_Wood", textures.get("wood_floor"),
-            base_color=(0.68, 0.53, 0.37, 1.0), roughness=0.52, normal_strength=0.40,
-            coat=0.06, coat_roughness=0.28, specular_ior=0.40,
+            "Mat_Floor_Wood", hd("plank_floor", "wood_floor"), base_color=(0.6, 0.46, 0.32, 1.0), roughness=0.36, normal_strength=0.5, coat=0.12, coat_roughness=0.2, specular_ior=0.42,
         ),
         "floor_bath": _create_pbr_mat(
-            "Mat_Floor_Bath", textures.get("bath_tile"),
-            base_color=(0.83, 0.83, 0.81, 1.0), roughness=0.66, normal_strength=0.36,
-            specular_ior=0.36,
+            "Mat_Floor_Bath", hd("bath_slab", "bath_tile"), base_color=(0.6, 0.57, 0.53, 1.0), roughness=0.3, normal_strength=0.5, tint=(0.8, 0.78, 0.76, 1.0), specular_ior=0.4,
         ),
         "floor_kitchen": _create_pbr_mat(
             "Mat_Floor_Kitchen", textures.get("kitchen_tile"),
@@ -278,14 +269,10 @@ def build_material_library(textures: dict) -> dict:
             coat=0.08, coat_roughness=0.26, specular_ior=0.42,
         ),
         "floor_terrace": _create_pbr_mat(
-            "Mat_Floor_Terrace", textures.get("terrace_tile"),
-            base_color=(0.75, 0.70, 0.62, 1.0), roughness=0.78, normal_strength=0.48,
-            specular_ior=0.32,
+            "Mat_Floor_Terrace", hd("limestone", "terrace_tile"), base_color=(0.75, 0.7, 0.67, 1.0), roughness=0.62, normal_strength=0.6, specular_ior=0.32,
         ),
         "floor_pooja": _create_pbr_mat(
-            "Mat_Floor_Pooja", textures.get("marble_tile"),
-            base_color=(0.94, 0.90, 0.82, 1.0), roughness=0.24, normal_strength=0.22,
-            tint=(1.0, 0.95, 0.86, 1.0), coat=0.24, coat_roughness=0.18, specular_ior=0.50,
+            "Mat_Floor_Pooja", hd("statuario", "marble_tile"), base_color=(0.92, 0.88, 0.8, 1.0), roughness=0.13, normal_strength=0.4, tint=(1.0, 0.95, 0.86, 1.0), specular_ior=0.5,
         ),
 
         # Site
@@ -310,40 +297,28 @@ def build_material_library(textures: dict) -> dict:
             specular_ior=0.28,
         ),
         "paving": _create_pbr_mat(
-            "Mat_Paving_Stone", textures.get("paving_stone"),
-            base_color=(0.58, 0.57, 0.55, 1.0), roughness=0.84, normal_strength=0.55,
-            specular_ior=0.30,
+            "Mat_Paving_Stone", hd("paver", "paving_stone"), base_color=(0.62, 0.59, 0.55, 1.0), roughness=0.82, normal_strength=0.8, specular_ior=0.3,
         ),
         "ped_path": _create_pbr_mat(
-            "Mat_Pedestrian_Path", textures.get("terrace_tile"),
-            base_color=(0.78, 0.74, 0.67, 1.0), roughness=0.78, normal_strength=0.40,
-            tint=(0.98, 0.96, 0.92, 1.0), specular_ior=0.32,
+            "Mat_Pedestrian_Path", hd("paver", "terrace_tile"), base_color=(0.7, 0.67, 0.62, 1.0), roughness=0.8, normal_strength=0.8, tint=(1.0, 0.965, 0.9, 1.0), specular_ior=0.3,
         ),
 
         # Openings & Metals
         "door_frame": _create_pbr_mat(
-            "Mat_Door_Frame", textures.get("teak_wood"),
-            base_color=(0.26, 0.16, 0.10, 1.0), roughness=0.46, normal_strength=0.38,
-            tint=(0.66, 0.56, 0.48, 1.0), coat=0.10, coat_roughness=0.28,
+            "Mat_Door_Frame", hd("teak", "teak_wood"), base_color=(0.4, 0.26, 0.17, 1.0), roughness=0.38, normal_strength=0.35, uv_scale=(0.72, 0.72), coat=0.2, coat_roughness=0.14, specular_ior=0.45, tint=(0.62, 0.52, 0.45, 1.0),
         ),
         "door_panel": _create_pbr_mat(
-            "Mat_Door_Panel", textures.get("teak_wood"),
-            base_color=(0.48, 0.31, 0.19, 1.0), roughness=0.42, normal_strength=0.42,
-            coat=0.16, coat_roughness=0.24,
+            "Mat_Door_Panel", hd("teak", "teak_wood"), base_color=(0.4, 0.26, 0.17, 1.0), roughness=0.34, normal_strength=0.35, uv_scale=(0.72, 0.72), coat=0.28, coat_roughness=0.14, specular_ior=0.45, tint=(0.8, 0.7, 0.62, 1.0),
         ),
         "main_door_panel": _create_pbr_mat(
-            "Mat_Main_Door_Panel", textures.get("teak_wood"),
-            base_color=(0.34, 0.20, 0.12, 1.0), roughness=0.34, normal_strength=0.46,
-            coat=0.30, coat_roughness=0.18, tint=(0.78, 0.64, 0.52, 1.0),
+            "Mat_Main_Door_Panel", hd("teak", "teak_wood"), base_color=(0.4, 0.26, 0.17, 1.0), roughness=0.28, normal_strength=0.35, uv_scale=(0.72, 0.72), coat=0.45, coat_roughness=0.14, specular_ior=0.45, tint=(0.6, 0.46, 0.38, 1.0),
         ),
         "window_frame": _create_pbr_mat(
             "Mat_Window_Frame", base_color=(0.13, 0.15, 0.17, 1.0), roughness=0.38,
             metallic=0.78, specular_ior=0.55,
         ),
         "window_sill": _create_pbr_mat(
-            "Mat_Granite_Dark", textures.get("granite_dark"),
-            base_color=(0.15, 0.16, 0.18, 1.0), roughness=0.24, normal_strength=0.26,
-            coat=0.28, coat_roughness=0.20,
+            "Mat_Granite_Dark", hd("slab_dark", "granite_dark"), base_color=(0.1, 0.1, 0.1, 1.0), roughness=0.14, normal_strength=0.1, uv_scale=(0.8, 0.8), specular_ior=0.5,
         ),
         "glass": _create_pbr_mat(
             "Mat_Glass", base_color=(0.78, 0.87, 0.92, 1.0), roughness=0.04,
@@ -354,24 +329,20 @@ def build_material_library(textures: dict) -> dict:
             metallic=0.04, alpha=0.18, coat=0.85, coat_roughness=0.06, specular_ior=0.62,
         ),
         "mirror": _create_pbr_mat(
-            "Mat_Mirror", base_color=(0.90, 0.92, 0.94, 1.0), roughness=0.03,
-            metallic=0.98, specular_ior=0.70,
+            "Mat_Mirror", base_color=(0.92, 0.93, 0.93, 1.0), roughness=0.02, metallic=1.0,
         ),
         "chrome": _create_pbr_mat(
-            "Mat_Chrome", base_color=(0.86, 0.88, 0.90, 1.0), roughness=0.14,
-            metallic=0.96, specular_ior=0.70,
+            "Mat_Chrome", base_color=(0.8, 0.81, 0.82, 1.0), roughness=0.07, metallic=1.0,
         ),
         "steel": _create_pbr_mat(
-            "Mat_Brushed_Steel", base_color=(0.66, 0.68, 0.70, 1.0), roughness=0.28,
-            metallic=0.90, specular_ior=0.60,
+            "Mat_Brushed_Steel", base_color=(0.6, 0.6, 0.6, 1.0), roughness=0.27, metallic=1.0,
         ),
         "railing": _create_pbr_mat(
             "Mat_Railing_Steel", base_color=(0.18, 0.21, 0.24, 1.0), roughness=0.34,
             metallic=0.82, specular_ior=0.55,
         ),
         "brass": _create_pbr_mat(
-            "Mat_Brass", base_color=(0.64, 0.48, 0.24, 1.0), roughness=0.30,
-            metallic=0.92, specular_ior=0.62,
+            "Mat_Brass", base_color=(0.7, 0.5, 0.25, 1.0), roughness=0.24, metallic=1.0,
         ),
         "gate_metal": _create_pbr_mat(
             "Mat_Gate_Metal", base_color=(0.14, 0.16, 0.18, 1.0), roughness=0.42,
@@ -380,9 +351,7 @@ def build_material_library(textures: dict) -> dict:
 
         # Staircase (fixed invalid tint > 1.0 with dedicated honed grey granite texture!)
         "stair_tread": _create_pbr_mat(
-            "Mat_Stair_Tread", textures.get("granite_grey"),
-            base_color=(0.54, 0.52, 0.49, 1.0), roughness=0.46, normal_strength=0.35,
-            coat=0.08, coat_roughness=0.28, specular_ior=0.42,
+            "Mat_Stair_Tread", textures.get("granite_grey"), base_color=(0.54, 0.52, 0.49, 1.0), roughness=0.3, normal_strength=0.3, specular_ior=0.45,
         ),
         "stair_riser": _create_pbr_mat(
             "Mat_Stair_Riser", textures.get("ext_stucco"),
@@ -392,83 +361,161 @@ def build_material_library(textures: dict) -> dict:
 
         # Furniture & Fabrics (seam-free oak/teak + soft linen weave!)
         "sofa_fabric": _create_pbr_mat(
-            "Mat_Sofa_Fabric", textures.get("fabric_weave"),
-            base_color=(0.44, 0.42, 0.38, 1.0), roughness=0.92, normal_strength=0.30,
-            uv_scale=(2.5, 2.5), tint=(0.48, 0.46, 0.42, 1.0), specular_ior=0.20,
+            "Mat_Sofa_Fabric", hd("linen", "fabric_weave"), base_color=(0.66, 0.6, 0.52, 1.0), roughness=0.92, normal_strength=0.8, uv_scale=(3.0, 3.0), tint=(0.66, 0.6, 0.52, 1.0), specular_ior=0.22,
         ),
         "sofa_cushion": _create_pbr_mat(
-            "Mat_Sofa_Cushion", textures.get("fabric_weave"),
-            base_color=(0.76, 0.58, 0.42, 1.0), roughness=0.90, normal_strength=0.30,
-            uv_scale=(2.8, 2.8), tint=(0.84, 0.65, 0.46, 1.0), specular_ior=0.22,
+            "Mat_Sofa_Cushion", hd("velvet", "fabric_weave"), base_color=(0.62, 0.3, 0.16, 1.0), roughness=0.92, normal_strength=0.55, uv_scale=(2.6, 2.6), tint=(0.62, 0.3, 0.16, 1.0), specular_ior=0.22,
         ),
         "wood_walnut": _create_pbr_mat(
-            "Mat_Wood_Walnut", textures.get("teak_wood"),
-            base_color=(0.34, 0.22, 0.14, 1.0), roughness=0.40, normal_strength=0.38,
-            coat=0.18, coat_roughness=0.24, tint=(0.76, 0.66, 0.58, 1.0),
+            "Mat_Wood_Walnut", hd("walnut", "teak_wood"), base_color=(0.4, 0.26, 0.17, 1.0), roughness=0.36, normal_strength=0.35, uv_scale=(0.72, 0.72), coat=0.22, coat_roughness=0.14, specular_ior=0.45,
         ),
         "wood_oak": _create_pbr_mat(
-            "Mat_Wood_Oak", textures.get("oak_wood"),
-            base_color=(0.76, 0.62, 0.46, 1.0), roughness=0.48, normal_strength=0.34,
-            coat=0.08, coat_roughness=0.28,
+            "Mat_Wood_Oak", hd("oak", "oak_wood"), base_color=(0.4, 0.26, 0.17, 1.0), roughness=0.44, normal_strength=0.35, uv_scale=(0.9, 0.9), coat=0.1, coat_roughness=0.14, specular_ior=0.45,
         ),
         "bed_sheet": _create_pbr_mat(
-            "Mat_Bed_Sheet", textures.get("fabric_weave"),
-            base_color=(0.94, 0.93, 0.90, 1.0), roughness=0.90, normal_strength=0.18,
-            uv_scale=(3.2, 3.2), tint=(0.98, 0.97, 0.95, 1.0), specular_ior=0.20,
+            "Mat_Bed_Sheet", hd("cotton", "fabric_weave"), base_color=(0.97, 0.955, 0.93, 1.0), roughness=0.92, normal_strength=0.35, uv_scale=(3.4, 3.4), tint=(0.97, 0.955, 0.93, 1.0), specular_ior=0.22,
         ),
         "bed_duvet": _create_pbr_mat(
-            "Mat_Bed_Duvet", textures.get("fabric_weave"),
-            base_color=(0.42, 0.48, 0.44, 1.0), roughness=0.92, normal_strength=0.26,
-            uv_scale=(2.6, 2.6), tint=(0.46, 0.52, 0.48, 1.0), specular_ior=0.20,
+            "Mat_Bed_Duvet", hd("satin", "fabric_weave"), base_color=(0.88, 0.83, 0.75, 1.0), roughness=0.6, normal_strength=0.45, uv_scale=(2.6, 2.6), tint=(0.88, 0.83, 0.75, 1.0), specular_ior=0.22,
         ),
         "bed_pillow": _create_pbr_mat(
-            "Mat_Bed_Pillow", textures.get("fabric_weave"),
-            base_color=(0.95, 0.94, 0.91, 1.0), roughness=0.92, normal_strength=0.20,
-            uv_scale=(3.0, 3.0), tint=(0.99, 0.98, 0.96, 1.0), specular_ior=0.20,
+            "Mat_Bed_Pillow", hd("cotton", "fabric_weave"), base_color=(0.985, 0.975, 0.955, 1.0), roughness=0.92, normal_strength=0.35, uv_scale=(3.4, 3.4), tint=(0.985, 0.975, 0.955, 1.0), specular_ior=0.22,
         ),
         "wardrobe": _create_pbr_mat(
-            "Mat_Wardrobe", textures.get("oak_wood"),
-            base_color=(0.86, 0.83, 0.77, 1.0), roughness=0.48, normal_strength=0.10,
-            tint=(0.90, 0.87, 0.82, 1.0), coat=0.08, coat_roughness=0.30, specular_ior=0.40,
+            "Mat_Wardrobe", base_color=(0.8, 0.765, 0.7, 1.0), roughness=0.16, coat=0.55, coat_roughness=0.06, specular_ior=0.5,
         ),
         "cabinet_lower": _create_pbr_mat(
-            "Mat_Kitchen_Cab_Lower", base_color=(0.30, 0.36, 0.33, 1.0), roughness=0.38,
-            coat=0.18, coat_roughness=0.24, specular_ior=0.45,
+            "Mat_Kitchen_Cab_Lower", base_color=(0.155, 0.195, 0.172, 1.0), roughness=0.42, coat=0.12, coat_roughness=0.25, specular_ior=0.45,
         ),
         "cabinet_upper": _create_pbr_mat(
-            "Mat_Kitchen_Cab_Upper", base_color=(0.90, 0.88, 0.83, 1.0), roughness=0.36,
-            coat=0.18, coat_roughness=0.24, specular_ior=0.44,
+            "Mat_Kitchen_Cab_Upper", base_color=(0.86, 0.835, 0.785, 1.0), roughness=0.13, coat=0.6, coat_roughness=0.05, specular_ior=0.5,
         ),
         "countertop": _create_pbr_mat(
-            "Mat_Kitchen_Countertop", textures.get("granite_dark"),
-            base_color=(0.14, 0.15, 0.17, 1.0), roughness=0.22, normal_strength=0.26,
-            coat=0.36, coat_roughness=0.18, specular_ior=0.55,
+            "Mat_Kitchen_Countertop", hd("slab_white", "granite_dark"), base_color=(0.9, 0.89, 0.87, 1.0), roughness=0.12, normal_strength=0.1, uv_scale=(0.62, 0.62), specular_ior=0.5,
         ),
         "ceramic": _create_pbr_mat(
-            "Mat_Ceramic_White", base_color=(0.94, 0.94, 0.93, 1.0), roughness=0.18,
-            coat=0.52, coat_roughness=0.12, specular_ior=0.55,
+            "Mat_Ceramic_White", base_color=(0.91, 0.905, 0.89, 1.0), roughness=0.09, coat=0.5, coat_roughness=0.04, specular_ior=0.55,
         ),
         "tv_screen": _create_pbr_mat(
-            "Mat_TV_Screen", base_color=(0.03, 0.04, 0.05, 1.0), roughness=0.12,
-            coat=0.78, coat_roughness=0.08, specular_ior=0.60,
+            "Mat_TV_Screen", base_color=(0.008, 0.009, 0.011, 1.0), roughness=0.09, specular_ior=0.55,
         ),
         "curtain": _create_pbr_mat(
-            "Mat_Curtain", textures.get("fabric_weave"),
-            base_color=(0.93, 0.90, 0.85, 1.0), roughness=0.94, normal_strength=0.25,
-            uv_scale=(3.0, 3.0), tint=(0.70, 0.62, 0.52, 1.0), specular_ior=0.18,
+            "Mat_Curtain", hd("linen", "fabric_weave"), base_color=(0.7, 0.62, 0.52, 1.0), roughness=0.92, normal_strength=0.6, uv_scale=(2.6, 2.6), tint=(0.7, 0.62, 0.52, 1.0), specular_ior=0.22,
         ),
         "appliance_black": _create_pbr_mat(
             "Mat_Appliance_Black", base_color=(0.07, 0.08, 0.10, 1.0), roughness=0.26,
             metallic=0.32, specular_ior=0.52,
         ),
         "pooja_accent": _create_pbr_mat(
-            "Mat_Pooja_Teak", textures.get("teak_wood"),
-            base_color=(0.54, 0.33, 0.17, 1.0), roughness=0.36, normal_strength=0.45,
-            coat=0.28, coat_roughness=0.20,
+            "Mat_Pooja_Teak", hd("teak", "teak_wood"), base_color=(0.4, 0.26, 0.17, 1.0), roughness=0.32, normal_strength=0.35, uv_scale=(0.72, 0.72), coat=0.32, coat_roughness=0.14, specular_ior=0.45, tint=(0.86, 0.7, 0.56, 1.0),
         ),
         "lamp_glow": _create_pbr_mat(
-            "Mat_Lamp_Glow", base_color=(1.0, 0.93, 0.80, 1.0), roughness=0.58,
-            emission=(1.0, 0.85, 0.60, 1.0), emission_strength=1.9,
+            "Mat_Lamp_Glow", base_color=(1.0, 0.9, 0.74, 1.0), roughness=0.5, emission=(1.0, 0.78, 0.5, 1.0), emission_strength=3.4,
+        ),
+        "wood_walnut_gloss": _create_pbr_mat(
+            "Mat_Wood_Walnut_Gloss", hd("walnut", "teak_wood"), base_color=(0.34, 0.22, 0.14, 1.0), roughness=0.26, normal_strength=0.25, uv_scale=(0.72, 0.72), coat=0.55, coat_roughness=0.07, specular_ior=0.5,
+        ),
+        "lacquer_white": _create_pbr_mat(
+            "Mat_Lacquer_White", base_color=(0.85, 0.83, 0.79, 1.0), roughness=0.14, coat=0.5, coat_roughness=0.05, specular_ior=0.5,
+        ),
+        "slab_white": _create_pbr_mat(
+            "Mat_Slab_White", hd("slab_white", "marble_tile"), base_color=(0.9, 0.89, 0.87, 1.0), roughness=0.12, normal_strength=0.1, uv_scale=(0.62, 0.62), specular_ior=0.5,
+        ),
+        "table_marble": _create_pbr_mat(
+            "Mat_Table_Marble", hd("slab_dark", "granite_dark"), base_color=(0.1, 0.1, 0.1, 1.0), roughness=0.12, normal_strength=0.1, uv_scale=(0.75, 0.75), specular_ior=0.5,
+        ),
+        "bed_throw": _create_pbr_mat(
+            "Mat_Bed_Throw", hd("wool", "fabric_weave"), base_color=(0.4, 0.42, 0.34, 1.0), roughness=0.92, normal_strength=0.9, uv_scale=(2.4, 2.4), tint=(0.4, 0.42, 0.34, 1.0), specular_ior=0.22,
+        ),
+        "bed_sham": _create_pbr_mat(
+            "Mat_Bed_Sham", hd("satin", "fabric_weave"), base_color=(0.8, 0.73, 0.63, 1.0), roughness=0.6, normal_strength=0.45, uv_scale=(2.6, 2.6), tint=(0.8, 0.73, 0.63, 1.0), specular_ior=0.22,
+        ),
+        "headboard_fabric": _create_pbr_mat(
+            "Mat_Headboard_Velvet", hd("velvet", "fabric_weave"), base_color=(0.36, 0.4, 0.32, 1.0), roughness=0.8, normal_strength=0.5, uv_scale=(2.2, 2.2), tint=(0.36, 0.4, 0.32, 1.0), specular_ior=0.3,
+        ),
+        "headboard_linen": _create_pbr_mat(
+            "Mat_Headboard_Linen", hd("linen", "fabric_weave"), base_color=(0.7, 0.6, 0.49, 1.0), roughness=0.92, normal_strength=0.8, uv_scale=(3.0, 3.0), tint=(0.7, 0.6, 0.49, 1.0), specular_ior=0.22,
+        ),
+        "fabric_sage": _create_pbr_mat(
+            "Mat_Fabric_Sage", hd("linen", "fabric_weave"), base_color=(0.42, 0.46, 0.37, 1.0), roughness=0.92, normal_strength=0.6, uv_scale=(3.0, 3.0), tint=(0.42, 0.46, 0.37, 1.0), specular_ior=0.22,
+        ),
+        "cushion_rust": _create_pbr_mat(
+            "Mat_Cushion_Rust", hd("velvet", "fabric_weave"), base_color=(0.6, 0.27, 0.13, 1.0), roughness=0.8, normal_strength=0.5, uv_scale=(2.4, 2.4), tint=(0.6, 0.27, 0.13, 1.0), specular_ior=0.3,
+        ),
+        "cushion_cream": _create_pbr_mat(
+            "Mat_Cushion_Cream", hd("linen", "fabric_weave"), base_color=(0.92, 0.87, 0.78, 1.0), roughness=0.92, normal_strength=0.9, uv_scale=(3.4, 3.4), tint=(0.92, 0.87, 0.78, 1.0), specular_ior=0.22,
+        ),
+        "cushion_pattern": _create_pbr_mat(
+            "Mat_Cushion_Pattern", hd("wool", "fabric_weave"), base_color=(0.62, 0.52, 0.36, 1.0), roughness=0.92, normal_strength=1.0, uv_scale=(1.7, 1.7), tint=(0.62, 0.52, 0.36, 1.0), specular_ior=0.22,
+        ),
+        "dining_fabric": _create_pbr_mat(
+            "Mat_Dining_Fabric", hd("linen", "fabric_weave"), base_color=(0.78, 0.71, 0.61, 1.0), roughness=0.92, normal_strength=0.8, uv_scale=(3.4, 3.4), tint=(0.78, 0.71, 0.61, 1.0), specular_ior=0.22,
+        ),
+        "seam_dark": _create_pbr_mat(
+            "Mat_Seam", hd("linen", "fabric_weave"), base_color=(0.44, 0.39, 0.33, 1.0), roughness=0.92, normal_strength=0.5, uv_scale=(3.4, 3.4), tint=(0.44, 0.39, 0.33, 1.0), specular_ior=0.22,
+        ),
+        "leather_tan": _create_pbr_mat(
+            "Mat_Leather_Tan", hd("leather", "fabric_weave"), base_color=(0.6, 0.34, 0.19, 1.0), roughness=0.46, normal_strength=0.8, uv_scale=(1.8, 1.8), tint=(0.6, 0.34, 0.19, 1.0), specular_ior=0.42,
+        ),
+        "rug": _create_pbr_mat(
+            "Mat_Rug", hd("rug", "fabric_weave"), base_color=(0.9, 0.84, 0.74, 1.0), roughness=0.97, normal_strength=1.0, uv_scale=(1.7, 1.7), tint=(0.9, 0.84, 0.74, 1.0), specular_ior=0.1,
+        ),
+        **{f"art_{i}": _create_pbr_mat(
+            f"Mat_Art_Print_{i}", textures.get(f"hd_art_{i}"), base_color=(0.75, 0.66, 0.55, 1.0), roughness=0.55, specular_ior=0.3,
+        ) for i in range(3)},
+        "rug_border": _create_pbr_mat(
+            "Mat_Rug_Border", hd("wool", "fabric_weave"), base_color=(0.46, 0.4, 0.32, 1.0), roughness=0.95, normal_strength=1.0, uv_scale=(2.2, 2.2), tint=(0.46, 0.4, 0.32, 1.0), specular_ior=0.1,
+        ),
+        "curtain_sheer": _create_pbr_mat(
+            "Mat_Curtain_Sheer", base_color=(0.98, 0.965, 0.93, 1.0), roughness=0.95, alpha=0.42, specular_ior=0.1,
+        ),
+        "lamp_shade": _create_pbr_mat(
+            "Mat_Lamp_Shade", base_color=(0.93, 0.84, 0.68, 1.0), roughness=0.9, specular_ior=0.1, emission=(1.0, 0.7, 0.4, 1.0), emission_strength=0.75,
+        ),
+        "ceramic_sage": _create_pbr_mat(
+            "Mat_Ceramic_Sage", base_color=(0.33, 0.37, 0.3, 1.0), roughness=0.24, coat=0.3, coat_roughness=0.1,
+        ),
+        "pendant_shell": _create_pbr_mat(
+            "Mat_Pendant_Shell", base_color=(0.045, 0.043, 0.04, 1.0), roughness=0.42, metallic=0.4,
+        ),
+        "glassware": _create_pbr_mat(
+            "Mat_Glassware_Glass", base_color=(0.95, 0.97, 0.97, 1.0), roughness=0.03, alpha=0.22, specular_ior=0.6,
+        ),
+        "hob_glass": _create_pbr_mat(
+            "Mat_Black_Gloss", base_color=(0.012, 0.012, 0.013, 1.0), roughness=0.06, specular_ior=0.55,
+        ),
+        "oven_glass": _create_pbr_mat(
+            "Mat_Smoked_Gloss", base_color=(0.03, 0.027, 0.025, 1.0), roughness=0.07, specular_ior=0.55,
+        ),
+        "oven_display": _create_pbr_mat(
+            "Mat_Display_Glow", base_color=(0.6, 0.85, 1.0, 1.0), roughness=0.4, emission=(0.55, 0.8, 1.0, 1.0), emission_strength=1.2,
+        ),
+        "cast_iron": _create_pbr_mat(
+            "Mat_Cast_Iron", base_color=(0.03, 0.03, 0.03, 1.0), roughness=0.62, metallic=0.3,
+        ),
+        "appliance_grey": _create_pbr_mat(
+            "Mat_Appliance_Grey", base_color=(0.36, 0.37, 0.38, 1.0), roughness=0.34, metallic=0.7,
+        ),
+        "shower_base": _create_pbr_mat(
+            "Mat_Shower_Base", hd("bath_slab", "bath_tile"), base_color=(0.5, 0.48, 0.45, 1.0), roughness=0.4, normal_strength=0.5, tint=(0.62, 0.6, 0.58, 1.0),
+        ),
+        "fruit_orange": _create_pbr_mat(
+            "Mat_Fruit_Orange", base_color=(0.8, 0.33, 0.05, 1.0), roughness=0.42,
+        ),
+        "fruit_green": _create_pbr_mat(
+            "Mat_Fruit_Green", base_color=(0.36, 0.48, 0.1, 1.0), roughness=0.36,
+        ),
+        "tv_halo": _create_pbr_mat(
+            "Mat_TV_Halo_Glow", base_color=(1.0, 0.86, 0.68, 1.0), roughness=0.6, emission=(1.0, 0.74, 0.46, 1.0), emission_strength=2.4,
+        ),
+        "jali_glow": _create_pbr_mat(
+            "Mat_Jali_Glow", base_color=(1.0, 0.86, 0.62, 1.0), roughness=0.6, emission=(1.0, 0.7, 0.36, 1.0), emission_strength=1.5,
+        ),
+        "skirting_int": _create_pbr_mat(
+            "Mat_Skirting_Lacquer", base_color=(0.86, 0.84, 0.8, 1.0), roughness=0.28, coat=0.2, coat_roughness=0.15,
+        ),
+        "ceiling_trim": _create_pbr_mat(
+            "Mat_Ceiling_Trim", base_color=(0.93, 0.92, 0.89, 1.0), roughness=0.55, specular_ior=0.3,
         ),
         "water_tank": _create_pbr_mat(
             "Mat_Water_Tank", base_color=(0.12, 0.14, 0.17, 1.0), roughness=0.52,
@@ -525,7 +572,7 @@ def floor_mat_for_room(room_type: str, mats: dict):
 def tile_span_for_room(room_type: str) -> float:
     """Large realistic architectural slab/plank repeats per texture sheet (in metres)."""
     if room_type in ("master_bedroom", "other_bedroom"):
-        return 2.2
+        return 1.9
     if room_type in ("attached_bath", "common_bath"):
         return 1.2
     if room_type in ("kitchen", "utility"):
