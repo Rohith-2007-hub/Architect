@@ -95,8 +95,8 @@
 }
 
 .v3d-btn.active:hover:not(:disabled) {
-  background: var(--deep);
-  border-color: var(--deep);
+  background: var(--blue-dark);
+  border-color: var(--blue-dark);
 }
 
 .v3d-btn-primary {
@@ -110,9 +110,9 @@
 }
 
 .v3d-btn-danger {
-  background: #fef2f2;
-  border-color: #fecaca;
-  color: #b91c1c;
+  background: #f6ebe7;
+  border-color: #dcbfb5;
+  color: #8a4034;
 }
 
 /* Main Split Layout — slim compact sidebar keeps 3D viewport dominant */
@@ -209,7 +209,7 @@
 }
 
 .v3d-room-item.active {
-  background: #ffe7bd;
+  background: #dce6ee;
   border-color: var(--blue);
   color: var(--blue);
 }
@@ -268,7 +268,7 @@
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.92);
   border: 1.5px solid var(--line);
-  box-shadow: 0 4px 14px rgba(12, 35, 71, 0.12);
+  box-shadow: 0 4px 14px rgba(52, 44, 38, 0.12);
   display: grid;
   place-items: center;
   pointer-events: none;
@@ -292,7 +292,7 @@
   border: 1px solid var(--line);
   border-radius: 20px;
   padding: 8px 12px;
-  box-shadow: 0 4px 14px rgba(12, 35, 71, 0.1);
+  box-shadow: 0 4px 14px rgba(52, 44, 38, 0.1);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -324,8 +324,8 @@
   top: 14px;
   left: 50%;
   transform: translateX(-50%);
-  background: rgba(12, 35, 71, 0.86);
-  color: #f8fafc;
+  background: rgba(52, 44, 38, 0.86);
+  color: #faf8f5;
   padding: 8px 14px;
   border-radius: 999px;
   font-size: 13px;
@@ -334,7 +334,7 @@
   align-items: center;
   gap: 12px;
   z-index: 12;
-  box-shadow: 0 6px 20px rgba(12, 35, 71, 0.24);
+  box-shadow: 0 6px 20px rgba(52, 44, 38, 0.24);
   max-width: calc(100% - 24px);
 }
 
@@ -349,7 +349,7 @@
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.35);
   background: rgba(255, 255, 255, 0.14);
-  color: #f8fafc;
+  color: #faf8f5;
   font-size: 13.5px;
   font-weight: 700;
   cursor: pointer;
@@ -364,8 +364,8 @@
   left: 50%;
   transform: translateX(-50%);
   z-index: 15;
-  background: rgba(12, 35, 71, 0.9);
-  color: #f8fafc;
+  background: rgba(52, 44, 38, 0.9);
+  color: #faf8f5;
   border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 20px;
   padding: 10px 14px;
@@ -375,7 +375,7 @@
   gap: 12px;
   font-size: 13.5px;
   line-height: 1.4;
-  box-shadow: 0 10px 26px rgba(12, 35, 71, 0.3);
+  box-shadow: 0 10px 26px rgba(52, 44, 38, 0.3);
 }
 
 .v3d-walk-intro p {
@@ -392,7 +392,7 @@
   height: min(38vh, 170px);
   border-radius: 16px;
   border: 1.5px dashed rgba(255, 255, 255, 0.45);
-  background: rgba(12, 35, 71, 0.05);
+  background: rgba(52, 44, 38, 0.05);
   z-index: 13;
   touch-action: none;
   align-items: flex-end;
@@ -404,7 +404,7 @@
   font-size: 12.5px;
   font-weight: 700;
   color: rgba(255, 255, 255, 0.9);
-  background: rgba(12, 35, 71, 0.62);
+  background: rgba(52, 44, 38, 0.62);
   padding: 2px 9px;
   border-radius: 999px;
   pointer-events: none;
@@ -443,9 +443,9 @@
   width: 92px;
   height: 92px;
   border-radius: 50%;
-  background: rgba(12, 35, 71, 0.48);
+  background: rgba(52, 44, 38, 0.48);
   border: 2px solid rgba(255, 255, 255, 0.45);
-  box-shadow: 0 8px 24px rgba(12, 35, 71, 0.28);
+  box-shadow: 0 8px 24px rgba(52, 44, 38, 0.28);
   backdrop-filter: blur(4px);
   display: grid;
   place-items: center;
@@ -455,7 +455,7 @@
 
 .v3d-walk-stick:hover {
   border-color: rgba(255, 255, 255, 0.8);
-  background: rgba(12, 35, 71, 0.58);
+  background: rgba(52, 44, 38, 0.58);
 }
 
 .v3d-walk-stick:active {
@@ -466,9 +466,9 @@
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  background: var(--lamp);
+  background: var(--sand);
   border: 2px solid #ffffff;
-  box-shadow: 0 4px 12px rgba(12, 35, 71, 0.36);
+  box-shadow: 0 4px 12px rgba(52, 44, 38, 0.36);
   pointer-events: none;
   transition: transform 0.04s linear;
 }
@@ -489,7 +489,7 @@
   font-size: 12.5px;
   font-weight: 700;
   color: #ffffff;
-  background: rgba(12, 35, 71, 0.72);
+  background: rgba(52, 44, 38, 0.72);
   padding: 2px 8px;
   border-radius: 999px;
 }
@@ -509,7 +509,7 @@
   gap: 5px;
   flex-wrap: wrap;
   justify-content: center;
-  box-shadow: 0 6px 20px rgba(12, 35, 71, 0.12);
+  box-shadow: 0 6px 20px rgba(52, 44, 38, 0.12);
   z-index: 10;
   max-width: calc(100% - 28px);
 }
@@ -596,7 +596,7 @@
 }
 
 .v3d-thumb.loading {
-  background: linear-gradient(90deg, var(--line) 25%, #f1f5f9 50%, var(--line) 75%);
+  background: linear-gradient(90deg, var(--line) 25%, #f3f0ec 50%, var(--line) 75%);
   background-size: 200% 100%;
   animation: v3dShimmer 1.3s ease-in-out infinite;
 }
@@ -643,7 +643,7 @@
 .v3d-status-overlay {
   position: absolute;
   inset: 0;
-  background: rgba(241, 245, 249, 0.94);
+  background: rgba(243, 240, 236, 0.94);
   display: grid;
   place-items: center;
   z-index: 25;
@@ -658,14 +658,14 @@
   padding: 22px 26px;
   max-width: 460px;
   width: min(460px, 92vw);
-  box-shadow: 0 10px 28px rgba(12, 35, 71, 0.12);
+  box-shadow: 0 10px 28px rgba(52, 44, 38, 0.12);
 }
 
 .v3d-spinner {
   width: 28px;
   height: 28px;
   margin: 0 auto 12px;
-  border: 3px solid #ffe7bd;
+  border: 3px solid #dce6ee;
   border-top-color: var(--blue);
   border-radius: 50%;
   animation: v3dSpin 0.8s linear infinite;
@@ -747,7 +747,7 @@
 }
 
 .v3d-build-steps li.now::before {
-  background: var(--lamp);
+  background: var(--sand);
   border-color: var(--blue);
 }
 
@@ -763,7 +763,7 @@
   gap: 16px;
   pointer-events: none;
   color: #ffffff;
-  text-shadow: 0 1px 12px rgba(6, 28, 46, 0.6);
+  text-shadow: 0 1px 12px rgba(40, 33, 28, 0.6);
   transition: color 0.7s ease;
 }
 
@@ -830,7 +830,7 @@
     opacity: 0.9;
   }
   .v3d-build-bar i.now {
-    background: var(--lamp);
+    background: var(--sand);
     opacity: 1;
   }
 }
@@ -845,7 +845,7 @@
   position: absolute;
   inset: 0;
   z-index: 28;
-  background: rgba(12, 35, 71, 0.68);
+  background: rgba(52, 44, 38, 0.68);
   display: grid;
   place-items: center;
   padding: 18px;
@@ -860,7 +860,7 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  box-shadow: 0 18px 46px rgba(12, 35, 71, 0.35);
+  box-shadow: 0 18px 46px rgba(52, 44, 38, 0.35);
 }
 
 .v3d-preview-hdr {
@@ -940,7 +940,7 @@
     display: block;
     position: absolute;
     inset: 0;
-    background: rgba(12, 35, 71, 0.35);
+    background: rgba(52, 44, 38, 0.35);
     z-index: 19;
   }
   .v3d-sidebar {
@@ -952,7 +952,7 @@
     max-width: 100%;
     overflow-x: hidden;
     z-index: 20;
-    box-shadow: 8px 0 28px rgba(12, 35, 71, 0.2);
+    box-shadow: 8px 0 28px rgba(52, 44, 38, 0.2);
     transform: translateX(-105%);
     transition: transform 0.18s ease;
     will-change: transform;

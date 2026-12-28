@@ -4,7 +4,7 @@ import * as THREE from '../../vendor/three/three.module.js';
 
 const DAYLIGHT = [[0, '#6fa6d8'], [0.45, '#b4d2ea'], [0.8, '#e4ecee'], [1, '#e4ecee']];
 
-const DUSK = [[0, '#26335c'], [0.45, '#56608c'], [0.78, '#b58a8c'], [1, '#dba480']];
+const DUSK = [[0, '#4b4650'], [0.45, '#7f7580'], [0.78, '#b58a8c'], [1, '#dba480']];
 
 /** `dusk` = 1 paints the evening sky instead of daylight. */
 export function createSkyTexture(dusk = 0) {

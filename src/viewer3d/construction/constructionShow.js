@@ -14,8 +14,8 @@ import { createPlanSheet } from './planSheet.js';
 import { HouseReveal } from './houseReveal.js';
 import { paintSky } from './skyBackdrop.js';
 
-const BLUE = 0x174a70;
-const HORIZON = 0x3b7299;
+const BLUE = 0x2b5f88;
+const HORIZON = 0x6b98b8;
 const DAY_FOG = 0xdfe8ec;
 const DEG = Math.PI / 180;
 const FAR = 1e4;
