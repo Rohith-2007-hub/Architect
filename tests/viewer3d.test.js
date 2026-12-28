@@ -35,6 +35,7 @@ import {
 import {
   parseGlbJsonChunk,
 } from '../src/server/blender/modelValidationService.js';
+import { HouseBuilder } from '../src/viewer3d/webhouse/houseBuilder.js';
 import { createAppServer } from '../server.js';
 
 const MATRIX = [
@@ -250,11 +251,11 @@ test('Blender detection, 3-plan end-to-end generation, caching, security, and Wa
   const bm = new BlenderExecutableManager();
   const info = await bm.detect();
   if (!info.available) {
-    t.skip(`Blender not installed in this environment: ${info.error}`);
+    t.skip('This computer has no Blender. The browser-built house is covered by webHouse.test.js.');
     return;
   }
 
-  assert.equal(MODEL_CACHE_VERSION, 'b53_v16', 'Cache version must match b53_v16');
+  assert.equal(MODEL_CACHE_VERSION, 'b53_v27', 'Cache version must match b53_v27');
 
   // Public status omits local executable path
   const pub = bm.getPublicStatus(info);
@@ -302,6 +303,7 @@ test('Blender detection, 3-plan end-to-end generation, caching, security, and Wa
     return { sd, payload, job };
   };
 
+  const made = [];
   try {
     // 1. GET /api/3d/status
     const stRes = await fetch(`${baseUrl}/api/3d/status`);
@@ -329,6 +331,8 @@ test('Blender detection, 3-plan end-to-end generation, caching, security, and Wa
       assert.equal(m.rooms.length, sd.allRooms.length, `${cfg.label} room count mismatch`);
       assert.ok(m.doors.length >= 4);
       assert.ok(m.windows.length >= 4);
+      const moving = [...m.doors, ...m.windows].map((d) => d.nodeName);
+      assert.equal(new Set(moving).size, moving.length, `${cfg.label} doors/windows share a node name`);
 
       const outDir = path.join(process.cwd(), 'generated-houses', m.modelHash);
       const bVal = validateExportedBundle(outDir, sd);
@@ -343,6 +347,7 @@ test('Blender detection, 3-plan end-to-end generation, caching, security, and Wa
       assert.ok(prims.length < 500, `Too many draw calls: ${prims.length}`);
       const shaded = prims.filter((q) => q.attributes.COLOR_0 !== undefined).length;
       assert.ok(shaded > prims.length * 0.4, `Baked contact shading missing (${shaded}/${prims.length})`);
+      made.push({ label: cfg.label, sd, m, nodeNames });
       const tankNodes = nodeNames.filter((n) => /water_tank/i.test(n));
       assert.equal(tankNodes.length, 0, `${cfg.label} leaked water_tank nodes: ${tankNodes.join(', ')}`);
 
@@ -513,6 +518,17 @@ test('Blender detection, 3-plan end-to-end generation, caching, security, and Wa
     if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
     if (typeof server.dispose === 'function') server.dispose();
+  }
+
+  // After the server is closed: these builds take seconds, long enough for its idle connections to expire.
+  for (const { label, sd, m, nodeNames } of made) {
+    // The house a browser builds by itself has the same parts, doors, windows and walking space.
+    const own = new HouseBuilder(sd).house();
+    const rounded = (v) => JSON.parse(JSON.stringify(v, (k, q) => (typeof q === 'number' ? Math.round(q * 1000) / 1000 + 0 : q)));
+    for (const key of ['doors', 'windows', 'colliders', 'stairWalkZones']) assert.deepEqual(rounded(own.manifest[key]), rounded(m[key]), `${label}: ${key} differ in the browser-built house`);
+    const ownNames = new Set([...own.model.nodes, ...own.model.meshes].map((n) => n.name));
+    const lacking = nodeNames.filter((n) => /^(nc_|m_|floor_|roof_|ceiling_|furniture_)/.test(n) && !/Decor/.test(n) && !ownNames.has(n.replace(/\.\d+$/, '')));
+    assert.deepEqual(lacking, [], `${label}: parts missing in the browser-built house`);
   }
 });
 

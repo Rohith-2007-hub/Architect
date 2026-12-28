@@ -1,4 +1,4 @@
-# Vastu Floor Plan Studio
+# PlanMyHome
 
 A zero-dependency, constraint-based Vastu residential floor-plan generation engine and vector SVG drafting studio for individual houses (`G`, `G+1`, `G+2`).
 
@@ -11,16 +11,21 @@ Because the app includes a secure backend AI proxy alongside the 2D/3D studio, s
    GEMINI_API_KEY=your_gemini_api_key_here
    GROQ_API_KEY=your_groq_api_key_here
    ADMIN_STATUS_TOKEN=your_admin_status_token_here
+   SUPABASE_URL=https://your-project-ref.supabase.co
+   SUPABASE_PUBLISHABLE_KEY=your_publishable_key_here
+   SITE_URL=http://localhost:3000
    ```
 2. Start the server:
    ```powershell
    npm start
    ```
-3. Open **http://127.0.0.1:8765**.
+3. Open **http://localhost:3000** (use this exact address, because email links return to it).
 4. Optional administrator key connectivity check (prints Connected / Not configured / Unavailable without revealing keys):
    ```powershell
    npm run check-ai
    ```
+
+How the parts fit together, and what to set up before going public: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Run Automated Tests
 

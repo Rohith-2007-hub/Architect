@@ -1,0 +1,59 @@
+# PlanMyHome: how it is put together
+
+## The parts
+
+| Part | Where | What it does |
+| --- | --- | --- |
+| Website pages | `pages/`, `src/web/` | Homepage, login, dashboard, projects, profile |
+| Design studio | `index.html`, `src/ui/`, `src/renderer/`, `src/viewer3d/` | Draws plans and shows the 3D house |
+| Plan engine | `src/engine/` | Works out rooms, Vastu and cost. Runs in the browser and on the server |
+| Web server | `server.js` | Serves everything and guards every private address |
+| Accounts and projects | `src/server/platform/` | Login, sessions, projects, versions, 3D status |
+| 3D builder on the server | `src/server/blender/`, `blender/` | Makes the house with Blender, if the server has it |
+| 3D builder in the browser | `src/viewer3d/webhouse/` | Makes the same house on the visitor's phone or computer when the server cannot |
+| Assistant | `src/server/ai*` | Calls Gemini or Groq with keys kept on the server |
+| Database, login, files | Supabase (Mumbai) | Set up by `supabase/migrations/` |
+
+## How a request travels
+
+The browser talks only to our server. It never holds a Supabase key or a login token.
+
+1. Login tokens sit in cookies that page scripts cannot read (HttpOnly, SameSite=Lax, and Secure on https).
+2. For each private request the server asks Supabase who the token belongs to. An id sent by the page is never trusted.
+3. The server reads and writes data with **that person's** token and the publishable key, so the database's own row rules decide what they can touch, even if our code has a mistake.
+4. No service key exists in this project. Deleting an account needs one, so it runs inside Supabase (`supabase/functions/delete-account`).
+
+Without Supabase settings the private pages answer "not set up" instead of opening.
+
+## Database
+
+`profiles`, `projects`, `floor_plans` (one row per version, newest 20 kept), `generated_models`, `project_assets`.
+Files are in two private stores, `avatars` and `project-files`, under a folder named after the owner. The tables hold only paths.
+
+`supabase/tests/isolation.sql` proves that one person cannot reach another's rows or files. It always ends in an error on purpose, which undoes its made-up people.
+
+## Adding a new tool
+
+1. Add its page to `pages.js` in `src/server/platform/` with an access rule.
+2. Add its routes next to `projectRoutes.js`.
+3. Mark it `available` in `src/web/features.js`. The homepage lists every tool in that file, open or coming soon.
+
+## The live house on the website
+
+`src/web/house3d.js` draws it on the homepage, the login pages and the dashboard, from `assets/site/house.json`. That file is one real plan from our engine. Remake it with `node scripts/make-home-model.mjs`. Colours and type for the whole site are in `src/web/theme.css`.
+
+## Tests
+
+- `npm test` runs everything. The plan matrix takes about ten minutes.
+- `node --test tests/platform.test.js` checks accounts and security in a few seconds, against a stand-in Supabase on this computer.
+- `node tests/support/runLocal.js` opens the whole site on http://localhost:3100 with the same stand-in. Emails appear at `/__outbox`.
+
+## Before going public
+
+- **Email:** Supabase's built-in sender only reaches the project's own team and sends a few an hour. Add an SMTP service under Authentication, Emails.
+- **Address:** set `SITE_URL`, and the same address under Authentication, URL Configuration, with `/auth/callback**` as an allowed redirect.
+- **Google login:** create a Google OAuth client and enter it under Authentication, Providers. The button appears by itself.
+- **Login limits:** all visitors reach Supabase through our server's one address, so raise its per-address limits under Authentication, Rate Limits. Our own limits still apply per person.
+- **Hosting:** the server needs only Node. Blender is optional: with it, houses also get a photo-style picture and more exact light. Behind a proxy, set `TRUST_PROXY=true`.
+- **Storage:** a 3D file is about 35 MB and the free plan holds 1 GB. Set `STORE_MODEL_FILES=false` to keep only pictures; houses are then rebuilt when opened.
+- **Legal pages:** the privacy policy and terms are drafts. Have a lawyer read them.
