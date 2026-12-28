@@ -10,22 +10,22 @@ import { formatLength, formatDims, formatArea, formatCents, roundFt } from '../e
 import { getVastuZoneForPoint } from '../engine/directionMapper.js';
 
 const ROOM_FILLS = Object.freeze({
-  living:         '#f4f8fc',
-  drawing:        '#eef4fa',
-  dining:         '#faf5ec',
-  kitchen:        '#fdf0e8',
-  pooja:          '#fdf6db',
-  master_bedroom: '#eff4ee',
-  other_bedroom:  '#f2f6f1',
-  attached_bath:  '#eaf4f6',
-  common_bath:    '#e6f1f4',
-  utility:        '#f0f2f4',
-  foyer:          '#f5f3ef',
-  passage:        '#f7f6f2',
-  staircase:      '#f0eee8',
-  family_lounge:  '#f2f5fa',
-  open_terrace:   '#eef3e9',
-  shaft:          '#e2e6ea',
+  living:         '#f9f8f7',
+  drawing:        '#f6f4f2',
+  dining:         '#f6f4f0',
+  kitchen:        '#f7f1ee',
+  pooja:          '#f4f0e4',
+  master_bedroom: '#f0f2f0',
+  other_bedroom:  '#f3f5f2',
+  attached_bath:  '#edf2f3',
+  common_bath:    '#eaeff0',
+  utility:        '#f3f2f1',
+  foyer:          '#f3f2f1',
+  passage:        '#f6f5f3',
+  staircase:      '#eeedea',
+  family_lounge:  '#f7f6f5',
+  open_terrace:   '#eef0ec',
+  shaft:          '#e7e6e5',
 });
 
 function esc(str) {
@@ -132,7 +132,7 @@ function getDoorBadgeBox(d, px, py, ps, vt, floorIndex, upperHouseEntryDoorId) {
       mx = vSwing === 'right' ? x - 25 : x + w + 25;
       my = y + h / 2;
     }
-    return { x: mx - 22, y: my - 6.5, w: 44, h: 13, mx, my, label: 'ENTRY', fill: '#b45309', fontSize: 7.2 };
+    return { x: mx - 22, y: my - 6.5, w: 44, h: 13, mx, my, label: 'ENTRY', fill: '#855938', fontSize: 7.2 };
   }
   if (isUpperEntry) {
     const label = `F${floorIndex} ENTRY`;
@@ -141,11 +141,11 @@ function getDoorBadgeBox(d, px, py, ps, vt, floorIndex, upperHouseEntryDoorId) {
     let my = y + h / 2;
     if (vo === 'h') my = vSwing === 'down' ? y - 10 : y + h + 10;
     else mx = vSwing === 'right' ? x - bw / 2 - 4 : x + w + bw / 2 + 4;
-    return { x: mx - bw / 2, y: my - 6.5, w: bw, h: 13, mx, my, label, fill: '#3730a3', fontSize: 6.8 };
+    return { x: mx - bw / 2, y: my - 6.5, w: bw, h: 13, mx, my, label, fill: '#7b6958', fontSize: 6.8 };
   }
   const mx = x + w / 2;
   const my = y - 11;
-  return { x: mx - 28, y: my - 6.5, w: 56, h: 13, mx, my, label: 'BACK DOOR', fill: '#0f766e', fontSize: 6.8 };
+  return { x: mx - 28, y: my - 6.5, w: 56, h: 13, mx, my, label: 'BACK DOOR', fill: '#2b5a56', fontSize: 6.8 };
 }
 
 function boxesOverlapPx(a, b, pad = 0) {
@@ -210,19 +210,19 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
   // Defs: subtle hatches for terrace, parking, setbacks
   out.push(`<defs>
     <pattern id="hatchSetback" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-      <line x1="0" y1="0" x2="0" y2="8" stroke="#d5dfd1" stroke-width="1"/>
+      <line x1="0" y1="0" x2="0" y2="8" stroke="#d7dbd5" stroke-width="1"/>
     </pattern>
     <pattern id="hatchParking" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
-      <line x1="0" y1="0" x2="0" y2="10" stroke="#cbd5e1" stroke-width="1.2"/>
+      <line x1="0" y1="0" x2="0" y2="10" stroke="#d9d6d3" stroke-width="1.2"/>
     </pattern>
     <pattern id="hatchTerrace" width="12" height="12" patternUnits="userSpaceOnUse">
-      <path d="M 12 0 L 0 0 0 12" fill="none" stroke="#cfd8c9" stroke-width="0.7"/>
+      <path d="M 12 0 L 0 0 0 12" fill="none" stroke="#d0d4cd" stroke-width="0.7"/>
     </pattern>
     <marker id="arrowUp" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="8.5" markerHeight="8.5" orient="auto">
-      <path d="M 0 0.5 L 9.5 5 L 0 9.5 L 2 5 z" fill="#1d4ed8"/>
+      <path d="M 0 0.5 L 9.5 5 L 0 9.5 L 2 5 z" fill="#5e6d97"/>
     </marker>
     <marker id="dimTick" viewBox="0 0 8 8" refX="4" refY="4" markerWidth="5" markerHeight="5" orient="auto">
-      <line x1="0" y1="8" x2="8" y2="0" stroke="#475569" stroke-width="1.3"/>
+      <line x1="0" y1="8" x2="8" y2="0" stroke="#5d5853" stroke-width="1.3"/>
     </marker>
   </defs>`);
 
@@ -231,17 +231,17 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
   const roadH = ps(3.2);
   const roadX = padLeft - ps(1);
   const roadY = padTop + plotPxH + 32;
-  out.push(`<rect x="${roadX}" y="${roadY}" width="${roadW}" height="${roadH}" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1" rx="2"/>`);
+  out.push(`<rect x="${roadX}" y="${roadY}" width="${roadW}" height="${roadH}" fill="#ebe9e7" stroke="#aba6a1" stroke-width="1" rx="2"/>`);
   const roadCy = roadY + roadH / 2;
   const roadText = `ROAD (${geom.facing.toUpperCase()})`;
   const roadLabelW = roadText.length * 8.2 + 18;
-  out.push(`<line x1="${roadX + 10}" y1="${roadCy}" x2="${roadX + roadW - 10}" y2="${roadCy}" stroke="#64748b" stroke-width="1.4" stroke-dasharray="12 8"/>`);
-  out.push(`<rect x="${roadX + roadW / 2 - roadLabelW / 2}" y="${roadCy - 9}" width="${roadLabelW}" height="18" rx="3" fill="#e2e8f0"/>`);
-  out.push(`<text x="${roadX + roadW / 2}" y="${roadCy + 4}" text-anchor="middle" font-size="11" font-weight="700" fill="#334155" letter-spacing="1.4">${roadText}</text>`);
+  out.push(`<line x1="${roadX + 10}" y1="${roadCy}" x2="${roadX + roadW - 10}" y2="${roadCy}" stroke="#7d7772" stroke-width="1.4" stroke-dasharray="12 8"/>`);
+  out.push(`<rect x="${roadX + roadW / 2 - roadLabelW / 2}" y="${roadCy - 9}" width="${roadLabelW}" height="18" rx="3" fill="#ebe9e7"/>`);
+  out.push(`<text x="${roadX + roadW / 2}" y="${roadCy + 4}" text-anchor="middle" font-size="11" font-weight="700" fill="#49443f" letter-spacing="1.4">${roadText}</text>`);
 
   // 2. Plot boundary & open setback lawn area
-  out.push(`<rect x="${padLeft}" y="${padTop}" width="${plotPxW}" height="${plotPxH}" fill="url(#hatchSetback)" stroke="#0f172a" stroke-width="2.5"/>`);
-  out.push(`<rect x="${padLeft + 3}" y="${padTop + 3}" width="${plotPxW - 6}" height="${plotPxH - 6}" fill="none" stroke="#475569" stroke-width="1" stroke-dasharray="6 3"/>`);
+  out.push(`<rect x="${padLeft}" y="${padTop}" width="${plotPxW}" height="${plotPxH}" fill="url(#hatchSetback)" stroke="#211c18" stroke-width="2.5"/>`);
+  out.push(`<rect x="${padLeft + 3}" y="${padTop + 3}" width="${plotPxW - 6}" height="${plotPxH - 6}" fill="none" stroke="#5d5853" stroke-width="1" stroke-dasharray="6 3"/>`);
 
   const upperHouseEntryDoorId = fp.connectivity?.upperHouseEntryDoor?.id ||
     fp.connectivity?.doors?.find((d) => d.isMainUpperEntry)?.id ||
@@ -255,12 +255,12 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
   if (isGround && candidate.parking) {
     const pk = candidate.parking;
     const vb = vt.toViewRect(pk.bayRect);
-    out.push(`<rect x="${px(vb.x)}" y="${py(vb.y)}" width="${ps(vb.w)}" height="${ps(vb.h)}" fill="#edf2f7" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4 2"/>`);
+    out.push(`<rect x="${px(vb.x)}" y="${py(vb.y)}" width="${ps(vb.w)}" height="${ps(vb.h)}" fill="#f3f2f0" stroke="#7d7772" stroke-width="1.2" stroke-dasharray="4 2"/>`);
     out.push(`<rect x="${px(vb.x)}" y="${py(vb.y)}" width="${ps(vb.w)}" height="${ps(vb.h)}" fill="url(#hatchParking)" opacity="0.55"/>`);
 
     if (pk.pedestrianPath) {
       const vp = vt.toViewRect(pk.pedestrianPath);
-      out.push(`<rect x="${px(vp.x)}" y="${py(vp.y)}" width="${ps(vp.w)}" height="${ps(vp.h)}" fill="#fef9c3" fill-opacity="0.45" stroke="#ca8a04" stroke-width="0.9" stroke-dasharray="3 3"/>`);
+      out.push(`<rect x="${px(vp.x)}" y="${py(vp.y)}" width="${ps(vp.w)}" height="${ps(vp.h)}" fill="#eeecd3" fill-opacity="0.45" stroke="#94773a" stroke-width="0.9" stroke-dasharray="3 3"/>`);
     }
 
     const vehBoxes = [];
@@ -270,21 +270,21 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
       if (v.kind === 'car') {
         const horiz = vv.w >= vv.h;
         out.push(`<g>
-          <rect x="${px(vv.x)}" y="${py(vv.y)}" width="${ps(vv.w)}" height="${ps(vv.h)}" rx="7" fill="#cbd5e1" stroke="#334155" stroke-width="1.4"/>
-          <rect x="${px(vv.x + (horiz ? vv.w * 0.2 : vv.w * 0.12))}" y="${py(vv.y + (horiz ? vv.h * 0.12 : vv.h * 0.2))}" width="${ps(horiz ? vv.w * 0.58 : vv.w * 0.76)}" height="${ps(horiz ? vv.h * 0.76 : vv.h * 0.58)}" rx="4" fill="#e2e8f0" stroke="#475569" stroke-width="0.9"/>
-          <text x="${px(vv.x + vv.w / 2)}" y="${py(vv.y + vv.h / 2) + 3}" text-anchor="middle" font-size="8.5" font-weight="600" fill="#1e293b">CAR</text>
+          <rect x="${px(vv.x)}" y="${py(vv.y)}" width="${ps(vv.w)}" height="${ps(vv.h)}" rx="7" fill="#d9d6d3" stroke="#49443f" stroke-width="1.4"/>
+          <rect x="${px(vv.x + (horiz ? vv.w * 0.2 : vv.w * 0.12))}" y="${py(vv.y + (horiz ? vv.h * 0.12 : vv.h * 0.2))}" width="${ps(horiz ? vv.w * 0.58 : vv.w * 0.76)}" height="${ps(horiz ? vv.h * 0.76 : vv.h * 0.58)}" rx="4" fill="#ebe9e7" stroke="#5d5853" stroke-width="0.9"/>
+          <text x="${px(vv.x + vv.w / 2)}" y="${py(vv.y + vv.h / 2) + 3}" text-anchor="middle" font-size="8.5" font-weight="600" fill="#312c28">CAR</text>
         </g>`);
       } else {
         out.push(`<g>
-          <rect x="${px(vv.x)}" y="${py(vv.y)}" width="${ps(vv.w)}" height="${ps(vv.h)}" rx="4" fill="#cbd5e1" stroke="#334155" stroke-width="1.1"/>
-          <text x="${px(vv.x + vv.w / 2)}" y="${py(vv.y + vv.h / 2) + 3}" text-anchor="middle" font-size="7" font-weight="600" fill="#1e293b">BIKE</text>
+          <rect x="${px(vv.x)}" y="${py(vv.y)}" width="${ps(vv.w)}" height="${ps(vv.h)}" rx="4" fill="#d9d6d3" stroke="#49443f" stroke-width="1.1"/>
+          <text x="${px(vv.x + vv.w / 2)}" y="${py(vv.y + vv.h / 2) + 3}" text-anchor="middle" font-size="7" font-weight="600" fill="#312c28">BIKE</text>
         </g>`);
       }
     }
 
     if (pk.gateRect) {
       const vg = vt.toViewRect(pk.gateRect);
-      out.push(`<rect x="${px(vg.x)}" y="${py(vg.y)}" width="${Math.max(4, ps(vg.w))}" height="${Math.max(4, ps(vg.h))}" fill="#f59e0b" fill-opacity="0.7" stroke="#92400e" stroke-width="0.8"/>`);
+      out.push(`<rect x="${px(vg.x)}" y="${py(vg.y)}" width="${Math.max(4, ps(vg.w))}" height="${Math.max(4, ps(vg.h))}" fill="#b58e4b" fill-opacity="0.7" stroke="#6e4932" stroke-width="0.8"/>`);
     }
     const pkLabel = `${pk.label.replace(' Parking', '').toUpperCase()} · ${formatDims(pk.bayUv.du, pk.bayUv.dv, unit)}`;
     const bayLeftPx = px(vb.x);
@@ -332,8 +332,8 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
     const pkLy = pkBest.cy;
     parkingPillObstacle = { x: pkLx - pkLw / 2, y: pkLy - 9, w: pkLw, h: pkH };
     out.push(`<g>
-      <rect x="${pkLx - pkLw / 2}" y="${pkLy - 9}" width="${pkLw}" height="${pkH}" rx="3" fill="rgba(255,255,255,0.94)" stroke="#94a3b8" stroke-width="0.6"/>
-      <text x="${pkLx}" y="${pkLy + 0.5}" text-anchor="middle" font-size="${pkFont}" font-weight="700" fill="#334155">${esc(pkLabel)}</text>
+      <rect x="${pkLx - pkLw / 2}" y="${pkLy - 9}" width="${pkLw}" height="${pkH}" rx="3" fill="rgba(255,255,255,0.94)" stroke="#aba6a1" stroke-width="0.6"/>
+      <text x="${pkLx}" y="${pkLy + 0.5}" text-anchor="middle" font-size="${pkFont}" font-weight="700" fill="#49443f">${esc(pkLabel)}</text>
     </g>`);
   }
 
@@ -385,17 +385,17 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
       upperStairDoor: fp.connectivity?.upperStairDoor || null,
     });
   } else {
-    out.push(`<rect x="${px(vOuter.x)}" y="${py(vOuter.y)}" width="${ps(vOuter.w)}" height="${ps(vOuter.h)}" fill="#1e293b"/>`);
+    out.push(`<rect x="${px(vOuter.x)}" y="${py(vOuter.y)}" width="${ps(vOuter.w)}" height="${ps(vOuter.h)}" fill="#312c28"/>`);
     if (vWingOuter) {
-      out.push(`<rect x="${px(vWingOuter.x)}" y="${py(vWingOuter.y)}" width="${ps(vWingOuter.w)}" height="${ps(vWingOuter.h)}" fill="#1e293b"/>`);
+      out.push(`<rect x="${px(vWingOuter.x)}" y="${py(vWingOuter.y)}" width="${ps(vWingOuter.w)}" height="${ps(vWingOuter.h)}" fill="#312c28"/>`);
     }
-    out.push(`<rect x="${px(vInner.x)}" y="${py(vInner.y)}" width="${ps(vInner.w)}" height="${ps(vInner.h)}" fill="#334155"/>`);
+    out.push(`<rect x="${px(vInner.x)}" y="${py(vInner.y)}" width="${ps(vInner.w)}" height="${ps(vInner.h)}" fill="#49443f"/>`);
     if (vWingInner) {
-      out.push(`<rect x="${px(vWingInner.x)}" y="${py(vWingInner.y)}" width="${ps(vWingInner.w)}" height="${ps(vWingInner.h)}" fill="#334155"/>`);
+      out.push(`<rect x="${px(vWingInner.x)}" y="${py(vWingInner.y)}" width="${ps(vWingInner.w)}" height="${ps(vWingInner.h)}" fill="#49443f"/>`);
       // If frontWingInnerRect stops at outerRect's front edge rather than innerRect's edge,
       // bridge the 9" shared wall band so no dark outer seam cuts through the L-shaped plinth.
       if (vWingInner.y > vInner.y + vInner.h - 0.02 && vWingInner.y - (vInner.y + vInner.h) <= extThick + 0.15) {
-        out.push(`<rect x="${px(vWingInner.x)}" y="${py(vInner.y + vInner.h)}" width="${ps(vWingInner.w)}" height="${ps(vWingInner.y - (vInner.y + vInner.h))}" fill="#334155"/>`);
+        out.push(`<rect x="${px(vWingInner.x)}" y="${py(vInner.y + vInner.h)}" width="${ps(vWingInner.w)}" height="${ps(vWingInner.y - (vInner.y + vInner.h))}" fill="#49443f"/>`);
       }
     }
   }
@@ -421,7 +421,7 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
   for (const room of fp.rooms) {
     if (room.type === 'open_terrace' && terraceRooms.length > 0) continue; // Already drawn seamlessly in Step 4!
     const vr = vt.toViewRect(room);
-    const fill = ROOM_FILLS[room.type] || '#f8fafc';
+    const fill = ROOM_FILLS[room.type] || '#fbfaf9';
     out.push(`<rect x="${px(vr.x)}" y="${py(vr.y)}" width="${ps(vr.w)}" height="${ps(vr.h)}" fill="${fill}"/>`);
     if (room.type === 'staircase' && room.stairInfo) {
       drawStaircase(out, room, px, py, ps, vt);
@@ -444,7 +444,7 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
 
     mergedWallIds.add(w.id);
     const vw = wallSegToViewRect(w, vt);
-    const fill = openLivingDining ? ROOM_FILLS.living : (ROOM_FILLS[a.type] || '#f8fafc');
+    const fill = openLivingDining ? ROOM_FILLS.living : (ROOM_FILLS[a.type] || '#fbfaf9');
     const groupKey = sameMergeGroup
       ? `mg:${a.mergeGroup}`
       : openLivingDining
@@ -511,7 +511,7 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
       if (dw > 0.02 && dw <= 0.6 && dh > 0.02 && dh <= 0.6) {
         const corner = { x: gx0, y: gy0, w: dw, h: dh };
         if (insidePlinthView(corner)) {
-          const fill = openLD ? ROOM_FILLS.living : (ROOM_FILLS[a.room.type] || '#f8fafc');
+          const fill = openLD ? ROOM_FILLS.living : (ROOM_FILLS[a.room.type] || '#fbfaf9');
           out.push(`<rect x="${px(corner.x) - 0.6}" y="${py(corner.y) - 0.6}" width="${Math.max(1, ps(corner.w)) + 1.2}" height="${Math.max(1, ps(corner.h)) + 1.2}" fill="${fill}"/>`);
         }
       }
@@ -529,9 +529,9 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
         const vz = vt.toViewRect(wz);
         const zx = px(vz.x);
         const zy = py(vz.y);
-        out.push(`<rect x="${zx}" y="${zy}" width="${ps(vz.w)}" height="${ps(vz.h)}" fill="none" stroke="#9333ea" stroke-width="1" stroke-dasharray="5 4" opacity="0.65"/>`);
-        out.push(`<rect x="${zx + 4}" y="${zy + 4}" width="24" height="14" rx="3" fill="rgba(255,255,255,0.9)" stroke="#c084fc" stroke-width="0.6"/>`);
-        out.push(`<text x="${zx + 16}" y="${zy + 14}" text-anchor="middle" font-size="9" font-weight="800" fill="#7e22ce">${labels[row][col]}</text>`);
+        out.push(`<rect x="${zx}" y="${zy}" width="${ps(vz.w)}" height="${ps(vz.h)}" fill="none" stroke="#9165b8" stroke-width="1" stroke-dasharray="5 4" opacity="0.65"/>`);
+        out.push(`<rect x="${zx + 4}" y="${zy + 4}" width="24" height="14" rx="3" fill="rgba(255,255,255,0.9)" stroke="#c0a5db" stroke-width="0.6"/>`);
+        out.push(`<text x="${zx + 16}" y="${zy + 14}" text-anchor="middle" font-size="9" font-weight="800" fill="#7b519f">${labels[row][col]}</text>`);
       }
     }
   }
@@ -638,14 +638,14 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
       const lw = Math.min(ps(vr.w) - 4, Math.max(60, labelTxt.length * 4.8 + 10));
       const sy = py(vr.y + vr.h) - 16;
       out.push(`<g>
-        <rect x="${cx - lw / 2}" y="${sy - 7}" width="${lw}" height="13" rx="3" fill="rgba(255,255,255,0.94)" stroke="#64748b" stroke-width="0.7"/>
-        <text x="${cx}" y="${sy + 2.5}" text-anchor="middle" font-size="6.8" font-weight="700" fill="#1e293b">${esc(labelTxt)}</text>
+        <rect x="${cx - lw / 2}" y="${sy - 7}" width="${lw}" height="13" rx="3" fill="rgba(255,255,255,0.94)" stroke="#7d7772" stroke-width="0.7"/>
+        <text x="${cx}" y="${sy + 2.5}" text-anchor="middle" font-size="6.8" font-weight="700" fill="#312c28">${esc(labelTxt)}</text>
       </g>`);
       continue;
     }
 
     if (isTiny) {
-      out.push(`<text x="${cx}" y="${cy + 3}" text-anchor="middle" font-size="7" font-weight="600" fill="#64748b">${esc(shortName)}</text>`);
+      out.push(`<text x="${cx}" y="${cy + 3}" text-anchor="middle" font-size="7" font-weight="600" fill="#7d7772">${esc(shortName)}</text>`);
       continue;
     }
 
@@ -721,9 +721,9 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
   for (const p of roomPills) {
     out.push(`<g pointer-events="none">
       <rect x="${p.cx - p.boxW / 2}" y="${p.cy - p.boxH / 2}" width="${p.boxW}" height="${p.boxH}" rx="4" fill="rgba(255,255,255,0.9)" stroke="rgba(148,163,184,0.45)" stroke-width="0.6"/>
-      <text x="${p.cx}" y="${p.cy - (p.zone ? 4.5 : 2)}" text-anchor="middle" font-size="${p.nameSize}" font-weight="700" fill="#0f172a">${esc(p.shortName)}</text>
-      <text x="${p.cx}" y="${p.cy + (p.zone ? 5.5 : 8)}" text-anchor="middle" font-size="${p.dimSize}" font-weight="500" fill="#475569">${esc(p.dimStr)}</text>
-      ${p.zone ? `<text x="${p.cx}" y="${p.cy + 13.5}" text-anchor="middle" font-size="6.8" font-weight="700" fill="#7c3aed">${p.zone}</text>` : ''}
+      <text x="${p.cx}" y="${p.cy - (p.zone ? 4.5 : 2)}" text-anchor="middle" font-size="${p.nameSize}" font-weight="700" fill="#211c18">${esc(p.shortName)}</text>
+      <text x="${p.cx}" y="${p.cy + (p.zone ? 5.5 : 8)}" text-anchor="middle" font-size="${p.dimSize}" font-weight="500" fill="#5d5853">${esc(p.dimStr)}</text>
+      ${p.zone ? `<text x="${p.cx}" y="${p.cy + 13.5}" text-anchor="middle" font-size="6.8" font-weight="700" fill="#896bbc">${p.zone}</text>` : ''}
     </g>`);
   }
 
@@ -736,8 +736,8 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
     const bx1 = px(bldgMaxX);
     const by0 = py(bldgMinY);
     const by1 = py(bldgMaxY);
-    drawDimensionLine(out, bx0, padTop + plotPxH + 16, bx1, padTop + plotPxH + 16, `Bldg ${formatLength(bldgW, unit)}`, 'h', '#1d4ed8');
-    drawDimensionLine(out, padLeft + plotPxW + 18, by0, padLeft + plotPxW + 18, by1, `Bldg ${formatLength(bldgH, unit)}`, 'v', '#1d4ed8');
+    drawDimensionLine(out, bx0, padTop + plotPxH + 16, bx1, padTop + plotPxH + 16, `Bldg ${formatLength(bldgW, unit)}`, 'h', '#5e6d97');
+    drawDimensionLine(out, padLeft + plotPxW + 18, by0, padLeft + plotPxW + 18, by1, `Bldg ${formatLength(bldgH, unit)}`, 'v', '#5e6d97');
 
     const sb = geom.setbacks.cardinal;
     const topSide = vt.edgeKeyToSide.top;
@@ -747,7 +747,7 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
     const sideAbbr = (s) => s[0].toUpperCase();
 
     if (sb[topSide] >= 1.8) {
-      out.push(`<text x="${padLeft + plotPxW / 2}" y="${padTop + ps(sb[topSide] / 2) + 3}" text-anchor="middle" font-size="8" font-weight="700" fill="#3f6212">${sideAbbr(topSide)} Rear Setback: ${formatLength(sb[topSide], unit)}</text>`);
+      out.push(`<text x="${padLeft + plotPxW / 2}" y="${padTop + ps(sb[topSide] / 2) + 3}" text-anchor="middle" font-size="8" font-weight="700" fill="#3c4c28">${sideAbbr(topSide)} Rear Setback: ${formatLength(sb[topSide], unit)}</text>`);
     }
     if (sb[botSide] >= 1.8) {
       const sbText = `${sideAbbr(botSide)} Setback: ${formatLength(sb[botSide], unit)}`;
@@ -840,18 +840,18 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
       const fLblX = bestSb.x;
       const fLblY = bestSb.y;
       out.push(`<rect x="${roundFt(fLblX - sbW / 2, 1)}" y="${roundFt(fLblY - 8.5, 1)}" width="${roundFt(sbW, 1)}" height="${sbH}" rx="2.5" fill="rgba(255,255,255,0.88)"/>`);
-      out.push(`<text x="${roundFt(fLblX, 1)}" y="${roundFt(fLblY, 1)}" text-anchor="middle" font-size="8" font-weight="700" fill="#3f6212">${esc(sbText)}</text>`);
+      out.push(`<text x="${roundFt(fLblX, 1)}" y="${roundFt(fLblY, 1)}" text-anchor="middle" font-size="8" font-weight="700" fill="#3c4c28">${esc(sbText)}</text>`);
       frontSetbackObstacle = { x: fLblX - sbW / 2 - 2, y: fLblY - 9.5, w: sbW + 4, h: sbH + 2 };
     }
     if (sb[leftSide] >= 1.8 && !(!isGround && leftSide === upperMeta?.zeroLotSide)) {
       const lx = padLeft + ps(sb[leftSide] / 2);
       const ly = padTop + plotPxH / 2;
-      out.push(`<text x="${lx}" y="${ly}" text-anchor="middle" font-size="7.5" font-weight="700" fill="#3f6212" transform="rotate(-90 ${lx} ${ly})">${sideAbbr(leftSide)}: ${formatLength(sb[leftSide], unit)}</text>`);
+      out.push(`<text x="${lx}" y="${ly}" text-anchor="middle" font-size="7.5" font-weight="700" fill="#3c4c28" transform="rotate(-90 ${lx} ${ly})">${sideAbbr(leftSide)}: ${formatLength(sb[leftSide], unit)}</text>`);
     }
     if (sb[rightSide] >= 1.8 && !(!isGround && rightSide === upperMeta?.zeroLotSide)) {
       const rx = padLeft + plotPxW - ps(sb[rightSide] / 2);
       const ry = padTop + plotPxH / 2;
-      out.push(`<text x="${rx}" y="${ry}" text-anchor="middle" font-size="7.5" font-weight="700" fill="#3f6212" transform="rotate(-90 ${rx} ${ry})">${sideAbbr(rightSide)}: ${formatLength(sb[rightSide], unit)}</text>`);
+      out.push(`<text x="${rx}" y="${ry}" text-anchor="middle" font-size="7.5" font-weight="700" fill="#3c4c28" transform="rotate(-90 ${rx} ${ry})">${sideAbbr(rightSide)}: ${formatLength(sb[rightSide], unit)}</text>`);
     }
   }
 
@@ -899,17 +899,17 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
     ? `${formatDims(bldgW, bldgH, unit)} L-shape (${formatArea(plinthArea, unit)})`
     : `${formatDims(geom.outerUv.du, geom.outerUv.dv, unit)} (${formatArea(plinthArea, unit)})`;
   out.push(`<g>
-    <rect x="${padLeft}" y="${footerY}" width="${plotPxW}" height="${footerH}" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
-    <text x="${padLeft + 14}" y="${footerY + 22}" font-size="13" font-weight="800" fill="#0f172a">${esc(fp.floorName.toUpperCase())} — ${esc(candidate.input.facing.toUpperCase())}-FACING ${candidate.input.floors} ${candidate.input.bhk}BHK</text>
-    <text x="${padLeft + 14}" y="${footerY + 39}" font-size="10" fill="#475569">Plot: ${formatDims(geom.plotWidth, geom.plotLength, unit)} (${formatArea(geom.plotWidth * geom.plotLength, unit)}, ${formatCents(geom.plotWidth * geom.plotLength)})  ·  Plinth: ${plinthText}  ·  Score: ${candidate.scores.overall}/100</text>
-    <text x="${padLeft + 14}" y="${footerY + 54}" font-size="8.5" fill="#64748b">Strategy: ${esc(candidate.strategyLabel)}  ·  Ext wall: 9"  ·  Int wall: 4.5"${terraceRooms.length > 0 ? '  ·  Parapet: 6"' : ''}${compactFooter ? '' : '  ·  Facing viewer (Road at bottom).'}</text>
+    <rect x="${padLeft}" y="${footerY}" width="${plotPxW}" height="${footerH}" rx="6" fill="#fbfaf9" stroke="#d9d6d3" stroke-width="1"/>
+    <text x="${padLeft + 14}" y="${footerY + 22}" font-size="13" font-weight="800" fill="#211c18">${esc(fp.floorName.toUpperCase())} — ${esc(candidate.input.facing.toUpperCase())}-FACING ${candidate.input.floors} ${candidate.input.bhk}BHK</text>
+    <text x="${padLeft + 14}" y="${footerY + 39}" font-size="10" fill="#5d5853">Plot: ${formatDims(geom.plotWidth, geom.plotLength, unit)} (${formatArea(geom.plotWidth * geom.plotLength, unit)}, ${formatCents(geom.plotWidth * geom.plotLength)})  ·  Plinth: ${plinthText}  ·  Score: ${candidate.scores.overall}/100</text>
+    <text x="${padLeft + 14}" y="${footerY + 54}" font-size="8.5" fill="#7d7772">Strategy: ${esc(candidate.strategyLabel)}  ·  Ext wall: 9"  ·  Int wall: 4.5"${terraceRooms.length > 0 ? '  ·  Parapet: 6"' : ''}${compactFooter ? '' : '  ·  Facing viewer (Road at bottom).'}</text>
     <g transform="translate(${swatchX}, ${swatchY})">
-      <rect x="0" y="0" width="12" height="6" fill="#1e293b"/>
-      <text x="16" y="6" font-size="8" fill="#334155">Ext Wall</text>
-      <rect x="64" y="0" width="12" height="6" fill="#0284c7"/>
-      <text x="80" y="6" font-size="8" fill="#334155">Window</text>
-      <rect x="128" y="0" width="12" height="6" fill="#b45309"/>
-      <text x="144" y="6" font-size="8" fill="#334155">Door</text>
+      <rect x="0" y="0" width="12" height="6" fill="#312c28"/>
+      <text x="16" y="6" font-size="8" fill="#49443f">Ext Wall</text>
+      <rect x="64" y="0" width="12" height="6" fill="#476e82"/>
+      <text x="80" y="6" font-size="8" fill="#49443f">Window</text>
+      <rect x="128" y="0" width="12" height="6" fill="#855938"/>
+      <text x="144" y="6" font-size="8" fill="#49443f">Door</text>
     </g>
   </g>`);
 
@@ -929,8 +929,8 @@ function drawExternalStaircase(out, ext, floorIndex, totalFloors, px, py, ps, un
   const vr = vt.toViewRect(ext.rect);
   const vInn = vt.toViewRect(ext.innerRect);
   out.push(`<g class="external-staircase">
-    <rect x="${px(vr.x)}" y="${py(vr.y)}" width="${ps(vr.w)}" height="${ps(vr.h)}" fill="#475569" stroke="#0f172a" stroke-width="1.4"/>
-    <rect x="${px(vInn.x)}" y="${py(vInn.y)}" width="${ps(vInn.w)}" height="${ps(vInn.h)}" fill="#f1f5f9"/>`);
+    <rect x="${px(vr.x)}" y="${py(vr.y)}" width="${ps(vr.w)}" height="${ps(vr.h)}" fill="#5d5853" stroke="#211c18" stroke-width="1.4"/>
+    <rect x="${px(vInn.x)}" y="${py(vInn.y)}" width="${ps(vInn.w)}" height="${ps(vInn.h)}" fill="#f6f5f4"/>`);
 
   const isTop = floorIndex === totalFloors - 1 && totalFloors > 1;
   const upperStairData = floorIndex >= 1
@@ -956,8 +956,8 @@ function drawExternalStaircase(out, ext, floorIndex, totalFloors, px, py, ps, un
       const lwPx = ps(upperLandingView.w);
       const lhPx = ps(upperLandingView.h);
       out.push(`<g class="upper-stair-landing">
-        <rect x="${lx}" y="${ly}" width="${lwPx}" height="${lhPx}" fill="#e2e8f0" stroke="#475569" stroke-width="1.15"/>
-        <rect x="${lx + 2}" y="${ly + 2}" width="${Math.max(2, lwPx - 4)}" height="${Math.max(2, lhPx - 4)}" fill="none" stroke="#94a3b8" stroke-width="0.6" stroke-dasharray="3 2"/>
+        <rect x="${lx}" y="${ly}" width="${lwPx}" height="${lhPx}" fill="#ebe9e7" stroke="#5d5853" stroke-width="1.15"/>
+        <rect x="${lx + 2}" y="${ly + 2}" width="${Math.max(2, lwPx - 4)}" height="${Math.max(2, lhPx - 4)}" fill="none" stroke="#aba6a1" stroke-width="0.6" stroke-dasharray="3 2"/>
       </g>`);
     }
     // Render crisp OPEN threshold break across the 0.5 ft stair perimeter wall onto F1 Front Open Terrace
@@ -972,8 +972,8 @@ function drawExternalStaircase(out, ext, floorIndex, totalFloors, px, py, ps, un
         <rect x="${gx - (vo === 'v' ? 1 : 0)}" y="${gy - (vo === 'h' ? 1 : 0)}" width="${gw + (vo === 'v' ? 2 : 0)}" height="${gh + (vo === 'h' ? 2 : 0)}" fill="${ROOM_FILLS.open_terrace}"/>
         <rect x="${gx - (vo === 'v' ? 1 : 0)}" y="${gy - (vo === 'h' ? 1 : 0)}" width="${gw + (vo === 'v' ? 2 : 0)}" height="${gh + (vo === 'h' ? 2 : 0)}" fill="url(#hatchTerrace)" opacity="0.85"/>
         ${vo === 'h'
-          ? `<line x1="${gx}" y1="${gy}" x2="${gx}" y2="${gy + gh}" stroke="#0f172a" stroke-width="1.2"/><line x1="${gx + gw}" y1="${gy}" x2="${gx + gw}" y2="${gy + gh}" stroke="#0f172a" stroke-width="1.2"/>`
-          : `<line x1="${gx}" y1="${gy}" x2="${gx + gw}" y2="${gy}" stroke="#0f172a" stroke-width="1.2"/><line x1="${gx}" y1="${gy + gh}" x2="${gx + gw}" y2="${gy + gh}" stroke="#0f172a" stroke-width="1.2"/>`}
+          ? `<line x1="${gx}" y1="${gy}" x2="${gx}" y2="${gy + gh}" stroke="#211c18" stroke-width="1.2"/><line x1="${gx + gw}" y1="${gy}" x2="${gx + gw}" y2="${gy + gh}" stroke="#211c18" stroke-width="1.2"/>`
+          : `<line x1="${gx}" y1="${gy}" x2="${gx + gw}" y2="${gy}" stroke="#211c18" stroke-width="1.2"/><line x1="${gx}" y1="${gy + gh}" x2="${gx + gw}" y2="${gy + gh}" stroke="#211c18" stroke-width="1.2"/>`}
       </g>`);
     }
   }
@@ -985,7 +985,7 @@ function drawExternalStaircase(out, ext, floorIndex, totalFloors, px, py, ps, un
       ? { x: ee.start, y: ee.wallPos - 0.25, w: ee.end - ee.start, h: 0.5 }
       : { x: ee.wallPos - 0.25, y: ee.start, w: 0.5, h: ee.end - ee.start };
     const ve = vt.toViewRect(tRect);
-    out.push(`<rect x="${px(ve.x)}" y="${py(ve.y)}" width="${Math.max(4, ps(ve.w))}" height="${Math.max(4, ps(ve.h))}" fill="#f59e0b" stroke="#92400e" stroke-width="0.7"/>`);
+    out.push(`<rect x="${px(ve.x)}" y="${py(ve.y)}" width="${Math.max(4, ps(ve.w))}" height="${Math.max(4, ps(ve.h))}" fill="#b58e4b" stroke="#6e4932" stroke-width="0.7"/>`);
   }
 
   const f1Dir = ext.stairInfo.flights?.[0]?.direction;
@@ -1017,9 +1017,9 @@ function drawExternalStaircase(out, ext, floorIndex, totalFloors, px, py, ps, un
       const lw = Math.min(ulW - 4, Math.max(70, Math.max(tag.length * 4.3, dims.length * 4.0) + 10));
       const pillH = ulH < 32 ? 20 : 22;
       out.push(`
-        <rect x="${cx - lw / 2}" y="${cy - pillH / 2}" width="${lw}" height="${pillH}" rx="3" fill="rgba(255,255,255,0.96)" stroke="#334155" stroke-width="0.7"/>
-        <text x="${cx}" y="${cy - 1.5}" text-anchor="middle" font-size="6.1" font-weight="800" fill="#0f172a">${esc(tag)}</text>
-        <text x="${cx}" y="${cy + 7.0}" text-anchor="middle" font-size="5.3" font-weight="700" fill="#475569">${esc(dims)}</text>
+        <rect x="${cx - lw / 2}" y="${cy - pillH / 2}" width="${lw}" height="${pillH}" rx="3" fill="rgba(255,255,255,0.96)" stroke="#49443f" stroke-width="0.7"/>
+        <text x="${cx}" y="${cy - 1.5}" text-anchor="middle" font-size="6.1" font-weight="800" fill="#211c18">${esc(tag)}</text>
+        <text x="${cx}" y="${cy + 7.0}" text-anchor="middle" font-size="5.3" font-weight="700" fill="#5d5853">${esc(dims)}</text>
       </g>`);
     } else {
       // Compact 3-line horizontal pill sized to fit strictly INSIDE narrow E/W G+1 or N/S upperLandingView!
@@ -1030,10 +1030,10 @@ function drawExternalStaircase(out, ext, floorIndex, totalFloors, px, py, ps, un
       const fs1 = pillW < 36 ? 4.4 : 4.9;
       const fs2 = pillW < 36 ? 4.0 : 4.5;
       out.push(`
-        <rect x="${cx - pillW / 2}" y="${cy - pillH / 2}" width="${pillW}" height="${pillH}" rx="2.5" fill="rgba(255,255,255,0.96)" stroke="#334155" stroke-width="0.7"/>
-        <text x="${cx}" y="${cy - 5.2}" text-anchor="middle" font-size="${fs1}" font-weight="800" fill="#0f172a">${esc(tag)}</text>
-        <text x="${cx}" y="${cy + 2.0}" text-anchor="middle" font-size="${fs2}" font-weight="700" fill="#1e3a8a">${esc(subTag)}</text>
-        <text x="${cx}" y="${cy + 9.0}" text-anchor="middle" font-size="${fs2}" font-weight="600" fill="#475569">${esc(dimShort)}</text>
+        <rect x="${cx - pillW / 2}" y="${cy - pillH / 2}" width="${pillW}" height="${pillH}" rx="2.5" fill="rgba(255,255,255,0.96)" stroke="#49443f" stroke-width="0.7"/>
+        <text x="${cx}" y="${cy - 5.2}" text-anchor="middle" font-size="${fs1}" font-weight="800" fill="#211c18">${esc(tag)}</text>
+        <text x="${cx}" y="${cy + 2.0}" text-anchor="middle" font-size="${fs2}" font-weight="700" fill="#444c64">${esc(subTag)}</text>
+        <text x="${cx}" y="${cy + 9.0}" text-anchor="middle" font-size="${fs2}" font-weight="600" fill="#5d5853">${esc(dimShort)}</text>
       </g>`);
     }
     return;
@@ -1058,9 +1058,9 @@ function drawExternalStaircase(out, ext, floorIndex, totalFloors, px, py, ps, un
   const lw = Math.min(ps(vInn.w) - 6, Math.max(82, Math.max(tag.length * 4.3, dims.length * 4.0) + 12));
   const pillH = 22;
   out.push(`
-    <rect x="${cx - lw / 2}" y="${labelCy - pillH / 2}" width="${lw}" height="${pillH}" rx="3" fill="rgba(255,255,255,0.96)" stroke="#334155" stroke-width="0.7"/>
-    <text x="${cx}" y="${labelCy - 1.5}" text-anchor="middle" font-size="6.4" font-weight="800" fill="#0f172a">${esc(tag)}</text>
-    <text x="${cx}" y="${labelCy + 7.2}" text-anchor="middle" font-size="5.5" font-weight="700" fill="#475569">${esc(dims)}</text>
+    <rect x="${cx - lw / 2}" y="${labelCy - pillH / 2}" width="${lw}" height="${pillH}" rx="3" fill="rgba(255,255,255,0.96)" stroke="#49443f" stroke-width="0.7"/>
+    <text x="${cx}" y="${labelCy - 1.5}" text-anchor="middle" font-size="6.4" font-weight="800" fill="#211c18">${esc(tag)}</text>
+    <text x="${cx}" y="${labelCy + 7.2}" text-anchor="middle" font-size="5.5" font-weight="700" fill="#5d5853">${esc(dims)}</text>
   </g>`);
 }
 
@@ -1165,23 +1165,23 @@ function drawGroundCeilingSlabProjection(out, geom, extStair, px, py, ps, vt) {
 
   out.push(`<g class="front-ceiling-slab">`);
   for (const vr of vSlabs) {
-    out.push(`<rect x="${px(vr.x)}" y="${py(vr.y)}" width="${ps(vr.w)}" height="${ps(vr.h)}" fill="#64748b" fill-opacity="0.08"/>`);
+    out.push(`<rect x="${px(vr.x)}" y="${py(vr.y)}" width="${ps(vr.w)}" height="${ps(vr.h)}" fill="#7d7772" fill-opacity="0.08"/>`);
   }
   for (let i = 0; i < vSlabs.length; i++) {
     const vr = vSlabs[i];
     const others = vSlabs.filter((_, idx) => idx !== i);
     const covAll = [...others, ...blockers];
     for (const [x0, x1] of rectAbutsCoverage('top', vr.y, vr.x, vr.x + vr.w, covAll)) {
-      out.push(`<line x1="${px(x0)}" y1="${py(vr.y)}" x2="${px(x1)}" y2="${py(vr.y)}" stroke="#475569" stroke-width="1.35" stroke-dasharray="6 3"/>`);
+      out.push(`<line x1="${px(x0)}" y1="${py(vr.y)}" x2="${px(x1)}" y2="${py(vr.y)}" stroke="#5d5853" stroke-width="1.35" stroke-dasharray="6 3"/>`);
     }
     for (const [x0, x1] of rectAbutsCoverage('bottom', vr.y + vr.h, vr.x, vr.x + vr.w, covAll)) {
-      out.push(`<line x1="${px(x0)}" y1="${py(vr.y + vr.h)}" x2="${px(x1)}" y2="${py(vr.y + vr.h)}" stroke="#475569" stroke-width="1.35" stroke-dasharray="6 3"/>`);
+      out.push(`<line x1="${px(x0)}" y1="${py(vr.y + vr.h)}" x2="${px(x1)}" y2="${py(vr.y + vr.h)}" stroke="#5d5853" stroke-width="1.35" stroke-dasharray="6 3"/>`);
     }
     for (const [y0, y1] of rectAbutsCoverage('left', vr.x, vr.y, vr.y + vr.h, covAll)) {
-      out.push(`<line x1="${px(vr.x)}" y1="${py(y0)}" x2="${px(vr.x)}" y2="${py(y1)}" stroke="#475569" stroke-width="1.35" stroke-dasharray="6 3"/>`);
+      out.push(`<line x1="${px(vr.x)}" y1="${py(y0)}" x2="${px(vr.x)}" y2="${py(y1)}" stroke="#5d5853" stroke-width="1.35" stroke-dasharray="6 3"/>`);
     }
     for (const [y0, y1] of rectAbutsCoverage('right', vr.x + vr.w, vr.y, vr.y + vr.h, covAll)) {
-      out.push(`<line x1="${px(vr.x + vr.w)}" y1="${py(y0)}" x2="${px(vr.x + vr.w)}" y2="${py(y1)}" stroke="#475569" stroke-width="1.35" stroke-dasharray="6 3"/>`);
+      out.push(`<line x1="${px(vr.x + vr.w)}" y1="${py(y0)}" x2="${px(vr.x + vr.w)}" y2="${py(y1)}" stroke="#5d5853" stroke-width="1.35" stroke-dasharray="6 3"/>`);
     }
   }
   out.push(`</g>`);
@@ -1195,9 +1195,9 @@ function drawGroundPorticoColumns(out, columns, px, py, ps, vt) {
     const y = py(vc.y);
     const w = Math.max(5, ps(vc.w));
     const h = Math.max(5, ps(vc.h));
-    out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#334155" stroke="#0f172a" stroke-width="1.1"/>`);
-    out.push(`<line x1="${x + 1.5}" y1="${y + 1.5}" x2="${x + w - 1.5}" y2="${y + h - 1.5}" stroke="#cbd5e1" stroke-width="0.7"/>`);
-    out.push(`<line x1="${x + w - 1.5}" y1="${y + 1.5}" x2="${x + 1.5}" y2="${y + h - 1.5}" stroke="#cbd5e1" stroke-width="0.7"/>`);
+    out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#49443f" stroke="#211c18" stroke-width="1.1"/>`);
+    out.push(`<line x1="${x + 1.5}" y1="${y + 1.5}" x2="${x + w - 1.5}" y2="${y + h - 1.5}" stroke="#d9d6d3" stroke-width="0.7"/>`);
+    out.push(`<line x1="${x + w - 1.5}" y1="${y + 1.5}" x2="${x + 1.5}" y2="${y + h - 1.5}" stroke="#d9d6d3" stroke-width="0.7"/>`);
   }
   out.push(`</g>`);
 }
@@ -1337,14 +1337,14 @@ function drawGroundCeilingSlabAnnotation(out, geom, parking, extStair, mainEntra
   if (!chosen) return;
 
   out.push(`<g class="ceiling-slab-annotation" pointer-events="none">
-    <rect x="${roundFt(chosen.x, 1)}" y="${roundFt(chosen.y, 1)}" width="${roundFt(chosen.w, 1)}" height="${roundFt(chosen.h, 1)}" rx="2.5" fill="rgba(255,255,255,0.95)" stroke="#64748b" stroke-width="0.7"/>
-    <text x="${roundFt(chosen.cx, 1)}" y="${roundFt(chosen.cy + 2.1, 1)}" text-anchor="middle" font-size="${chosen.fontSize}" font-weight="800" fill="#334155">${esc(chosen.label)}</text>
+    <rect x="${roundFt(chosen.x, 1)}" y="${roundFt(chosen.y, 1)}" width="${roundFt(chosen.w, 1)}" height="${roundFt(chosen.h, 1)}" rx="2.5" fill="rgba(255,255,255,0.95)" stroke="#7d7772" stroke-width="0.7"/>
+    <text x="${roundFt(chosen.cx, 1)}" y="${roundFt(chosen.cy + 2.1, 1)}" text-anchor="middle" font-size="${chosen.fontSize}" font-weight="800" fill="#49443f">${esc(chosen.label)}</text>
   </g>`);
 }
 
 /**
  * Render wall-free unified Open Terrace decks (with thin 6" light-slate parapet on outer edges only)
- * and crisp dark exterior / #334155 interior shells strictly around enclosed rooms.
+ * and crisp dark exterior / #49443f interior shells strictly around enclosed rooms.
  */
 function drawUpperFloorTerraceAndShell(out, enclosedRooms, terraceRooms, vInner, vWingInner, extThick, intThick, px, py, ps, vt, ctx = {}) {
   const vEnc = enclosedRooms.map((r) => vt.toViewRect(r));
@@ -1461,7 +1461,7 @@ function drawUpperFloorTerraceAndShell(out, enclosedRooms, terraceRooms, vInner,
     paintDeck(vw.x, vw.y, vw.w, vw.h);
   }
 
-  // B. Enclosed-room outer shells (#1e293b exterior & terrace-facing walls; #334155 internal partitions)
+  // B. Enclosed-room outer shells (#312c28 exterior & terrace-facing walls; #49443f internal partitions)
   const encShells = vEnc.map((e) => {
     const padL = isOuterEdge(e, 'left') ? extThick : (faceHitsRoom(e, 'left', vEnc) || faceHitsRoom(e, 'left', vAllTer) ? intThick : intThick / 2);
     const padR = isOuterEdge(e, 'right') ? extThick : (faceHitsRoom(e, 'right', vEnc) || faceHitsRoom(e, 'right', vAllTer) ? intThick : intThick / 2);
@@ -1475,9 +1475,9 @@ function drawUpperFloorTerraceAndShell(out, enclosedRooms, terraceRooms, vInner,
     };
   });
   for (const es of encShells) {
-    out.push(`<rect x="${px(es.x)}" y="${py(es.y)}" width="${ps(es.w)}" height="${ps(es.h)}" fill="#1e293b"/>`);
+    out.push(`<rect x="${px(es.x)}" y="${py(es.y)}" width="${ps(es.w)}" height="${ps(es.h)}" fill="#312c28"/>`);
   }
-  // Draw #334155 fill along internal partition gaps strictly between two enclosed rooms!
+  // Draw #49443f fill along internal partition gaps strictly between two enclosed rooms!
   for (let i = 0; i < vEnc.length; i++) {
     for (let j = i + 1; j < vEnc.length; j++) {
       const a = vEnc[i];
@@ -1489,9 +1489,9 @@ function drawUpperFloorTerraceAndShell(out, enclosedRooms, terraceRooms, vInner,
       const gapX = Math.max(a.x - (b.x + b.w), b.x - (a.x + a.w), 0);
       const gapY = Math.max(a.y - (b.y + b.h), b.y - (a.y + a.h), 0);
       if (ovY1 - ovY0 > 0.05 && gapX > 0.01 && gapX <= 0.65) {
-        out.push(`<rect x="${px(Math.min(a.x + a.w, b.x + b.w))}" y="${py(ovY0)}" width="${ps(gapX)}" height="${ps(ovY1 - ovY0)}" fill="#334155"/>`);
+        out.push(`<rect x="${px(Math.min(a.x + a.w, b.x + b.w))}" y="${py(ovY0)}" width="${ps(gapX)}" height="${ps(ovY1 - ovY0)}" fill="#49443f"/>`);
       } else if (ovX1 - ovX0 > 0.05 && gapY > 0.01 && gapY <= 0.65) {
-        out.push(`<rect x="${px(ovX0)}" y="${py(Math.min(a.y + a.h, b.y + b.h))}" width="${ps(ovX1 - ovX0)}" height="${ps(gapY)}" fill="#334155"/>`);
+        out.push(`<rect x="${px(ovX0)}" y="${py(Math.min(a.y + a.h, b.y + b.h))}" width="${ps(ovX1 - ovX0)}" height="${ps(gapY)}" fill="#49443f"/>`);
       }
     }
   }
@@ -1499,7 +1499,7 @@ function drawUpperFloorTerraceAndShell(out, enclosedRooms, terraceRooms, vInner,
   // C. Thin 6" light-slate parapet rail strictly along exposed outer open-sky edges of Open Terrace!
   const parapetFt = 0.28; // ~4 px crisp open-deck railing, visibly much lighter than 9" house wall!
   const drawParapet = (x, y, w, h) => {
-    out.push(`<rect class="terrace-parapet" x="${px(x)}" y="${py(y)}" width="${Math.max(2.5, ps(w))}" height="${Math.max(2.5, ps(h))}" fill="#cbd5e1" stroke="#64748b" stroke-width="0.9"/>`);
+    out.push(`<rect class="terrace-parapet" x="${px(x)}" y="${py(y)}" width="${Math.max(2.5, ps(w))}" height="${Math.max(2.5, ps(h))}" fill="#d9d6d3" stroke="#7d7772" stroke-width="0.9"/>`);
   };
   const vFrontBlockers = [ctx.vOuter, ctx.vWingOuter, ctx.vExtStair].filter(Boolean);
   for (const td of terDeck) {
@@ -1573,8 +1573,8 @@ function drawStairCompoundGap(out, ext, padTop, plotPxH, px, py, ps, unit, vt) {
   }
 
   const label = `Gap: ${formatLength(gapFt, unit)}`;
-  const color = '#0369a1';
-  const strokeSoft = '#7dd3fc';
+  const color = '#3a596a';
+  const strokeSoft = '#a9c3d0';
 
   if (gapPx >= 26) {
     // Full clear gap (approx. >= 1'-10"): draw vertical dimension line + upright pill right in the open gap!
@@ -1615,12 +1615,12 @@ function drawStaircase(out, room, px, py, ps, vt, opts = {}) {
   const st = room.stairInfo;
   for (const l of st.landings || []) {
     const vl = vt.toViewRect(l);
-    out.push(`<rect x="${px(vl.x)}" y="${py(vl.y)}" width="${ps(vl.w)}" height="${ps(vl.h)}" fill="#e2e8f0" stroke="#64748b" stroke-width="0.9"/>`);
+    out.push(`<rect x="${px(vl.x)}" y="${py(vl.y)}" width="${ps(vl.w)}" height="${ps(vl.h)}" fill="#ebe9e7" stroke="#7d7772" stroke-width="0.9"/>`);
   }
   const oppDir = { up: 'down', down: 'up', left: 'right', right: 'left' };
   for (const f of st.flights || []) {
     const vr = vt.toViewRect(f.rect);
-    out.push(`<rect x="${px(vr.x)}" y="${py(vr.y)}" width="${ps(vr.w)}" height="${ps(vr.h)}" fill="#f8fafc" stroke="#334155" stroke-width="1"/>`);
+    out.push(`<rect x="${px(vr.x)}" y="${py(vr.y)}" width="${ps(vr.w)}" height="${ps(vr.h)}" fill="#fbfaf9" stroke="#49443f" stroke-width="1"/>`);
     const rawDir = vt.dirMap[f.direction];
     const vDir = reverseArrows ? (oppDir[rawDir] || rawDir) : rawDir;
     const vertFlight = vDir === 'up' || vDir === 'down';
@@ -1628,10 +1628,10 @@ function drawStaircase(out, room, px, py, ps, vt, opts = {}) {
     for (let i = 1; i < n; i++) {
       if (vertFlight) {
         const y = vr.y + (vr.h * i) / n;
-        out.push(`<line x1="${px(vr.x)}" y1="${py(y)}" x2="${px(vr.x + vr.w)}" y2="${py(y)}" stroke="#475569" stroke-width="0.8"/>`);
+        out.push(`<line x1="${px(vr.x)}" y1="${py(y)}" x2="${px(vr.x + vr.w)}" y2="${py(y)}" stroke="#5d5853" stroke-width="0.8"/>`);
       } else {
         const x = vr.x + (vr.w * i) / n;
-        out.push(`<line x1="${px(x)}" y1="${py(vr.y)}" x2="${px(x)}" y2="${py(vr.y + vr.h)}" stroke="#475569" stroke-width="0.8"/>`);
+        out.push(`<line x1="${px(x)}" y1="${py(vr.y)}" x2="${px(x)}" y2="${py(vr.y + vr.h)}" stroke="#5d5853" stroke-width="0.8"/>`);
       }
     }
     const cx = px(vr.x + vr.w / 2);
@@ -1642,11 +1642,11 @@ function drawStaircase(out, room, px, py, ps, vt, opts = {}) {
     else if (vDir === 'up') { y1 = cy + dLen; y2 = cy - dLen; }
     else if (vDir === 'right') { x1 = cx - dLen; x2 = cx + dLen; }
     else { x1 = cx + dLen; x2 = cx - dLen; }
-    out.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#1d4ed8" stroke-width="1.9" marker-end="url(#arrowUp)"/>`);
+    out.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#5e6d97" stroke-width="1.9" marker-end="url(#arrowUp)"/>`);
     if (showStartMarker && f.id === 'flight_1') {
       const m1x = vDir === 'right' ? x1 - 7 : vDir === 'left' ? x1 + 7 : cx;
       const m1y = vDir === 'down' ? y1 - 3 : vDir === 'up' ? y1 + 8 : cy + 2.5;
-      out.push(`<text x="${m1x}" y="${m1y}" text-anchor="middle" font-size="6.2" font-weight="800" fill="#1e3a8a">1</text>`);
+      out.push(`<text x="${m1x}" y="${m1y}" text-anchor="middle" font-size="6.2" font-weight="800" fill="#444c64">1</text>`);
     }
   }
 }
@@ -1662,72 +1662,72 @@ function drawFurnitureItem(out, it, px, py, ps, vt) {
     case 'bed': {
       const vSide = vt.dirMap[it.side] || 'up';
       out.push(`<g opacity="0.92">
-        <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="#dbeafe" stroke="#475569" stroke-width="1.1"/>
+        <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="#e7ecf2" stroke="#5d5853" stroke-width="1.1"/>
         ${vSide === 'down' || vSide === 'up'
-          ? `<rect x="${x + 4}" y="${vSide === 'down' ? y + h - 14 : y + 4}" width="${w / 2 - 6}" height="10" rx="2" fill="#ffffff" stroke="#64748b" stroke-width="0.8"/>
-             <rect x="${x + w / 2 + 2}" y="${vSide === 'down' ? y + h - 14 : y + 4}" width="${w / 2 - 6}" height="10" rx="2" fill="#ffffff" stroke="#64748b" stroke-width="0.8"/>`
-          : `<rect x="${vSide === 'right' ? x + w - 14 : x + 4}" y="${y + 4}" width="10" height="${h / 2 - 6}" rx="2" fill="#ffffff" stroke="#64748b" stroke-width="0.8"/>
-             <rect x="${vSide === 'right' ? x + w - 14 : x + 4}" y="${y + h / 2 + 2}" width="10" height="${h / 2 - 6}" rx="2" fill="#ffffff" stroke="#64748b" stroke-width="0.8"/>`}
+          ? `<rect x="${x + 4}" y="${vSide === 'down' ? y + h - 14 : y + 4}" width="${w / 2 - 6}" height="10" rx="2" fill="#ffffff" stroke="#7d7772" stroke-width="0.8"/>
+             <rect x="${x + w / 2 + 2}" y="${vSide === 'down' ? y + h - 14 : y + 4}" width="${w / 2 - 6}" height="10" rx="2" fill="#ffffff" stroke="#7d7772" stroke-width="0.8"/>`
+          : `<rect x="${vSide === 'right' ? x + w - 14 : x + 4}" y="${y + 4}" width="10" height="${h / 2 - 6}" rx="2" fill="#ffffff" stroke="#7d7772" stroke-width="0.8"/>
+             <rect x="${vSide === 'right' ? x + w - 14 : x + 4}" y="${y + h / 2 + 2}" width="10" height="${h / 2 - 6}" rx="2" fill="#ffffff" stroke="#7d7772" stroke-width="0.8"/>`}
       </g>`);
       break;
     }
     case 'wardrobe':
-      out.push(`<g opacity="0.9"><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#e7e5e4" stroke="#57534e" stroke-width="1"/><line x1="${x}" y1="${y}" x2="${x + w}" y2="${y + h}" stroke="#78716c" stroke-width="0.7"/></g>`);
+      out.push(`<g opacity="0.9"><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#e6e5e5" stroke="#555350" stroke-width="1"/><line x1="${x}" y1="${y}" x2="${x + w}" y2="${y + h}" stroke="#75726f" stroke-width="0.7"/></g>`);
       break;
     case 'sofa':
-      out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="#fde68a" stroke="#78350f" stroke-width="1"/>`);
+      out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="#ddd3aa" stroke="#5b3d2c" stroke-width="1"/>`);
       break;
     case 'coffee_table':
-      out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="#fef3c7" stroke="#92400e" stroke-width="0.9"/>`);
+      out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="#efead6" stroke="#6e4932" stroke-width="0.9"/>`);
       break;
     case 'tv_unit':
-      out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#475569" opacity="0.8"/>`);
+      out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#5d5853" opacity="0.8"/>`);
       break;
     case 'dining_table': {
       const horiz = w >= h;
       out.push(`<g>
-        <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="#fed7aa" stroke="#9a3412" stroke-width="1"/>
+        <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="#e7d5c1" stroke="#754737" stroke-width="1"/>
         ${horiz
-          ? [0.25, 0.75].map((f) => `<circle cx="${x + w * f}" cy="${y - 6}" r="4" fill="#ffedd5" stroke="#9a3412" stroke-width="0.8"/><circle cx="${x + w * f}" cy="${y + h + 6}" r="4" fill="#ffedd5" stroke="#9a3412" stroke-width="0.8"/>`).join('')
-          : [0.25, 0.75].map((f) => `<circle cx="${x - 6}" cy="${y + h * f}" r="4" fill="#ffedd5" stroke="#9a3412" stroke-width="0.8"/><circle cx="${x + w + 6}" cy="${y + h * f}" r="4" fill="#ffedd5" stroke="#9a3412" stroke-width="0.8"/>`).join('')}
+          ? [0.25, 0.75].map((f) => `<circle cx="${x + w * f}" cy="${y - 6}" r="4" fill="#f3ebe1" stroke="#754737" stroke-width="0.8"/><circle cx="${x + w * f}" cy="${y + h + 6}" r="4" fill="#f3ebe1" stroke="#754737" stroke-width="0.8"/>`).join('')
+          : [0.25, 0.75].map((f) => `<circle cx="${x - 6}" cy="${y + h * f}" r="4" fill="#f3ebe1" stroke="#754737" stroke-width="0.8"/><circle cx="${x + w + 6}" cy="${y + h * f}" r="4" fill="#f3ebe1" stroke="#754737" stroke-width="0.8"/>`).join('')}
       </g>`);
       break;
     }
     case 'counter':
-      out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#e2e8f0" stroke="#475569" stroke-width="0.9"/>`);
+      out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#ebe9e7" stroke="#5d5853" stroke-width="0.9"/>`);
       break;
     case 'stove':
       out.push(`<g>
-        <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#1e293b"/>
-        <circle cx="${x + w * 0.3}" cy="${y + h * 0.3}" r="2.6" fill="none" stroke="#f97316" stroke-width="1.2"/>
-        <circle cx="${x + w * 0.7}" cy="${y + h * 0.3}" r="2.6" fill="none" stroke="#f97316" stroke-width="1.2"/>
-        <circle cx="${x + w * 0.3}" cy="${y + h * 0.7}" r="2.6" fill="none" stroke="#f97316" stroke-width="1.2"/>
-        <circle cx="${x + w * 0.7}" cy="${y + h * 0.7}" r="2.6" fill="none" stroke="#f97316" stroke-width="1.2"/>
+        <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#312c28"/>
+        <circle cx="${x + w * 0.3}" cy="${y + h * 0.3}" r="2.6" fill="none" stroke="#bb7e54" stroke-width="1.2"/>
+        <circle cx="${x + w * 0.7}" cy="${y + h * 0.3}" r="2.6" fill="none" stroke="#bb7e54" stroke-width="1.2"/>
+        <circle cx="${x + w * 0.3}" cy="${y + h * 0.7}" r="2.6" fill="none" stroke="#bb7e54" stroke-width="1.2"/>
+        <circle cx="${x + w * 0.7}" cy="${y + h * 0.7}" r="2.6" fill="none" stroke="#bb7e54" stroke-width="1.2"/>
       </g>`);
       break;
     case 'sink':
-      out.push(`<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#e0f2fe" stroke="#0369a1" stroke-width="0.9"/><circle cx="${x + w / 2}" cy="${y + h / 2}" r="2" fill="#0369a1"/></g>`);
+      out.push(`<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#ebf0f3" stroke="#3a596a" stroke-width="0.9"/><circle cx="${x + w / 2}" cy="${y + h / 2}" r="2" fill="#3a596a"/></g>`);
       break;
     case 'fridge':
-      out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#cbd5e1" stroke="#334155" stroke-width="1"/>`);
+      out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#d9d6d3" stroke="#49443f" stroke-width="1"/>`);
       break;
     case 'shower':
-      out.push(`<g><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#cffafe" stroke="#0891b2" stroke-width="0.9"/><line x1="${x}" y1="${y}" x2="${x + w}" y2="${y + h}" stroke="#0891b2" stroke-width="0.6" stroke-dasharray="2 2"/><circle cx="${x + w / 2}" cy="${y + h / 2}" r="2" fill="#0e7490"/></g>`);
+      out.push(`<g><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#dceff1" stroke="#377483" stroke-width="0.9"/><line x1="${x}" y1="${y}" x2="${x + w}" y2="${y + h}" stroke="#377483" stroke-width="0.6" stroke-dasharray="2 2"/><circle cx="${x + w / 2}" cy="${y + h / 2}" r="2" fill="#32606c"/></g>`);
       break;
     case 'wc':
-      out.push(`<ellipse cx="${x + w / 2}" cy="${y + h / 2}" rx="${w * 0.42}" ry="${h * 0.42}" fill="#ffffff" stroke="#334155" stroke-width="0.9"/>`);
+      out.push(`<ellipse cx="${x + w / 2}" cy="${y + h / 2}" rx="${w * 0.42}" ry="${h * 0.42}" fill="#ffffff" stroke="#49443f" stroke-width="0.9"/>`);
       break;
     case 'basin':
-      out.push(`<ellipse cx="${x + w / 2}" cy="${y + h / 2}" rx="${w * 0.44}" ry="${h * 0.4}" fill="#e0f2fe" stroke="#0284c7" stroke-width="0.8"/>`);
+      out.push(`<ellipse cx="${x + w / 2}" cy="${y + h / 2}" rx="${w * 0.44}" ry="${h * 0.4}" fill="#ebf0f3" stroke="#476e82" stroke-width="0.8"/>`);
       break;
     case 'altar':
-      out.push(`<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#fde047" stroke="#a16207" stroke-width="1"/><circle cx="${x + w / 2}" cy="${y + h / 2}" r="3" fill="#ea580c"/></g>`);
+      out.push(`<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#cbbe79" stroke="#775a31" stroke-width="1"/><circle cx="${x + w / 2}" cy="${y + h / 2}" r="3" fill="#ad6b49"/></g>`);
       break;
     case 'washer':
-      out.push(`<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#e2e8f0" stroke="#475569" stroke-width="0.9"/><circle cx="${x + w / 2}" cy="${y + h / 2}" r="${Math.min(w, h) * 0.3}" fill="#ffffff" stroke="#475569" stroke-width="0.8"/></g>`);
+      out.push(`<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#ebe9e7" stroke="#5d5853" stroke-width="0.9"/><circle cx="${x + w / 2}" cy="${y + h / 2}" r="${Math.min(w, h) * 0.3}" fill="#ffffff" stroke="#5d5853" stroke-width="0.8"/></g>`);
       break;
     default:
-      out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#e5e7eb" stroke="#6b7280" stroke-width="0.8"/>`);
+      out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#e9e8e7" stroke="#797572" stroke-width="0.8"/>`);
   }
 }
 
@@ -1748,15 +1748,15 @@ function drawDoor(out, d, px, py, ps, vt, ctx = {}) {
   if (d.kind === 'open_arch') {
     out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#fafaf9"/>`);
     if (vo === 'h') {
-      out.push(`<line x1="${x}" y1="${y + h / 2}" x2="${x + w}" y2="${y + h / 2}" stroke="#94a3b8" stroke-width="0.9" stroke-dasharray="4 3"/>`);
+      out.push(`<line x1="${x}" y1="${y + h / 2}" x2="${x + w}" y2="${y + h / 2}" stroke="#aba6a1" stroke-width="0.9" stroke-dasharray="4 3"/>`);
     } else {
-      out.push(`<line x1="${x + w / 2}" y1="${y}" x2="${x + w / 2}" y2="${y + h}" stroke="#94a3b8" stroke-width="0.9" stroke-dasharray="4 3"/>`);
+      out.push(`<line x1="${x + w / 2}" y1="${y}" x2="${x + w / 2}" y2="${y + h}" stroke="#aba6a1" stroke-width="0.9" stroke-dasharray="4 3"/>`);
     }
     return;
   }
 
   out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#ffffff"/>`);
-  const leafColor = isMain ? '#b45309' : isUpperEntry ? '#3730a3' : (isTerraceDoor || isStairAccess) ? '#0f766e' : '#78350f';
+  const leafColor = isMain ? '#855938' : isUpperEntry ? '#7b6958' : (isTerraceDoor || isStairAccess) ? '#2b5a56' : '#5b3d2c';
   const arcR = ps(d.width) * 0.85;
 
   if (vo === 'h') {
@@ -1789,19 +1789,19 @@ function drawRearCornerBath(out, cb, px, py, ps, unit, vt) {
   const w = ps(vr.w);
   const h = ps(vr.h);
   out.push(`<g class="rear-corner-bath">
-    <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#334155" stroke="#0f172a" stroke-width="1"/>
-    <rect x="${x + 3.5}" y="${y + 3.5}" width="${Math.max(4, w - 7)}" height="${Math.max(4, h - 7)}" fill="#e6f1f4"/>
-    <ellipse cx="${x + w * 0.30}" cy="${y + h * 0.50}" rx="${Math.max(3, Math.min(7, w * 0.14))}" ry="${Math.max(4, Math.min(9, h * 0.22))}" fill="#ffffff" stroke="#334155" stroke-width="0.8"/>
+    <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#49443f" stroke="#211c18" stroke-width="1"/>
+    <rect x="${x + 3.5}" y="${y + 3.5}" width="${Math.max(4, w - 7)}" height="${Math.max(4, h - 7)}" fill="#eaeff0"/>
+    <ellipse cx="${x + w * 0.30}" cy="${y + h * 0.50}" rx="${Math.max(3, Math.min(7, w * 0.14))}" ry="${Math.max(4, Math.min(9, h * 0.22))}" fill="#ffffff" stroke="#49443f" stroke-width="0.8"/>
     ${(() => {
       const vd = vt.dirMap[cb.doorSide] || 'right';
-      if (vd === 'right') return `<rect x="${x + w - 4}" y="${y + h * 0.3}" width="4.5" height="${h * 0.4}" fill="#b45309"/>`;
-      if (vd === 'left') return `<rect x="${x - 0.5}" y="${y + h * 0.3}" width="4.5" height="${h * 0.4}" fill="#b45309"/>`;
-      if (vd === 'down') return `<rect x="${x + w * 0.3}" y="${y + h - 4}" width="${w * 0.4}" height="4.5" fill="#b45309"/>`;
-      return `<rect x="${x + w * 0.3}" y="${y - 0.5}" width="${w * 0.4}" height="4.5" fill="#b45309"/>`;
+      if (vd === 'right') return `<rect x="${x + w - 4}" y="${y + h * 0.3}" width="4.5" height="${h * 0.4}" fill="#855938"/>`;
+      if (vd === 'left') return `<rect x="${x - 0.5}" y="${y + h * 0.3}" width="4.5" height="${h * 0.4}" fill="#855938"/>`;
+      if (vd === 'down') return `<rect x="${x + w * 0.3}" y="${y + h - 4}" width="${w * 0.4}" height="4.5" fill="#855938"/>`;
+      return `<rect x="${x + w * 0.3}" y="${y - 0.5}" width="${w * 0.4}" height="4.5" fill="#855938"/>`;
     })()}
-    <rect x="${x + w / 2 - Math.min(w - 8, 52) / 2}" y="${y + h / 2 - 10}" width="${Math.min(w - 8, 52)}" height="20" rx="2.5" fill="rgba(255,255,255,0.92)" stroke="#64748b" stroke-width="0.5"/>
-    <text x="${x + w / 2}" y="${y + h / 2 - 1.5}" text-anchor="middle" font-size="5.6" font-weight="800" fill="#0f172a">EXT. BATH</text>
-    <text x="${x + w / 2}" y="${y + h / 2 + 6.5}" text-anchor="middle" font-size="5.2" font-weight="600" fill="#475569">${esc(formatDims(cb.widthFt, cb.depthFt, unit))}</text>
+    <rect x="${x + w / 2 - Math.min(w - 8, 52) / 2}" y="${y + h / 2 - 10}" width="${Math.min(w - 8, 52)}" height="20" rx="2.5" fill="rgba(255,255,255,0.92)" stroke="#7d7772" stroke-width="0.5"/>
+    <text x="${x + w / 2}" y="${y + h / 2 - 1.5}" text-anchor="middle" font-size="5.6" font-weight="800" fill="#211c18">EXT. BATH</text>
+    <text x="${x + w / 2}" y="${y + h / 2 + 6.5}" text-anchor="middle" font-size="5.2" font-weight="600" fill="#5d5853">${esc(formatDims(cb.widthFt, cb.depthFt, unit))}</text>
   </g>`);
 }
 
@@ -1813,8 +1813,8 @@ function drawWindow(out, win, px, py, vt) {
   const h = Math.max(2, py(vr.y + vr.h) - y);
   const vo = vt.toViewOrient(win.orientation);
   const isVent = win.kind === 'ventilator';
-  const stroke = isVent ? '#0d9488' : '#0284c7';
-  const fill = isVent ? '#ccfbf1' : '#e0f2fe';
+  const stroke = isVent ? '#326f69' : '#476e82';
+  const fill = isVent ? '#d9eeea' : '#ebf0f3';
 
   out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.2"/>`);
   if (vo === 'h') {
@@ -1824,7 +1824,7 @@ function drawWindow(out, win, px, py, vt) {
   }
 }
 
-function drawDimensionLine(out, x1, y1, x2, y2, label, orient, color = '#475569') {
+function drawDimensionLine(out, x1, y1, x2, y2, label, orient, color = '#5d5853') {
   out.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="1" marker-start="url(#dimTick)" marker-end="url(#dimTick)"/>`);
   const mx = (x1 + x2) / 2;
   const my = (y1 + y2) / 2;
@@ -1842,7 +1842,7 @@ function drawDimensionLine(out, x1, y1, x2, y2, label, orient, color = '#475569'
 
 function drawCompassAndCardinals(out, vbW, vbH, padLeft, padTop, plotPxW, plotPxH, vt) {
   const c = vt.cardinals;
-  const col = (name) => (name === 'NORTH' ? '#1e3a8a' : '#64748b');
+  const col = (name) => (name === 'NORTH' ? '#444c64' : '#7d7772');
   out.push(`<text x="${padLeft + plotPxW / 2}" y="26" text-anchor="middle" font-size="11" font-weight="800" fill="${col(c.top)}" letter-spacing="2">${c.top === 'NORTH' ? '▲ ' : ''}${c.top}</text>`);
   out.push(`<text x="${padLeft + plotPxW / 2}" y="${vbH - 8}" text-anchor="middle" font-size="10" font-weight="800" fill="${col(c.bottom)}" letter-spacing="2">${c.bottom === 'NORTH' ? '▼ ' : ''}${c.bottom} (FRONT / ROAD)</text>`);
   out.push(`<text x="36" y="${padTop + plotPxH / 2 + 4}" text-anchor="middle" font-size="10" font-weight="700" fill="${col(c.left)}" letter-spacing="1.6">${c.left}</text>`);
@@ -1856,12 +1856,12 @@ function drawCompassAndCardinals(out, vbW, vbH, padLeft, padTop, plotPxW, plotPx
   const nx = roundFt(Math.cos(rad) * 23, 1);
   const ny = roundFt(Math.sin(rad) * 23, 1);
   out.push(`<g transform="translate(${cx}, ${cy})">
-    <circle cx="0" cy="0" r="24" fill="#f8fafc" stroke="#1e293b" stroke-width="1.4"/>
+    <circle cx="0" cy="0" r="24" fill="#fbfaf9" stroke="#312c28" stroke-width="1.4"/>
     <g transform="rotate(${vt.northAngle})">
-      <polygon points="0,-18 6,4 0,0 -6,4" fill="#1e3a8a"/>
-      <polygon points="0,16 5,3 0,0 -5,3" fill="#cbd5e1" stroke="#475569" stroke-width="0.6"/>
+      <polygon points="0,-18 6,4 0,0 -6,4" fill="#444c64"/>
+      <polygon points="0,16 5,3 0,0 -5,3" fill="#d9d6d3" stroke="#5d5853" stroke-width="0.6"/>
     </g>
-    <rect x="${nx - 6}" y="${ny - 5}" width="12" height="10" rx="2" fill="#1e3a8a"/>
+    <rect x="${nx - 6}" y="${ny - 5}" width="12" height="10" rx="2" fill="#444c64"/>
     <text x="${nx}" y="${ny + 2.5}" text-anchor="middle" font-size="7.2" font-weight="800" fill="#ffffff">N</text>
   </g>`);
 }
