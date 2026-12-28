@@ -1,0 +1,56 @@
+<div class="wrap desk setup">
+  <h1>Profile and settings</h1>
+  <nav class="setup-nav" aria-label="Settings">
+    <a href="#profile">Profile</a><a href="#password">Password</a><a href="#settings">Account</a>
+  </nav>
+  <div class="setup-main">
+    <section class="id-card" id="profile" aria-label="You">
+      <span class="face" data-face></span>
+      <div>
+        <h2 id="idName">Your profile</h2>
+        <p id="idEmail"></p>
+        <div class="row">
+          <input id="picture" type="file" accept="image/jpeg,image/png,image/webp">
+          <label class="btn btn-lamp btn-small" for="picture">Upload a picture</label>
+          <button class="link-btn" type="button" id="dropPicture" hidden>Remove picture</button>
+        </div>
+      </div>
+    </section>
+    <section class="panel" aria-labelledby="profileTitle">
+      <h2 id="profileTitle">Your details</h2>
+      <form class="form" id="profileForm" novalidate>
+        <p class="say" role="status" data-say hidden></p>
+        <div class="field"><label for="fullName">Full name</label><input id="fullName" name="fullName" autocomplete="name" maxlength="80" required></div>
+        <div class="field"><label for="email">Email</label><input id="email" name="email" readonly aria-describedby="emailNote"><span class="hint" id="emailNote">This is what you log in with. It cannot be changed yet.</span></div>
+        <div><button class="btn btn-main" type="submit">Save changes</button></div>
+      </form>
+    </section>
+    <section class="panel" id="password" aria-labelledby="passwordTitle">
+      <h2 id="passwordTitle">Change password</h2>
+      <p id="noPassword" hidden>You log in with Google, so there is no password here.</p>
+      <form class="form" id="passwordForm" novalidate>
+        <p class="say" role="status" data-say hidden></p>
+        <div class="field">
+          <label for="currentPassword">Current password</label>
+          <div class="secret"><input id="currentPassword" name="currentPassword" type="password" autocomplete="current-password" required><button type="button" data-peek="currentPassword" aria-pressed="false">Show</button></div>
+        </div>
+        <div class="field">
+          <label for="newPassword">New password</label>
+          <div class="secret"><input id="newPassword" name="newPassword" type="password" autocomplete="new-password" required aria-describedby="newPasswordNote"><button type="button" data-peek="newPassword" aria-pressed="false">Show</button></div>
+          <ul class="rules" id="newPasswordNote" data-rules="newPassword"><li data-rule="length">8 or more characters</li><li data-rule="letter">A letter</li><li data-rule="number">A number</li></ul>
+        </div>
+        <div class="field">
+          <label for="confirmPassword">Type the new password again</label>
+          <div class="secret"><input id="confirmPassword" name="confirmPassword" type="password" autocomplete="new-password" required><button type="button" data-peek="confirmPassword" aria-pressed="false">Show</button></div>
+        </div>
+        <div><button class="btn btn-main" type="submit">Change password</button></div>
+      </form>
+    </section>
+    <section class="panel" id="settings" aria-labelledby="settingsTitle">
+      <h2 id="settingsTitle">Account</h2>
+      <p id="since"></p>
+      <div class="line-item"><div><h3>Log out</h3><p>On this phone or computer only.</p></div><button class="btn btn-quiet" type="button" data-logout>Log out</button></div>
+      <div class="line-item"><div><h3>Delete account</h3><p>Removes your profile, projects, plans and 3D houses for good.</p></div><button class="btn btn-danger" type="button" id="deleteAccount">Delete my account</button></div>
+    </section>
+  </div>
+</div>

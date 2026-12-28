@@ -1,0 +1,41 @@
+<div class="gate"><div class="gate-side" id="gateSide"><p class="gate-now" id="gateNow" aria-hidden="true"></p></div><div class="gate-main"><div class="gate-box">
+  <div data-before>
+  <h1>Create your account</h1>
+  <p>Already have one? <a href="/login" data-keep-next>Log in</a></p>
+  <form class="form" data-form="register" novalidate>
+    <p class="say" role="status" data-say hidden></p>
+    <div class="field">
+      <label for="fullName">Full name</label>
+      <input id="fullName" name="fullName" autocomplete="name" maxlength="80" required>
+    </div>
+    <div class="field">
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" autocomplete="email" inputmode="email" required>
+    </div>
+    <div class="field">
+      <label for="password">Password</label>
+      <div class="secret"><input id="password" name="password" type="password" autocomplete="new-password" required aria-describedby="passwordNote"><button type="button" data-peek="password" aria-pressed="false">Show</button></div>
+      <ul class="rules" id="passwordNote" data-rules="password"><li data-rule="length">8 or more characters</li><li data-rule="letter">A letter</li><li data-rule="number">A number</li></ul>
+    </div>
+    <div class="field">
+      <label for="confirmPassword">Type the password again</label>
+      <div class="secret"><input id="confirmPassword" name="confirmPassword" type="password" autocomplete="new-password" required><button type="button" data-peek="confirmPassword" aria-pressed="false">Show</button></div>
+    </div>
+    <button class="btn btn-main" type="submit">Create account</button>
+    <p class="muted" style="font-size:15px">By creating an account you agree to the <a href="/terms">terms</a> and <a href="/privacy">privacy policy</a>.</p>
+  </form>
+  <div data-google hidden>
+    <p class="or">or</p>
+    <a class="btn btn-quiet" style="width:100%;min-height:54px;margin-top:22px" href="/auth/google">Continue with Google</a>
+  </div>
+  </div>
+  <div data-after hidden tabindex="-1">
+    <h1>Check your email</h1>
+    <p>We sent a link to <strong data-sent-to></strong>. Open it in this browser to verify your email and start designing.</p>
+    <div class="form">
+      <p class="say" role="status" data-say hidden></p>
+      <button class="btn btn-quiet" type="button" data-resend>Send the email again</button>
+      <p class="muted">Nothing after a few minutes? Look in your spam folder. If you already have an account with this email, <a href="/login">log in</a> instead.</p>
+    </div>
+  </div>
+</div></div></div>

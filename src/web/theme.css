@@ -1,0 +1,39 @@
+/*
+ * One look for the website, the design studio and the 3D viewer.
+ * Drawings are blue, as on a print from an architect's office. Homes are lit in lamp yellow.
+ */
+@font-face {
+  font-family: "Inter";
+  src: url("/assets/site/fonts/Inter.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  --blue: #1f5bb5;
+  --blue-dark: #174890;
+  --deep: #0c2347;
+  --lamp: #ffb938;
+  --sheet: #eef3f9;
+  --sky: #dce8f7;
+  --paper: #ffffff;
+  --ink: #0f1f3a;
+  --muted: #4d5e7a;
+  --line: #d3deec;
+  --edge: #8c9dba;
+  --alert: #b8322a;
+  --soft: 0 1px 2px rgb(12 35 71 / 0.06), 0 10px 30px -12px rgb(12 35 71 / 0.18);
+  --lift: 0 2px 4px rgb(12 35 71 / 0.08), 0 26px 50px -18px rgb(12 35 71 / 0.34);
+  --glide: cubic-bezier(0.22, 1, 0.36, 1);
+  --type: "Inter", "Nirmala UI", "Kohinoor Devanagari", "Noto Sans", Roboto, "Segoe UI", sans-serif;
+}
+
+@view-transition {
+  navigation: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @view-transition {
+    navigation: none;
+  }
+}

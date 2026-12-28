@@ -1,0 +1,75 @@
+<div class="story" id="story">
+  <div class="stage-rail"><div class="stage3d" id="stage3d">
+    <img class="stage-plan" src="/assets/site/plan-lines.svg" alt="" width="1920" height="1320">
+  </div></div>
+  <section class="scene scene-hero" data-scene="hero">
+    <div class="scene-text">
+      <h1>See your home before the first brick</h1>
+      <p>Tell {{brand}} your plot size. It draws Vastu&#8209;friendly plans that fit, then builds the one you like as a 3D house you can walk through.</p>
+      <div class="row">
+        <a class="btn btn-lamp btn-big" href="{{start}}">Start designing</a>
+        <a class="btn btn-glass btn-big" href="#how">See how it works</a>
+      </div>
+    </div>
+    <p class="turn-hint" id="turnHint" hidden>Drag the house to turn it</p>
+  </section>
+  <section class="scene" id="how" data-scene="plan">
+    <div class="scene-text"><h2>Your plot becomes a plan</h2><p>Enter the size, the road side, floors and bedrooms. You get up to three plans, each with room sizes, doors, parking and a Vastu score.</p></div>
+  </section>
+  <section class="scene" data-scene="build">
+    <div class="scene-text"><h2>The plan becomes a house</h2><p>Foundation, walls, windows, roof. Every wall stands exactly where your plan put it, and the house is usually ready in one to two minutes.</p></div>
+  </section>
+  <section class="scene" data-scene="open">
+    <div class="scene-text"><h2>Look inside every floor</h2><p>Lift the floors apart, step into any room and walk around at eye level, with the furniture in place.</p></div>
+  </section>
+  <section class="scene" data-scene="night">
+    <div class="scene-text"><h2>Then come home to it</h2><p>Your design stays in your account with its earlier versions. Open it on any phone or computer and carry on.</p>
+      <div class="row"><a class="btn btn-lamp btn-big" href="{{start}}">Draw my house</a></div></div>
+  </section>
+</div>
+
+<section class="band" id="features">
+  <div class="wrap">
+    <h2>One tool is open. Four more are being built.</h2>
+    <p class="lead">Each will be its own tool, separate from the 2D plan drawing.</p>
+    {{features}}
+  </div>
+</section>
+
+<section class="band band-top" id="studio">
+  <div class="wrap">
+    <h2>In the design studio</h2>
+    <div class="bento">
+      <article class="tile tile-ask">
+        <div><h3>Ask for a change in your own words</h3><p>The assistant redraws the plan, and you choose whether to keep it.</p></div>
+        <svg viewBox="0 0 420 230" aria-hidden="true">
+          <g fill="none" stroke="#fff" stroke-width="5" stroke-linejoin="round"><rect x="150" y="26" width="246" height="178" rx="4"/><path d="M150 118h112M262 26v178"/><path class="ask-wall" d="M262 118h134"/></g>
+          <path class="ask-room" d="M265 121h128v80h-128z" fill="#ffb938"/>
+          <text x="329" y="168" text-anchor="middle" font-size="16" font-weight="650" fill="#0c2347">Kitchen</text>
+          <g class="ask-say"><path d="M34 60h196a18 18 0 0 1 18 18v14a18 18 0 0 1-18 18H46l-24 16V78a18 18 0 0 1 12-18z" fill="#fff"/><text x="42" y="91" font-size="16" font-weight="550" fill="#0c2347">Make the kitchen bigger</text></g>
+        </svg>
+      </article>
+      <article class="tile tile-cost">
+        <svg viewBox="0 0 320 190" aria-hidden="true"><g class="bricks">
+          <rect x="36" y="146" width="76" height="30" rx="5"/><rect x="120" y="146" width="76" height="30" rx="5"/><rect x="204" y="146" width="76" height="30" rx="5"/>
+          <rect x="78" y="108" width="76" height="30" rx="5"/><rect x="162" y="108" width="76" height="30" rx="5"/>
+          <rect x="36" y="70" width="76" height="30" rx="5"/><rect x="120" y="70" width="76" height="30" rx="5"/><rect x="204" y="70" width="76" height="30" rx="5"/>
+          <rect x="78" y="32" width="76" height="30" rx="5"/><rect x="162" y="32" width="76" height="30" rx="5"/></g></svg>
+        <div><h3>Know what it takes to build</h3><p>Cement, steel, sand, bricks, tiles and labour, counted from your own plan at Indian rates.</p></div>
+      </article>
+      <article class="tile tile-keep">
+        <svg viewBox="0 0 320 190" aria-hidden="true"><g class="sheets"><rect x="96" y="22" width="128" height="150" rx="10"/><rect x="96" y="22" width="128" height="150" rx="10"/><g><rect x="96" y="22" width="128" height="150" rx="10"/><path d="M114 42h92v110h-92zM114 92h50M164 42v110M164 116h42" fill="none" stroke="#1f5bb5" stroke-width="3.5"/></g></g></svg>
+        <div><h3>Every version is kept</h3><p>Plans save as you draw. Go back to any of the last 20 whenever you like.</p></div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="band band-top" id="pricing">
+  <div class="wrap">
+    <div class="free">
+      <div><h2>Free while we are building it</h2><p>Plans, 3D houses, cost estimates and up to 100 saved projects. No card is asked for. Paid plans will come later, and we will tell you before anything changes.</p></div>
+      <a class="btn btn-deep btn-big" href="{{start}}">Start designing</a>
+    </div>
+  </div>
+</section>
