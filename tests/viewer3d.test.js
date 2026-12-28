@@ -265,6 +265,7 @@ test('Blender detection, 3-plan end-to-end generation, caching, security, and Wa
 
   const jobMgr = new ModelGenerationJobManager({ rootDir: process.cwd(), blenderManager: bm });
   const server = createAppServer({ rootDir: process.cwd(), blenderManager: bm, blenderJobManager: jobMgr });
+  server.keepAliveTimeout = 0; // drawing plans here can stall this process past the usual 5 seconds
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
