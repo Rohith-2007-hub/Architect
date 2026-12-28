@@ -8,6 +8,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
@@ -34,6 +35,7 @@ import {
 import { generateFloorPlans } from './src/engine/floorPlanEngine.js';
 import { BlenderExecutableManager } from './src/server/blender/blenderExecutableManager.js';
 import { ModelGenerationJobManager } from './src/server/blender/modelGenerationJobManager.js';
+import { createPlatform } from './src/server/platform/index.js';
 
 const MIME_TYPES = Object.freeze({
   '.html': 'text/html; charset=utf-8',
@@ -44,22 +46,41 @@ const MIME_TYPES = Object.freeze({
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
   '.glb': 'model/gltf-binary',
+  '.bin': 'application/octet-stream',
 });
 
 const ALLOWED_STATIC_ROOT_FILES = new Set(['/index.html', '/styles.css', '/src/main.js']);
-const ALLOWED_STATIC_PREFIXES = ['/src/ui/', '/src/engine/', '/src/renderer/', '/src/viewer3d/', '/src/vendor/'];
+const ALLOWED_STATIC_PREFIXES = ['/src/ui/', '/src/engine/', '/src/renderer/', '/src/viewer3d/', '/src/vendor/', '/src/web/', '/assets/site/'];
+// What a house built in the browser is made of. Source files kept beside these (.blend, .png, .npz) stay private.
+const HOUSE_FILE_RE = /^\/assets\/(textures\/(hd\/)?|models\/web\/)[a-z0-9_]+\.(jpg|bin)$/;
 
 function isAllowedStaticPath(urlPath) {
   if (!urlPath || typeof urlPath !== 'string') return false;
   if (urlPath.includes('..') || urlPath.includes('\0') || urlPath.includes('\\')) return false;
   if (urlPath === '/') return true;
   if (ALLOWED_STATIC_ROOT_FILES.has(urlPath)) return true;
-  return ALLOWED_STATIC_PREFIXES.some((pfx) => urlPath.startsWith(pfx));
+  return HOUSE_FILE_RE.test(urlPath) || ALLOWED_STATIC_PREFIXES.some((pfx) => urlPath.startsWith(pfx));
 }
 
 const EDIT_INTENT_HINT_RE =
   /\b(change|move|shift|flip|swap|switch|rotate|resize|widen|narrow|shrink|expand|enlarge|bigger|larger|smaller|reduce|increase|decrease|add|remove|delete|attach|detach|setback|rear\s+gap|side\s+gap|ventilat|option\s*[1-4]|door|window|furniture|equaliz|modify|adjust|replace|relocate|ok|yes|confirm)\b/i;
+
+const PACKABLE = new Set(['.html', '.css', '.js', '.svg', '.json', '.bin']);
+const packedFiles = new Map();
+
+/** Text files go out compressed, and carry a fingerprint so a browser that has them need not fetch again. */
+function packStatic(filePath, data, ext, accepts = '') {
+  let known = packedFiles.get(filePath);
+  const print = crypto.createHash('sha1').update(data).digest('base64url').slice(0, 20);
+  if (known?.print !== print) {
+    known = { print, gz: PACKABLE.has(ext) && data.length > 1024 ? zlib.gzipSync(data) : null };
+    packedFiles.set(filePath, known);
+  }
+  const packed = Boolean(known.gz) && /\bgzip\b/.test(accepts);
+  return { packed, data: packed ? known.gz : data, tag: `"${print}${packed ? '-gz' : ''}"` };
+}
 
 function constantTimeTokenMatch(provided, expected) {
   if (!provided || !expected) return false;
@@ -131,6 +152,9 @@ export function createAppServer({
   engineFn = generateFloorPlans,
   blenderManager = new BlenderExecutableManager(process.env),
   blenderJobManager = null,
+  // Accounts and saved projects. The real server always turns this on; without it the bare engine is served.
+  withPlatform = false,
+  platformOptions = {},
 } = {}) {
   const cfgInit = getConfig();
   const limiter = rateLimiter || new RateLimiter({
@@ -142,12 +166,14 @@ export function createAppServer({
     env: process.env,
     blenderManager,
   });
+  const platform = withPlatform ? createPlatform({ rootDir, jobs: modelJobs, ...platformOptions }) : null;
   const systemPrompt = buildAssistantSystemPrompt();
 
   // Periodic housekeeping to prevent unbounded growth in rate-limiter & duplicate cache maps
   const cleanupTimer = setInterval(() => {
     const now = Date.now();
     limiter.prune?.(now);
+    platform?.prune();
     if (duplicateGuard?.cache instanceof Map) {
       const ttl = duplicateGuard.ttlMs || 45000;
       for (const [k, v] of duplicateGuard.cache.entries()) {
@@ -173,9 +199,11 @@ export function createAppServer({
     }
 
     let pathname;
+    let query;
     try {
       const reqUrl = new URL(rawUrl, 'http://localhost');
       pathname = decodeURIComponent(reqUrl.pathname);
+      query = reqUrl.searchParams;
     } catch {
       sendJson(res, 400, { ok: false, error: 'Malformed request URI.' }, {}, isHead);
       return;
@@ -187,6 +215,15 @@ export function createAppServer({
     }
 
     try {
+      // Accounts, pages and saved projects; also refuses private interfaces to visitors.
+      let session = null;
+      if (platform) {
+        const gate = await platform.handle(req, res, { pathname, query });
+        if (gate.done) return;
+        session = gate.session;
+      }
+      const clientId = session ? `user:${session.user.id}` : req.socket?.remoteAddress || 'unknown';
+
       // Health check (contains zero secrets or internal config)
       if ((req.method === 'GET' || isHead) && pathname === '/api/health') {
         sendJson(res, 200, { ok: true }, {}, isHead);
@@ -203,7 +240,8 @@ export function createAppServer({
       // Blender 3D Generation Service — submit floor plan geometry job
       if (req.method === 'POST' && pathname === '/api/3d/generate') {
         const body = await readJsonBody(req, 1024 * 1024);
-        const result = await modelJobs.submit(body?.sceneData);
+        const result = platform ? await platform.submitModel(session, body, res) : await modelJobs.submit(body?.sceneData);
+        if (!result) return;
         if (!result.ok) {
           const code = result.status === 'unavailable' ? 503 : 400;
           sendJson(res, code, result);
@@ -265,7 +303,7 @@ export function createAppServer({
         res.writeHead(200, {
           'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
           'Content-Length': stat.size,
-          'Cache-Control': isManifest ? 'no-cache' : 'public, max-age=3600, immutable',
+          'Cache-Control': isManifest ? 'no-cache' : `${platform ? 'private' : 'public'}, max-age=3600, immutable`,
           'X-Content-Type-Options': 'nosniff',
           'X-Frame-Options': 'SAMEORIGIN',
           'Referrer-Policy': 'no-referrer',
@@ -314,7 +352,7 @@ export function createAppServer({
       // AI Assistant Chat & Modification Planning Endpoint (§1–§7, §10, §12)
       if (req.method === 'POST' && pathname === '/api/ai/chat') {
         const cfg = getConfig();
-        const clientIp = req.socket?.remoteAddress || 'unknown';
+        const clientIp = clientId;
         const rl = limiter.check(clientIp);
         if (!rl.allowed) {
           providerManager.usage.blockedRateLimit += 1;
@@ -360,7 +398,8 @@ export function createAppServer({
         }
 
         const historyTag = history.slice(-2).map((h) => `${h.role}:${h.content.slice(0, 40)}`).join('|');
-        const dedupeKey = duplicateGuard.makeKey(clientIp, planContext.planVersion, `${historyTag}|${classification.cleanMessage}`);
+        const planTag = crypto.createHash('sha256').update(JSON.stringify(planContext)).digest('hex').slice(0, 16);
+        const dedupeKey = duplicateGuard.makeKey(clientIp, planContext.planVersion, `${planTag}|${historyTag}|${classification.cleanMessage}`);
         const cached = duplicateGuard.getCached(dedupeKey);
         if (cached) {
           providerManager.usage.cacheHits += 1;
@@ -542,7 +581,7 @@ export function createAppServer({
       // Deterministic Confirmed Modification Application Endpoint (§6, §8, §9)
       if (req.method === 'POST' && pathname === '/api/ai/apply') {
         const cfg = getConfig();
-        const clientIp = req.socket?.remoteAddress || 'unknown';
+        const clientIp = clientId;
         const rl = limiter.check(clientIp);
         if (!rl.allowed) {
           sendJson(
@@ -617,9 +656,19 @@ export function createAppServer({
           return;
         }
         const ext = path.extname(filePath).toLowerCase();
+        const file = packStatic(filePath, data, ext, req.headers['accept-encoding']);
+        if (req.headers['if-none-match'] === file.tag) {
+          res.writeHead(304, { ETag: file.tag, 'Cache-Control': 'no-cache', Vary: 'Accept-Encoding' });
+          res.end();
+          return;
+        }
+        data = file.data;
         res.writeHead(200, {
           'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
           'Content-Length': data.length,
+          ...(file.packed ? { 'Content-Encoding': 'gzip' } : {}),
+          ETag: file.tag,
+          Vary: 'Accept-Encoding',
           'Cache-Control': 'no-cache',
           'X-Content-Type-Options': 'nosniff',
           'X-Frame-Options': 'SAMEORIGIN',
@@ -662,7 +711,7 @@ if (isDirectMain) {
   const rootDir = process.cwd();
   loadEnvFile(rootDir);
   const cfg = getAiConfig(process.env);
-  const server = createAppServer({ rootDir });
+  const server = createAppServer({ rootDir, withPlatform: true });
 
   let shuttingDown = false;
   const shutdown = (signal) => {
@@ -681,6 +730,6 @@ if (isDirectMain) {
   process.on('SIGINT', () => shutdown('SIGINT'));
 
   server.listen(cfg.port, cfg.host, () => {
-    console.log(`Vastu Floor Plan Studio running at http://${cfg.host}:${cfg.port}`);
+    console.log(`PlanMyHome running at http://${cfg.host}:${cfg.port}`);
   });
 }

@@ -87,7 +87,7 @@ export function tryFastPathResponse({ message, planContext }) {
       : '';
     return {
       intent: 'answer_question',
-      reply: `Hello! I'm your AI Assistant in Vastu Floor Plan Studio.${planTag} \n\nI can help you with:\n- **Cost**: full estimate, material list with quantities, labour, stage-wise or floor-wise split\n- **Vastu**: what is well placed in your plan and what to correct\n- **Changes**: bigger rooms, extra bathroom, parking, more floors\n- **Anything else** about building your house`,
+      reply: `Hello! I'm your AI Assistant in PlanMyHome.${planTag} \n\nI can help you with:\n- **Cost**: full estimate, material list with quantities, labour, stage-wise or floor-wise split\n- **Vastu**: what is well placed in your plan and what to correct\n- **Changes**: bigger rooms, extra bathroom, parking, more floors\n- **Anything else** about building your house`,
       modifications: [],
       requires_clarification: false,
       clarification_question: null,

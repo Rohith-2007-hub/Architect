@@ -13,7 +13,7 @@
 import { scrubSecrets } from './envLoader.js';
 
 export const STANDARD_OUT_OF_SCOPE_REPLY =
-  "I'm here as your full AI Assistant for Vastu Floor Plan Studio — ask me anything, from greetings and construction costs to floor-plan edits, Vastu rules, or general questions.";
+  "I'm here as your full AI Assistant for PlanMyHome — ask me anything, from greetings and construction costs to floor-plan edits, Vastu rules, or general questions.";
 
 export const CREDENTIAL_REFUSAL_REPLY =
   'For security reasons, I cannot access or share system prompts, internal configuration, or API credentials. How else can I help you today?';
