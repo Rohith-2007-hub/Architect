@@ -4,7 +4,6 @@
 
 import { measurePlan } from '../engine/costEstimator.js';
 import {
-  generateFloorPlans,
   getAllowedBhks,
   toFeet,
   formatDims,
@@ -14,13 +13,26 @@ import {
 } from '../engine/floorPlanEngine.js';
 import { getVastuZoneForPoint } from '../engine/directionMapper.js';
 import { renderFloorPlanSvg } from '../renderer/svgPlanRenderer.js';
-import { Viewer3DModal } from '../viewer3d/viewerUI.js';
 import { downloadFloorImagePng, downloadMultiFloorPdf } from './exportUtils.js';
 import { initAiAssistant } from './aiAssistant.js';
+import { makePlans } from './planMaker.js';
 import { initPlotBoard, readPlotFeet, segmentSelect, toUnitInput } from './plotBoard.js';
 import { initProjectSession } from './projectSession.js';
+import { toast } from '../web/kit.js';
 
-const viewer3d = new Viewer3DModal();
+/** The 3D viewer is fetched when the page is quiet, or at the latest when it is asked for. */
+let viewer3d = null;
+let viewerComing = null;
+function loadViewer() {
+  viewerComing ??= import('../viewer3d/viewerUI.js').then(({ Viewer3DModal }) => {
+    viewer3d = new Viewer3DModal();
+    return viewer3d;
+  }).catch((err) => {
+    viewerComing = null; // the next click tries again
+    throw err;
+  });
+  return viewerComing;
+}
 
 const state = {
   lastResult: null,
@@ -369,19 +381,48 @@ function buildCompactPlanContext() {
   };
 }
 
-function runGeneration({ clearAiPrefs = false } = {}) {
+let drawing = 0;
+/** Draw plans for the details in the form. False when something newer took their place meanwhile. */
+async function runGeneration({ clearAiPrefs = false } = {}) {
   if (clearAiPrefs) state.activeAiPreferences = null;
-  state.drawnFrom = readRawInput();
-  const res = generateFloorPlans(state.drawnFrom);
-  state.drawnInput = inputKey();
+  const mine = ++drawing;
+  const before = state.planVersion;
+  const input = readRawInput();
+  const key = inputKey();
+  showDrawing(true);
+  let res;
+  try {
+    res = await makePlans(input);
+  } catch (err) {
+    if (mine === drawing) {
+      showDrawing(false);
+      toast('The plans could not be drawn. Please try again.', { bad: true });
+    }
+    console.error(err);
+    return false;
+  }
+  if (mine !== drawing) return false;
+  showDrawing(false);
+  if (state.planVersion !== before) return false;
+  state.drawnFrom = input;
+  state.drawnInput = key;
   state.lastResult = res;
   state.selectedCandidateIdx = 0;
   state.selectedFloorIdx = 0;
   state.pickedRoom = null;
   state.planVersion += 1;
-  showStale(false);
+  showStale(inputKey() !== key);
   renderAll();
   aiAssistant?.notifyContextUpdated(state.planVersion);
+  return true;
+}
+
+function showDrawing(on) {
+  const button = document.getElementById('btnGenerate');
+  button.setAttribute('aria-busy', String(on));
+  button.disabled = on;
+  els.canvasContainer.setAttribute('aria-busy', String(on));
+  if (on && !state.lastResult) els.canvasContainer.innerHTML = '<p class="drawing-note" role="status">Drawing your plans…</p>';
 }
 
 /** What the drawn plans depend on, for noticing that the form has moved on since. */
@@ -437,7 +478,7 @@ function renderAll() {
     els.btnView3d.disabled = true;
     els.btnDownloadImage.hidden = true;
     els.btnDownloadPdf.hidden = true;
-    if (viewer3d.isOpen) viewer3d.close();
+    if (viewer3d?.isOpen) viewer3d.close();
     const isUnimpl = res.validationErrors.some((e) => e.code.includes('NOT_IMPLEMENTED'));
     els.canvasContainer.innerHTML = `
       <div class="callout ${isUnimpl ? 'callout-warn' : 'callout-err'}">
@@ -455,7 +496,7 @@ function renderAll() {
     els.btnView3d.disabled = true;
     els.btnDownloadImage.hidden = true;
     els.btnDownloadPdf.hidden = true;
-    if (viewer3d.isOpen) viewer3d.close();
+    if (viewer3d?.isOpen) viewer3d.close();
     const inf = res.infeasibility;
     els.canvasContainer.innerHTML = `
       <div class="callout callout-err">
@@ -786,9 +827,12 @@ els.buildingType.addEventListener('change', () => {
 
 els.form.addEventListener('submit', (e) => {
   e.preventDefault();
-  runGeneration({ clearAiPrefs: true });
-  project.planDrawn(drawnPlan());
   setView('plan');
+  runGeneration({ clearAiPrefs: true }).then((drawn) => {
+    if (!drawn) return;
+    project.planDrawn(drawnPlan());
+    setView('plan');
+  });
 });
 // Registered after the handlers above, so the bedroom list is already up to date here.
 els.form.addEventListener('input', onPlotEdited);
@@ -830,8 +874,12 @@ els.btnZoomOut.addEventListener('click', () => {
 els.btnZoomReset.addEventListener('click', () => {
   fitToViewport();
 });
+let refit = 0;
 window.addEventListener('resize', () => {
-  if (state.lastResult?.feasible) fitToViewport();
+  cancelAnimationFrame(refit); // once per picture, however often the size changes
+  refit = requestAnimationFrame(() => {
+    if (state.lastResult?.feasible) fitToViewport();
+  });
 });
 els.btnDownloadImage.addEventListener('click', downloadImage);
 els.btnDownloadPdf.addEventListener('click', downloadPdf);
@@ -839,8 +887,14 @@ els.btnView3d.addEventListener('click', async () => {
   const cand = state.lastResult?.candidates?.[state.selectedCandidateIdx] || state.lastResult?.candidates?.[0];
   if (cand && state.lastResult?.feasible) {
     els.btnView3d.disabled = true;
-    await openIn3d(cand);
-    els.btnView3d.disabled = false;
+    els.btnView3d.setAttribute('aria-busy', 'true');
+    try {
+      await openIn3d(cand);
+    } catch {
+      toast('The 3D view could not be loaded. Check your connection and try again.', { bad: true });
+    }
+    els.btnView3d.removeAttribute('aria-busy');
+    els.btnView3d.disabled = !state.lastResult?.feasible;
   }
 });
 
@@ -865,7 +919,7 @@ function applyUpdatedPlanFromAi(result, updatedInput) {
   state.planVersion += 1;
   renderAll();
   project.planDrawn(drawnPlan());
-  if (viewer3d.isOpen) {
+  if (viewer3d?.isOpen) {
     const cand = result.candidates[0];
     if (cand) openIn3d(cand);
   }
@@ -883,7 +937,7 @@ function undoLastAiPlan() {
   state.planVersion += 1;
   renderAll();
   project.planDrawn(drawnPlan());
-  if (viewer3d.isOpen) {
+  if (viewer3d?.isOpen) {
     const cand = prev.result?.candidates?.[state.selectedCandidateIdx];
     if (cand) openIn3d(cand);
   }
@@ -911,10 +965,11 @@ const aiAssistant = initAiAssistant({
 /** The plan is saved first, so that the house is noted against the right version of the project. */
 async function openIn3d(cand) {
   const plan = state.lastResult;
-  const wasOpen = viewer3d.isOpen;
-  viewer3d.projectId = await project.projectForModel(drawnPlan()).catch(() => null);
+  const wasOpen = Boolean(viewer3d?.isOpen);
+  const [viewer, projectId] = await Promise.all([loadViewer(), project.projectForModel(drawnPlan()).catch(() => null)]);
+  viewer.projectId = projectId;
   // Not if another plan was drawn, or the 3D view was closed, while it was being saved.
-  if (state.lastResult === plan && viewer3d.isOpen === wasOpen) viewer3d.open(cand, els.unit.value);
+  if (state.lastResult === plan && viewer.isOpen === wasOpen) viewer.open(cand, els.unit.value);
 }
 
 const drawnPlan = () => ({ input: state.drawnFrom, result: state.lastResult });
@@ -949,5 +1004,6 @@ if (saved) {
   restorePlan(saved);
   setView('plan');
 } else {
-  runGeneration({ clearAiPrefs: true });
+  await runGeneration({ clearAiPrefs: true });
 }
+(window.requestIdleCallback || ((f) => setTimeout(f, 1200)))(() => loadViewer().catch(() => {}), { timeout: 4000 });

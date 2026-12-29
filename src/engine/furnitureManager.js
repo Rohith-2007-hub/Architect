@@ -62,7 +62,7 @@ function getMergedSides(room, allRooms) {
 /**
  * Determine which sides of a room have doors, windows, suppressed seams, and real solid wall spans.
  */
-function getRoomWallMeta(room, doors, windows, allRooms = []) {
+export function getRoomWallMeta(room, doors, windows, allRooms = []) {
   const blockedSides = new Set();
   const doorSwings = [];
   const outwardHingedZones = [];

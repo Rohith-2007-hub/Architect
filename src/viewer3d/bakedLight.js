@@ -148,6 +148,23 @@ export class RoomReflections {
     this.cam.updateCoordinateSystem();
   }
 
+  /** Let the graphics chip prepare what it needs indoors, so that the first step into a room does not stall. */
+  warmUp(scene, camera) {
+    const r = this.renderer;
+    const before = [r.getRenderTarget(), r.toneMapping, scene.environment];
+    const empty = this.pmrem.fromCubemap(this.cube.texture);
+    r.compile(scene, camera);
+    scene.environment = empty.texture; // standing in a room
+    r.compile(scene, camera);
+    scene.environment = this.sky || before[2]; // drawing the room for its own reflections
+    r.toneMapping = THREE.NoToneMapping;
+    r.setRenderTarget(this.cube, 0);
+    r.compile(scene, camera);
+    r.setRenderTarget(before[0]);
+    [, r.toneMapping, scene.environment] = before;
+    empty.dispose();
+  }
+
   /** room: { id, min, max } in world metres. Returns true while reflections are ready. */
   enter(scene, room) {
     if (!room) {

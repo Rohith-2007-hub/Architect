@@ -80,8 +80,14 @@
   font-weight: 700;
   font-family: inherit;
   cursor: pointer;
-  
   white-space: nowrap;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.v3d-btn:focus-visible,
+.v3d-slider:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
 }
 
 .v3d-btn:hover:not(:disabled) {
@@ -106,7 +112,8 @@
 }
 
 .v3d-btn-primary:hover:not(:disabled) {
-  background: var(--blue);
+  background: var(--blue-dark);
+  border-color: var(--blue-dark);
 }
 
 .v3d-btn-danger {
@@ -521,6 +528,155 @@
   margin: 0 2px;
 }
 
+/* Cinematic House Preview */
+.v3d-cine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.v3d-cine .v3d-btn:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 12px 14px;
+}
+
+.v3d-cine-title {
+  margin: 0 6px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.v3d-icon {
+  flex: none;
+}
+
+.v3d-cine-bar {
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--blue);
+  opacity: 0;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: opacity 0.3s ease;
+}
+
+.is-touring .v3d-cine-bar {
+  opacity: 1;
+}
+
+.v3d-cine-fade {
+  position: absolute;
+  inset: 0;
+  background: #2d2926;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.v3d-cine-caption:not([hidden]) {
+  position: absolute;
+  left: 18px;
+  bottom: 18px;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 13.5px;
+  pointer-events: none;
+}
+
+.v3d-cine-caption span {
+  font-weight: 600;
+  color: var(--blue-dark);
+}
+
+/* Field of view */
+.v3d-fov-hdr {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.v3d-fov-hdr output {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--blue);
+  font-variant-numeric: tabular-nums;
+}
+
+.v3d-fov-ends {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.v3d-slider {
+  --fill: 50%;
+  appearance: none;
+  -webkit-appearance: none;
+  display: block;
+  width: 100%;
+  height: 22px;
+  margin: 0;
+  background: linear-gradient(to right, var(--blue) var(--fill), var(--line) var(--fill)) center / 100% 4px no-repeat;
+  border-radius: 4px;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+.v3d-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  background: var(--blue);
+  box-shadow: 0 1px 4px rgba(52, 44, 38, 0.35);
+  transition: transform 0.15s ease;
+}
+
+.v3d-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  background: var(--blue);
+  box-shadow: 0 1px 4px rgba(52, 44, 38, 0.35);
+}
+
+.v3d-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+
+.v3d-slider:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.v3d-walk-where {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+
+.v3d-walk-where strong:empty {
+  display: none;
+}
+
 /* Explore Individual Rooms Gallery Overlay */
 .v3d-gallery {
   position: absolute;
@@ -841,44 +997,6 @@
   }
 }
 
-.v3d-preview-modal {
-  position: absolute;
-  inset: 0;
-  z-index: 28;
-  background: rgba(52, 44, 38, 0.68);
-  display: grid;
-  place-items: center;
-  padding: 18px;
-}
-
-.v3d-preview-dialog {
-  background: #ffffff;
-  border-radius: 20px;
-  padding: 12px;
-  max-width: min(980px, 96vw);
-  max-height: 92vh;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  box-shadow: 0 18px 46px rgba(52, 44, 38, 0.35);
-}
-
-.v3d-preview-hdr {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 13.5px;
-}
-
-.v3d-preview-dialog img {
-  width: 100%;
-  max-height: calc(92vh - 76px);
-  object-fit: contain;
-  border-radius: 20px;
-  background: var(--sheet);
-}
-
 @media (max-width: 860px) {
   .v3d-mobile-only {
     display: inline-flex;
@@ -1018,7 +1136,34 @@
   }
 }
 
+@media (max-width: 860px) {
+  .v3d-cine-caption:not([hidden]) {
+    top: 14px;
+    bottom: auto;
+    left: 12px;
+  }
+}
+
 @media (max-width: 540px) {
+  .v3d-bottom-bar {
+    width: max-content;
+  }
+  /* Room for both preview buttons side by side. */
+  .is-touring > .v3d-btn,
+  .is-touring > .v3d-divider {
+    display: none;
+  }
+  .v3d-cine {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px 6px;
+  }
+  .v3d-cine-title {
+    flex-basis: 100%;
+    margin: 0;
+    text-align: center;
+    font-size: 12.5px;
+  }
   .v3d-hide-xs {
     display: none;
   }
@@ -1027,13 +1172,6 @@
   }
   .v3d-brand {
     gap: 5px;
-  }
-  .v3d-util-group {
-    flex-shrink: 0;
-  }
-  /* The bar at the bottom already has this button. */
-  #v3dReset {
-    display: none;
   }
   .v3d-topbar {
     flex-wrap: wrap;

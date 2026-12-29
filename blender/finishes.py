@@ -33,7 +33,7 @@ def room_face_specs(rooms):
             if kind == "bed" and it.get("facing") in OPPOSITE:
                 accents[OPPOSITE[it["facing"]]] = "accent_master" if rm["type"] == "master_bedroom" else "accent_bedroom"
             elif kind == "tv_unit" and rm["type"] in ("living", "drawing", "family_lounge"):
-                panel = (_wall_side_of_item(b, rm["bbox"]), b)
+                panel = (it.get("side") or _wall_side_of_item(b, rm["bbox"]), b)
             elif kind in ("counter", "kitchen_counter", "stove", "sink"):
                 counters.append(b)
         for p in rm.get("parts") or []:

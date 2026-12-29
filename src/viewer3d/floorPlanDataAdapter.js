@@ -19,9 +19,11 @@ import { WALL_CONFIG } from '../engine/config/widthProfiles.js';
 export const FT_TO_M = 0.3048;
 
 export const ARCH_CONSTANTS_FT = Object.freeze({
-  floorToFloor: STAIR_CONFIG.floorToFloorHeight, // 10.0 ft
+  // Rooms are 10 ft from floor to ceiling in 3D. The plan keeps its own storey height, so no
+  // staircase, wall or room size on it changes.
+  floorToFloor: STAIR_CONFIG.floorToFloorHeight + 0.5, // 10.5 ft
   slabThickness: 0.5,                            // 6 in
-  clearWallHeight: STAIR_CONFIG.floorToFloorHeight - 0.5, // 9.5 ft
+  clearWallHeight: STAIR_CONFIG.floorToFloorHeight, // 10.0 ft
   parapetHeight: 3.25,                           // terrace / roof parapet
   compoundHeight: 5.0,                           // perimeter compound wall
   plinthHeight: 1.5,                             // ground-level plinth step
@@ -803,11 +805,11 @@ function relocateFloatingTvUnits(logicalRooms) {
   const rangesOverlap = (a0, a1, b0, b1, pad = 0.05) =>
     Math.min(a1, b1) - Math.max(a0, b0) > pad;
 
-  const findSolidRuns = (wall, roomBox) => {
+  const findSolidRuns = (wall, roomBox, minLen = 0.7) => {
     const isH = wall.orientation === 'h';
     const w0 = isH ? Math.max(wall.bounds.minXM, roomBox.minXM + 0.05) : Math.max(wall.bounds.minZM, roomBox.minZM + 0.05);
     const w1 = isH ? Math.min(wall.bounds.maxXM, roomBox.maxXM - 0.05) : Math.min(wall.bounds.maxZM, roomBox.maxZM - 0.05);
-    if (w1 - w0 < 0.7) return [];
+    if (w1 - w0 < minLen) return [];
 
     // Subtract openings (doors, arches, full windows) to obtain truly solid wall spans
     const blocked = (wall.openings || []).map((op) => {
@@ -819,10 +821,10 @@ function relocateFloatingTvUnits(logicalRooms) {
     const runs = [];
     let cur = w0;
     for (const [b0, b1] of blocked) {
-      if (b0 > cur + 0.35) runs.push([cur, Math.min(b0, w1)]);
+      if (b0 > cur + Math.min(0.35, minLen)) runs.push([cur, Math.min(b0, w1)]);
       cur = Math.max(cur, b1);
     }
-    if (w1 > cur + 0.35) runs.push([cur, w1]);
+    if (w1 > cur + Math.min(0.35, minLen)) runs.push([cur, w1]);
     return runs;
   };
 
@@ -836,19 +838,24 @@ function relocateFloatingTvUnits(logicalRooms) {
   const isBackedBySolidWall = (item, walls, roomBox) => {
     const b = item.bounds;
     const isH = b.wM >= b.dM;
+    const found = {}; // one straight wall can be built from several pieces: add them up per side
     for (const w of walls) {
       if (w.isParapet || w.orientation !== (isH ? 'h' : 'v')) continue;
       const dist = isH
         ? Math.min(Math.abs(b.minZM - w.bounds.maxZM), Math.abs(b.maxZM - w.bounds.minZM), Math.abs(b.czM - w.bounds.czM))
         : Math.min(Math.abs(b.minXM - w.bounds.maxXM), Math.abs(b.maxXM - w.bounds.minXM), Math.abs(b.cxM - w.bounds.cxM));
       if (dist > 0.36) continue;
-      const runs = findSolidRuns(w, roomBox);
+      // Judged from the TV itself: the middle of an L-shaped hall can lie on the wall's other side.
+      const side = getWallSideForRoom(w, b);
+      if (item.side && side !== item.side) continue;
+      const runs = findSolidRuns(w, roomBox, 0.1);
       const i0 = isH ? b.minXM : b.minZM;
       const i1 = isH ? b.maxXM : b.maxZM;
       for (const [r0, r1] of runs) {
-        if (Math.min(i1, r1) - Math.max(i0, r0) >= (i1 - i0) * 0.72) {
-          return { wall: w, side: getWallSideForRoom(w, roomBox) };
-        }
+        const len = Math.min(i1, r1) - Math.max(i0, r0);
+        if (len <= 0) continue;
+        found[side] = (found[side] || 0) + len;
+        if (found[side] >= (i1 - i0) * 0.72) return { wall: w, side };
       }
     }
     return null;
@@ -1037,6 +1044,7 @@ const OPPOSITE_SIDE = { north: 'south', south: 'north', east: 'west', west: 'eas
 function extractRoomFurniture(room, originX, originZ) {
   const items = [];
   for (const f of room.furniture || []) {
+    if (f.kind === 'tv_partition') continue; // in plans saved before wooden partitions were dropped
     const bounds = rectFtTo3D(f, originX, originZ);
     items.push({
       id: `${room.id}_${f.id || items.length + 1}`,

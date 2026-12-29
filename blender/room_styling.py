@@ -75,10 +75,10 @@ class Room:
     def free(self, r, pad=0.04):
         return (_inside(r, self.parts) and not any(_hit(r, t, pad) for t in self.taken) and not any(_hit(r, d) for d in self.doors))
 
-    def on_wall(self, side, u0, u1):
-        """Wall plane if [u0, u1] on that side is one solid stretch, else None."""
+    def on_wall(self, side, u0, u1, near=None):
+        """Wall plane if [u0, u1] on that side is one solid stretch (within 0.5 m of `near`), else None."""
         for s, plane, a, b in self.spans:
-            if s == side and a <= u0 + 0.01 and b >= u1 - 0.01:
+            if s == side and a <= u0 + 0.01 and b >= u1 - 0.01 and (near is None or abs(plane - near) < 0.5):
                 return plane
         return None
 
@@ -170,7 +170,8 @@ def _style_lounge(R):
         for k in (1, -1):
             off = k * (sw / 2 + 0.24)
             r = _rect(b["cxM"] + (off if along_z else 0) - vx * (sd / 2 - 0.24), b["czM"] + (0 if along_z else off) - vz * (sd / 2 - 0.24), 0.34, 0.34)
-            if R.free(r, 0.02):
+            u = b["cxM"] if along_z else b["czM"]
+            if R.free(r, 0.02) and R.on_wall(OPP[f], u - 0.3, u + 0.3, r["czM"] if along_z else r["cxM"]) is not None:  # never in the middle of the hall
                 R.add("floor_lamp", r, f)
                 break
         _wall_art(R, f, b["cxM"] if along_z else b["czM"], 3, near=b)
@@ -226,7 +227,9 @@ def _corner_plants(R, count, plant):
         if not count:
             return
         r = _rect(p["cxM"] + sx * (p["wM"] / 2 - 0.44), p["czM"] + sz * (p["dM"] / 2 - 0.44), 0.50, 0.50)
-        if R.free(r, 0.06):
+        corner = (R.on_wall("east" if sx > 0 else "west", r["minZM"], r["maxZM"], r["cxM"]) is not None
+                  and R.on_wall("south" if sz > 0 else "north", r["minXM"], r["maxXM"], r["czM"]) is not None)
+        if corner and R.free(r, 0.06):
             R.add("plant", r, "south", plant=plant)
             count -= 1
 

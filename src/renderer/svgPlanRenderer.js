@@ -579,10 +579,10 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
     if (room.isExtension && room.type !== 'open_terrace') continue;
     if (room.type === 'passage' && largestPassage && room.id !== largestPassage.id) continue;
     if (room.type === 'open_terrace' && !terraceCompInfo.anchors.has(room.id)) continue;
-    const vr = vt.toViewRect(room);
+    let vr = vt.toViewRect(room);
     if (vr.w < 2.2 || vr.h < 2.2) continue;
 
-    const cx = px(vr.x + vr.w / 2);
+    let cx = px(vr.x + vr.w / 2);
     let cy = py(vr.y + vr.h / 2);
     if (room.type === 'open_terrace' && upperEntryView && fp.floorIndex >= 1) {
       const eCy = py(upperEntryView.y + upperEntryView.h + 0.7);
@@ -665,6 +665,11 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
       Math.max(44, shortName.length * (nameSize * 0.60) + 10, dimStr.length * (dimSize * 0.56) + 10)
     );
     const boxH = Math.min(ps(vr.h) - 4, zone ? 31 : 24);
+    // In the hall and dining area the name moves to free floor, so the TV, sofa and table stay visible.
+    if (showFurniture && ['living', 'family_lounge', 'dining'].includes(room.type)) {
+      const spot = freeLabelSpot(fp, room, { cx, cy, boxW, boxH }, px, py, ps, vt);
+      if (spot) ({ vr, cx, cy } = spot);
+    }
     roomPills.push({
       vr,
       cx,
@@ -1651,6 +1656,37 @@ function drawStaircase(out, room, px, py, ps, vt, opts = {}) {
   }
 }
 
+/** Place in the room (or a wing of the same hall) where a label covers the least furniture. */
+function freeLabelSpot(fp, room, { cx, cy, boxW, boxH }, px, py, ps, vt) {
+  const parts = fp.rooms.filter((r) => r.id === room.id || (r.isExtension && r.type === room.type && r.mergeGroup === room.mergeGroup));
+  const chairs = (i) => (i.kind !== 'dining_table' ? i
+    : i.w >= i.h ? { x: i.x, y: i.y - 0.75, w: i.w, h: i.h + 1.5 } : { x: i.x - 0.75, y: i.y, w: i.w + 1.5, h: i.h });
+  const busy = [
+    ...parts.flatMap((r) => r.furniture || []).map((i) => ({ r: chairs(i), k: 1 })),
+    ...(fp.connectivity?.doors || []).filter((d) => d.swingRect).map((d) => ({ r: d.swingRect, k: 0.5 })),
+  ].map(({ r, k }) => {
+    const v = vt.toViewRect(r);
+    return { x0: px(v.x) - 1, y0: py(v.y) - 1, x1: px(v.x + v.w) + 1, y1: py(v.y + v.h) + 1, k };
+  });
+  let best = null;
+  for (const part of parts) {
+    const vr = vt.toViewRect(part);
+    const [x0, x1] = [px(vr.x) + boxW / 2 + 3, px(vr.x + vr.w) - boxW / 2 - 3];
+    const [y0, y1] = [py(vr.y) + boxH / 2 + 3, py(vr.y + vr.h) - boxH / 2 - 3];
+    if (x1 < x0 || y1 < y0) continue;
+    const at = (x, y) => {
+      let cost = Math.hypot(x - cx, y - cy) * 0.4 + (part.id === room.id ? 0 : 60);
+      for (const b of busy) {
+        cost += b.k * 2 * Math.max(0, Math.min(x + boxW / 2, b.x1) - Math.max(x - boxW / 2, b.x0))
+          * Math.max(0, Math.min(y + boxH / 2, b.y1) - Math.max(y - boxH / 2, b.y0));
+      }
+      if (!best || cost < best.cost) best = { cost, vr, cx: x, cy: y };
+    };
+    for (let i = 0; i <= 12; i++) for (let j = 0; j <= 12; j++) at(x0 + ((x1 - x0) * i) / 12, y0 + ((y1 - y0) * j) / 12);
+  }
+  return best;
+}
+
 function drawFurnitureItem(out, it, px, py, ps, vt) {
   const vr = vt.toViewRect(it);
   const x = px(vr.x);
@@ -1680,9 +1716,22 @@ function drawFurnitureItem(out, it, px, py, ps, vt) {
     case 'coffee_table':
       out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="#efead6" stroke="#6e4932" stroke-width="0.9"/>`);
       break;
-    case 'tv_unit':
-      out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#5d5853" opacity="0.8"/>`);
+    case 'tv_unit': {
+      // Cabinet, with the screen as a dark bar on the wall side and the letters TV on it.
+      const wall = vt.dirMap[it.side] || (w >= h ? 'up' : 'left');
+      const t = Math.min(4, Math.min(w, h) * 0.3);
+      const flat = wall === 'up' || wall === 'down';
+      const sx = flat ? x + w * 0.1 : wall === 'left' ? x + 1 : x + w - t - 1;
+      const sy = flat ? (wall === 'up' ? y + 1 : y + h - t - 1) : y + h * 0.1;
+      const cx = x + w / 2 + (flat ? 0 : wall === 'left' ? t / 2 : -t / 2);
+      const cy = y + h / 2 + (flat ? (wall === 'up' ? t / 2 : -t / 2) : 0);
+      out.push(`<g class="tv-unit">
+        <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#e3d2bd" stroke="#6e4932" stroke-width="0.9"/>
+        <rect x="${sx}" y="${sy}" width="${flat ? w * 0.8 : t}" height="${flat ? t : h * 0.8}" rx="1" fill="#312c28"/>
+        <text x="${cx}" y="${cy + 2.5}" text-anchor="middle" font-size="7" font-weight="800" fill="#3d2a1e"${flat ? '' : ` transform="rotate(-90 ${cx} ${cy})"`}>TV</text>
+      </g>`);
       break;
+    }
     case 'dining_table': {
       const horiz = w >= h;
       out.push(`<g>

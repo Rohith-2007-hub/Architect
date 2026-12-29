@@ -657,8 +657,10 @@ export function createAppServer({
         }
         const ext = path.extname(filePath).toLowerCase();
         const file = packStatic(filePath, data, ext, req.headers['accept-encoding']);
+        // Pictures and models hardly ever change; pages and code are always checked, so an update is seen at once.
+        const caching = relPath.startsWith('/assets/') ? 'public, max-age=3600, stale-while-revalidate=604800' : 'no-cache';
         if (req.headers['if-none-match'] === file.tag) {
-          res.writeHead(304, { ETag: file.tag, 'Cache-Control': 'no-cache', Vary: 'Accept-Encoding' });
+          res.writeHead(304, { ETag: file.tag, 'Cache-Control': caching, Vary: 'Accept-Encoding' });
           res.end();
           return;
         }
@@ -669,7 +671,7 @@ export function createAppServer({
           ...(file.packed ? { 'Content-Encoding': 'gzip' } : {}),
           ETag: file.tag,
           Vary: 'Accept-Encoding',
-          'Cache-Control': 'no-cache',
+          'Cache-Control': caching,
           'X-Content-Type-Options': 'nosniff',
           'X-Frame-Options': 'SAMEORIGIN',
           'Referrer-Policy': 'no-referrer',

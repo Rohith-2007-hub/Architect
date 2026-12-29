@@ -176,6 +176,8 @@ export function resolveTargetRoom(mod, candidate) {
 
   const mappedId = aliasMap[rawId] || rawId;
   let room = allRooms.find((r) => r.id.toLowerCase() === mappedId);
+  // Where the backyard has a bathroom, the second bath inside belongs to a bedroom.
+  if (!room && mappedId === 'f0_bath_common') room = allRooms.find((r) => /^f0_bath_bed\d$/.test(r.id));
   if (!room && mappedId) {
     const bathNumMatch = mappedId.match(/(?:attached_bath|att_bath|bath_att|bathroom|bath)[_-]?(\d+)/);
     if (bathNumMatch) {
@@ -897,7 +899,11 @@ export function applyModificationProposal({ currentInput, currentCandidate, modi
     const seenIds = new Set();
     for (const mod of resizeMods) {
       const targetKey = mod.room_id || mod.room_type;
-      const findRoom = (cand) => cand.floors.flatMap((fl) => fl.rooms).find((r) => !r.isExtension && (r.id === targetKey || r.type === targetKey));
+      const findRoom = (cand) => {
+        const all = cand.floors.flatMap((fl) => fl.rooms);
+        return all.find((r) => !r.isExtension && (r.id === targetKey || r.type === targetKey))
+          || (/^f0_bath_(common|bed\d)$/.test(targetKey) ? all.find((r) => /^f0_bath_(common|bed\d)$/.test(r.id)) : undefined);
+      };
       const prevR = findRoom(currentCandidate);
       const nextR = findRoom(chosen);
       if (prevR && nextR && !seenIds.has(nextR.id)) {
@@ -915,7 +921,7 @@ export function applyModificationProposal({ currentInput, currentCandidate, modi
         const along = mod.property === 'depth' || mod.property === 'length' ? nd - pd : nw - pw;
         const done = mod.operation === 'set'
           ? Math.abs(nw - mod.target_ft) < Math.abs(pw - mod.target_ft) - 0.08
-          : along * dir >= 0.08 || area >= 2;
+          : area >= 2 || (along * dir >= 0.08 && (mod.property !== 'size' || area > -2)); // narrower but bigger is not smaller
         if (done) {
           anyResizeChanged = true;
         } else {

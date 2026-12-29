@@ -7,6 +7,7 @@
  * meaningfully different valid layouts.
  */
 
+import { withAttachedBaths } from './attachedBaths.js';
 import { roundFt } from './config/units.js';
 import { getRoomFrontageAndDepth, getVastuZoneForPoint } from './directionMapper.js';
 import { getRoomWidthRange } from './roomWidthManager.js';
@@ -175,6 +176,10 @@ function computeAiPreferenceScoreAdj(evaluated, input) {
   const allRooms = evaluated.floors.flatMap((fl) => fl.rooms);
   const env = evaluated.plotGeom.innerRect;
 
+  // A change to something else should not cost Bedroom 2 the bath it already has.
+  if (prefs.preferBathBed2 === undefined && prefs.baselineRooms?.some((r) => r.id === 'f0_bath_bed2')) {
+    if (allRooms.some((r) => r.id === 'f0_bath_bed2') || withAttachedBaths(evaluated, prefs)) adj += 18;
+  }
   if (prefs.preferBathBed2 === true) {
     adj += gRooms.some((r) => r.id === 'f0_bath_bed2') ? 16 : -14;
   } else if (prefs.preferBathBed2 === false) {

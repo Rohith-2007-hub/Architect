@@ -6,7 +6,7 @@
  *   - End-to-end Blender generation (`house.blend`, `house.glb`, `floors/*.glb`,
  *     `rooms/*.glb`, `preview.png`, `manifest.json`) & SHA-256 caching
  *   - HTTP `/api/3d/*` routes including strict `.blend` & path-traversal blocking
- *   - WalkthroughController fixed 75° FOV, smart auto-door hysteresis, and
+ *   - WalkthroughController keeps the chosen field of view, smart auto-door hysteresis, and
  *     multi-floor stair climbing using real Blender-exported manifest geometry
  */
 
@@ -255,7 +255,7 @@ test('Blender detection, 3-plan end-to-end generation, caching, security, and Wa
     return;
   }
 
-  assert.equal(MODEL_CACHE_VERSION, 'b53_v27', 'Cache version must match b53_v27');
+  assert.equal(MODEL_CACHE_VERSION, 'b53_v29', 'Cache version must match b53_v28');
 
   // Public status omits local executable path
   const pub = bm.getPublicStatus(info);
@@ -443,7 +443,7 @@ test('Blender detection, 3-plan end-to-end generation, caching, security, and Wa
       })),
     };
     const cam = {
-      fov: 45,
+      fov: 80,
       near: 0.1,
       position: { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } },
       quaternion: { setFromEuler() {} },
@@ -452,8 +452,7 @@ test('Blender detection, 3-plan end-to-end generation, caching, security, and Wa
     let navTriggered = false;
     const wc = new WalkthroughController(cam, null, sd, houseProxy, { onUserNavigate: () => { navTriggered = true; } });
     wc.enter();
-    assert.equal(wc.fov, 75, 'Walkthrough FOV must be fixed at 75°');
-    assert.equal(cam.fov, 75);
+    assert.equal(cam.fov, 80, 'The walkthrough keeps the field of view the user chose');
     assert.equal(typeof wc.setFov, 'undefined');
     assert.equal(typeof wc.setSensitivity, 'undefined');
     assert.equal(typeof wc.interactNearest, 'undefined');

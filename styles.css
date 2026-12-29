@@ -539,6 +539,12 @@ h2 {
   margin: auto;
 }
 
+.drawing-note {
+  padding: 3rem 1rem;
+  font-size: 1.05rem;
+  text-align: center;
+}
+
 .canvas-container svg {
   display: block;
   max-width: none;

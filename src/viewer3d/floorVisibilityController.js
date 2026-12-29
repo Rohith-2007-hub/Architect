@@ -18,8 +18,21 @@ export class FloorVisibilityController {
     this._meshGhostMats = new Map();
     this._meshOrigState = new Map();
     this._explodeDirty = true;
+    this._stairCover = this._findStairCover();
     this._apply();
   }
+
+  /** The flat roof over the staircase: the parts of it that sit right at its top. */
+  _findStairCover() {
+    const parts = (this.house.root?.getObjectByName('external_staircase')?.children || []).filter((o) => o.isMesh);
+    const span = parts.map((o) => {
+      o.geometry.computeBoundingBox();
+      return o.geometry.boundingBox;
+    });
+    const top = Math.max(...span.map((b) => b.max.y));
+    return parts.filter((_, i) => span[i].min.y > top - 0.5);
+  }
+
 
   setSelectedFloor(floorKey) {
     this.selectedFloor = floorKey;
@@ -39,6 +52,11 @@ export class FloorVisibilityController {
   setShowFurniture(on) {
     this.showFurniture = Boolean(on);
     this._apply();
+  }
+
+  /** Height the house gains when its floors are lifted apart. */
+  get liftM() {
+    return this.exploded ? this._explodeGapM * (this.house.floorHandles.length - 1) : 0;
   }
 
   setExploded(on) {
@@ -98,6 +116,9 @@ export class FloorVisibilityController {
     const isAll = this.selectedFloor === 'all';
     const selIdx = Number(this.selectedFloor);
 
+    // It would hide the rooms below it when the house is open.
+    for (const part of this._stairCover) part.visible = isAll && this.showRoof;
+
     for (const fh of this.house.floorHandles) {
       const isSelected = isAll || fh.floorIndex === selIdx;
 
@@ -139,12 +160,15 @@ export class FloorVisibilityController {
       const speed = Math.min(1, dtSec * 6.5);
       this._explodeCurrent += (this._explodeTarget - this._explodeCurrent) * speed;
     }
+    this._placeFloors();
+  }
+
+  _placeFloors() {
     const gap = this._explodeCurrent * this._explodeGapM;
     for (const fh of this.house.floorHandles) {
-      fh.group.position.y = fh.floorIndex * gap;
-      if (fh.stairTierGroup) {
-        fh.stairTierGroup.position.y = fh.floorIndex * gap;
-      }
+      const y = fh.floorIndex * gap;
+      fh.group.position.y = y;
+      if (fh.stairTierGroup) fh.stairTierGroup.position.y = y;
     }
   }
 

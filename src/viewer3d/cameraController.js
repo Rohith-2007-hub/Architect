@@ -6,15 +6,82 @@
 
 import * as THREE from '../vendor/three/three.module.js';
 import { OrbitControls } from '../vendor/three/controls/OrbitControls.js';
+import { LABEL_LAYER } from './roomLabels.js';
+
+/** Field of view in degrees, set by the slider and used by every perspective view. */
+export const FOV = Object.freeze({ min: 75, max: 85, initial: 80 });
+
+/** The plot that the usual view was made for: 25 x 40 ft. Larger plots are shown larger. */
+const USUAL_PLOT_SQFT = 1000;
+
+/** How the finished house is first seen: the larger the plot, the closer and the more of its long side in view. */
+export function houseView(sceneData, aspect) {
+  const { widthFt, lengthFt } = sceneData.plot;
+  const larger = THREE.MathUtils.clamp((Math.sqrt((widthFt * lengthFt) / USUAL_PLOT_SQFT) - 1) / 0.75, 0, 1) ** 0.7;
+  const mix = (usual, large) => usual + (large - usual) * larger;
+  // Turn a tall phone screen towards the front, where the plot looks narrower and so larger.
+  const portrait = aspect < 0.9;
+  const azimuth = THREE.MathUtils.degToRad(portrait ? 21.7 : mix(38.5, 55));
+  return {
+    azimuth,
+    polar: THREE.MathUtils.degToRad(portrait ? 53.5 : 65.2),
+    frontFactor: Math.cos(azimuth),
+    sideFactor: Math.sin(azimuth),
+    elevFactor: portrait ? 0.74 : 0.462,
+    exactFit: true,
+    margin: portrait ? mix(0.86, 1.02) : mix(0.88, 1),
+    insetBottom: portrait ? 0.07 : mix(0.05, -0.08),
+  };
+}
+
+/** Corners of what really stands on the plot: compound wall, porch slab, house and stair cover. */
+export function houseOutline(sceneData, box) {
+  const { envelope, plot, externalStair, floors } = sceneData;
+  const corners = (b, y) => [[b.minXM, b.minZM], [b.maxXM, b.minZM], [b.minXM, b.maxZM], [b.maxXM, b.maxZM]].map(([x, z]) => new THREE.Vector3(x, y, z));
+  const roof = envelope.totalHeightM || box.max.y - 1.9;
+  const porch = Math.min(roof, floors[0].baseElevM + floors[0].floorToFloorM + 1);
+  return [
+    ...corners(plot.bounds, 0), ...corners(plot.bounds, plot.compoundWallHeightM || 1.5),
+    ...[envelope.outerBounds, envelope.upperOuterBounds, envelope.frontWingOuterBounds].filter(Boolean).flatMap((b) => corners(b, roof)),
+    ...(envelope.frontCeilingSlab?.outerBoundsList || []).flatMap((b) => corners(b, porch)),
+    ...(sceneData.floorCount > 1 ? envelope.frontCeilingSlab?.upperOuterBoundsList || [] : []).flatMap((b) => corners(b, roof)),
+    ...(externalStair?.outerBounds ? corners(externalStair.outerBounds, box.max.y) : corners(envelope.outerBounds, box.max.y)),
+  ];
+}
+
+/**
+ * Camera depth and sideways place that make `points`, seen along `-dir`, fill the screen up to `margin`,
+ * less the `insetTop` / `insetBottom` fractions covered by controls.
+ */
+export function fitPoints(points, dir, fov, aspect, { margin = 0.94, insetTop = 0, insetBottom = 0 } = {}) {
+  const right = new THREE.Vector3(dir.z, 0, -dir.x).normalize();
+  const up = new THREE.Vector3().crossVectors(dir, right);
+  const vTan = Math.tan(THREE.MathUtils.degToRad(fov) / 2);
+  const xLim = vTan * aspect * margin;
+  const yTop = vTan * (1 - 2 * insetTop) * margin;
+  const yBot = -vTan * (1 - 2 * insetBottom) * margin;
+  const pts = points.map((v) => [v.dot(right), v.dot(up), v.dot(dir)]);
+  // A point is inside a screen edge when |offset| <= limit * depth. The tightest pair of points
+  // on opposite edges fixes both the camera depth and its sideways position on each axis.
+  const solve = (k, lo, hi) => {
+    const a = Math.max(...pts.map((p) => p[k] + hi * p[2]));
+    const b = Math.min(...pts.map((p) => p[k] + lo * p[2]));
+    return { depth: (a - b) / (hi - lo), at: (d) => ((a - hi * d) + (b - lo * d)) / 2 };
+  };
+  const h = solve(0, -xLim, xLim);
+  const v = solve(1, yBot, yTop);
+  const depth = Math.max(h.depth, v.depth);
+  return { depth, position: right.multiplyScalar(h.at(depth)).addScaledVector(up, v.at(depth)).addScaledVector(dir, depth) };
+}
 
 export class CameraController {
-  constructor(domElement, width, height) {
+  constructor(domElement, width, height, fov = FOV.initial) {
     this.domElement = domElement;
     this.aspect = Math.max(0.2, width / Math.max(1, height));
     this.mode = 'perspective'; // 'perspective' | 'orthographic'
     this.orthoHalfH = 12;
 
-    this.persp = new THREE.PerspectiveCamera(45, this.aspect, 0.35, 180);
+    this.persp = new THREE.PerspectiveCamera(THREE.MathUtils.clamp(fov, FOV.min, FOV.max), this.aspect, 0.35, 180);
     this.persp.position.set(18, 14, 22);
 
     this.ortho = new THREE.OrthographicCamera(
@@ -26,6 +93,10 @@ export class CameraController {
       400
     );
     this.ortho.position.copy(this.persp.position);
+
+    // Room names live on a layer of their own (roomLabels.js).
+    this.persp.layers.enable(LABEL_LAYER);
+    this.ortho.layers.enable(LABEL_LAYER);
 
     this.active = this.persp;
     this.controls = new OrbitControls(this.active, domElement);
@@ -96,8 +167,9 @@ export class CameraController {
     this.controls.autoRotate = Boolean(on);
   }
 
+  /** Changes only the lens: the camera stays where it is, so the picture never jumps. */
   setFov(fovDeg) {
-    const next = THREE.MathUtils.clamp(Number(fovDeg) || 45, 32, 85);
+    const next = THREE.MathUtils.clamp(Number(fovDeg) || FOV.initial, FOV.min, FOV.max);
     if (Math.abs(this.persp.fov - next) < 0.01) return;
     this.persp.fov = next;
     this.persp.updateProjectionMatrix();
@@ -105,7 +177,6 @@ export class CameraController {
 
   setInteriorLimits(isInterior) {
     if (isInterior) {
-      this.setFov(62); // comfortable natural human-eye perspective (zero fisheye or tunnel zoom)
       this.controls.minDistance = 0.05;
       this.controls.maxDistance = 0.25;
       this.controls.maxPolarAngle = Math.PI * 0.92;
@@ -113,7 +184,6 @@ export class CameraController {
       this.controls.enablePan = false;
       this.controls.rotateSpeed = -0.34; // calm controlled interior look-around drag
     } else {
-      this.setFov(45); // crisp architectural exterior/cutaway perspective
       this.controls.minDistance = 0.4;
       this.controls.maxDistance = 120;
       this.controls.maxPolarAngle = Math.PI * 0.495;
@@ -230,40 +300,15 @@ export class CameraController {
   }
 
   /**
-   * Keep the viewing direction but slide the camera until the box fills the clear part of the
-   * screen (minus `insetTop` / `insetBottom` fractions covered by controls) on any aspect ratio.
+   * Keep the viewing direction but slide the camera until the box, or `opts.points` on it, fills the
+   * clear part of the screen on any aspect ratio (see fitPoints).
    */
-  _fitBoxExactly(box, pos, target, { margin = 0.94, insetTop = 0, insetBottom = 0 } = {}) {
+  _fitBoxExactly(box, pos, target, opts = {}) {
     const dir = pos.clone().sub(target).normalize();
-    const right = new THREE.Vector3().crossVectors(this._upVec, dir).normalize();
-    const up = new THREE.Vector3().crossVectors(dir, right);
-    const vTan = Math.tan(THREE.MathUtils.degToRad(this.persp.fov) / 2);
-    const hTan = vTan * this.aspect;
-    const xLim = hTan * margin;
-    const yTop = vTan * (1 - 2 * insetTop) * margin;
-    const yBot = -vTan * (1 - 2 * insetBottom) * margin;
-    const pts = [];
-    for (const x of [box.min.x, box.max.x]) {
-      for (const y of [box.min.y, box.max.y]) {
-        for (const z of [box.min.z, box.max.z]) {
-          const v = new THREE.Vector3(x, y, z);
-          pts.push([v.dot(right), v.dot(up), v.dot(dir)]);
-        }
-      }
-    }
-    // A point is inside a screen edge when |offset| <= limit * depth. The tightest pair of points
-    // on opposite edges fixes both the camera depth and its sideways position on each axis.
-    const solve = (k, lo, hi) => {
-      const a = Math.max(...pts.map((p) => p[k] + hi * p[2]));
-      const b = Math.min(...pts.map((p) => p[k] + lo * p[2]));
-      return { depth: (a - b) / (hi - lo), at: (d) => ((a - hi * d) + (b - lo * d)) / 2 };
-    };
-    const h = solve(0, -xLim, xLim);
-    const v = solve(1, yBot, yTop);
-    const depth = Math.max(h.depth, v.depth);
-    const cx = h.at(depth);
-    const cy = v.at(depth);
-    pos.copy(right).multiplyScalar(cx).addScaledVector(up, cy).addScaledVector(dir, depth);
+    const { min: a, max: b } = box;
+    const points = opts.points || [a.x, b.x].flatMap((x) => [a.y, b.y].flatMap((y) => [a.z, b.z].map((z) => new THREE.Vector3(x, y, z))));
+    const { depth, position } = fitPoints(points, dir, this.persp.fov, this.aspect, opts);
+    pos.copy(position);
     // Orbit around the point the camera looks at, at the depth of the house centre.
     const centreDepth = depth - box.getCenter(new THREE.Vector3()).dot(dir);
     target.copy(pos).addScaledVector(dir, -centreDepth);
@@ -291,6 +336,15 @@ export class CameraController {
     this.active.position.copy(position);
     this.controls.target.copy(target);
     this.active.lookAt(target);
+  }
+
+  /** Rise, without turning, until the camera looks into rooms that have just lost their roof. */
+  lookInside(polar = 0.62) {
+    const off = this.active.position.clone().sub(this.controls.target);
+    const s = new THREE.Spherical().setFromVector3(off);
+    if (s.phi <= polar + 0.12) return;
+    s.phi = polar;
+    this.transitionTo(off.setFromSpherical(s).add(this.controls.target), this.controls.target, 900);
   }
 
   zoomBy(factor) {

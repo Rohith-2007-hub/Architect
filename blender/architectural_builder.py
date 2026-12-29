@@ -1340,7 +1340,7 @@ def _compute_hero_camera_pose(pb, env, es, pk, facing, lens_mm=34.0, aspect=1.6)
         min_z, max_z = min(min_z, sb["minZM"]), max(max_z, sb["maxZM"])
     total_h = float(env["totalHeightM"])
     if es and es.get("tiers"):
-        total_h = max(total_h, float(es.get("tiers", 1)) * 3.048 + 2.75)
+        total_h = max(total_h, float(es.get("tiers", 1)) * 3.2 + 2.75)
 
     cx = (min_x + max_x) * 0.5
     cz = (min_z + max_z) * 0.5

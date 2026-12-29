@@ -174,12 +174,12 @@ def build_material_library(textures: dict) -> dict:
     mats = {
         # Architecture
         "wall_exterior": _create_pbr_mat(
-            "Mat_Wall_Exterior", hd("plaster", "ext_stucco"),
-            base_color=(0.89, 0.86, 0.80, 1.0), roughness=0.88, normal_strength=0.6,
+            "Mat_Wall_Exterior", hd("wall_render", "ext_stucco"),
+            base_color=(0.89, 0.86, 0.80, 1.0), roughness=0.88, normal_strength=0.85,
             tint=(0.95, 0.925, 0.88, 1.0), specular_ior=0.32,
         ),
         "wall_interior": _create_pbr_mat(
-            "Mat_Wall_Interior", hd("plaster", "int_plaster"), base_color=(0.9, 0.87, 0.82, 1.0), roughness=0.86, normal_strength=0.35, tint=(0.93, 0.895, 0.84, 1.0), specular_ior=0.25,
+            "Mat_Wall_Interior", hd("wall_paint", "int_plaster"), base_color=(0.9, 0.87, 0.82, 1.0), roughness=0.86, normal_strength=0.8, tint=(0.93, 0.895, 0.84, 1.0), specular_ior=0.25,
         ),
         "wall_trim": _create_pbr_mat(
             "Mat_Wall_Trim", textures.get("ext_stucco"),
@@ -187,13 +187,13 @@ def build_material_library(textures: dict) -> dict:
             tint=(0.40, 0.375, 0.35, 1.0), specular_ior=0.35,
         ),
         "parapet": _create_pbr_mat(
-            "Mat_Parapet", hd("plaster", "ext_stucco"),
-            base_color=(0.81, 0.78, 0.72, 1.0), roughness=0.90, normal_strength=0.6,
+            "Mat_Parapet", hd("wall_render", "ext_stucco"),
+            base_color=(0.81, 0.78, 0.72, 1.0), roughness=0.90, normal_strength=0.85,
             tint=(0.95, 0.925, 0.88, 1.0), specular_ior=0.28,
         ),
         "compound_wall": _create_pbr_mat(
-            "Mat_Compound_Wall", textures.get("ext_stucco"),
-            base_color=(0.81, 0.78, 0.72, 1.0), roughness=0.90, normal_strength=0.45,
+            "Mat_Compound_Wall", hd("wall_render", "ext_stucco"),
+            base_color=(0.81, 0.78, 0.72, 1.0), roughness=0.90, normal_strength=0.85,
             tint=(0.66, 0.61, 0.55, 1.0), specular_ior=0.28,
         ),
         "compound_cap": _create_pbr_mat(
@@ -235,10 +235,10 @@ def build_material_library(textures: dict) -> dict:
             coat=0.45, coat_roughness=0.12,
         ),
         "accent_master": _create_pbr_mat(
-            "Mat_Accent_Sage", hd("plaster", "int_plaster"), roughness=0.88, normal_strength=0.35, tint=(0.42, 0.455, 0.385, 1.0), specular_ior=0.22,
+            "Mat_Accent_Sage", hd("wall_paint", "int_plaster"), roughness=0.88, normal_strength=0.8, tint=(0.42, 0.455, 0.385, 1.0), specular_ior=0.22,
         ),
         "accent_bedroom": _create_pbr_mat(
-            "Mat_Accent_Clay", hd("plaster", "int_plaster"), roughness=0.88, normal_strength=0.35, tint=(0.7, 0.565, 0.465, 1.0), specular_ior=0.22,
+            "Mat_Accent_Clay", hd("wall_paint", "int_plaster"), roughness=0.88, normal_strength=0.8, tint=(0.7, 0.565, 0.465, 1.0), specular_ior=0.22,
         ),
         "stone_clad": _create_pbr_mat(
             "Mat_Stone_Clad", hd("stone_wall", "ledge_stone"), base_color=(0.5, 0.45, 0.39, 1.0), roughness=0.8, normal_strength=1.0, specular_ior=0.3,

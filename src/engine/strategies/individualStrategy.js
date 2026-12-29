@@ -11,6 +11,9 @@ import { generateRawCandidates } from '../spatialLayoutSolver.js';
 import { buildFloorConnectivity, validateFloorConnectivity } from '../connectivityEngine.js';
 import { populateFloorVentilation, validateFloorVentilation } from '../ventilationManager.js';
 import { populateFloorFurniture } from '../furnitureManager.js';
+import { DINING, arrangeHall, clearDrawing, compactDinings, hallVariants } from '../hallArranger.js';
+import { withAttachedBaths, withBathWishes } from '../attachedBaths.js';
+import { diningByPooja, openPassages, poojaByDining, shorterDining, slimPooja, withOpenKitchen, withoutUtility } from '../openLayouts.js';
 import { evaluateFloorVastu } from '../vastuRuleEngine.js';
 import { validatePlanGeometry } from '../geometryValidator.js';
 import { validateMultiFloor } from '../multiFloorValidator.js';
@@ -22,7 +25,8 @@ import { buildInfeasibilityReport } from '../infeasibilityAnalyzer.js';
 
 const MAX_VALID_PER_KIND = 8;
 
-export function runIndividualHouseStrategy(input) {
+export function runIndividualHouseStrategy(request) {
+  const input = withBathWishes(request);
   const requirements = buildIndividualRoomRequirements(input);
   const rawCandidates = generateRawCandidates(input, requirements);
 
@@ -68,7 +72,9 @@ export function runIndividualHouseStrategy(input) {
     };
   }
 
-  const topCandidates = selectTopCandidates(preferFrontReception(validEvaluated, input), 3, input);
+  const topCandidates = selectTopCandidates(preferAttachedBaths(preferFrontReception(validEvaluated, input), input), 3, input)
+    .map((c) => settleHall(attachBaths(c, input, requirements), input, requirements));
+  for (const c of topCandidates) c.floors.forEach((f) => clearDrawing(f));
   return {
     ok: true,
     feasible: true,
@@ -78,6 +84,89 @@ export function runIndividualHouseStrategy(input) {
     rejectedCount: rejected.length,
     infeasibility: null,
   };
+}
+
+/** A hall this comfortable needs no other layout; a new layout has to be clearly better to replace the first. */
+const GOOD_HALL = 500;
+const CLEARLY_BETTER = 15;
+/** As good as a hall gets: stop looking. */
+const BEST_HALL = 540;
+
+/** What the customer asked the assistant for: a dining of a given size, a smaller one or a bigger one. */
+function diningRequest(roomSizeBias = {}) {
+  const bias = roomSizeBias?.f0_dining || roomSizeBias?.dining;
+  if (!bias) return null;
+  const targets = [bias.targetWidthFt, bias.targetDepthFt].filter(Number.isFinite);
+  if (targets.length) return { sizes: [...new Set(targets)], upTo: Infinity };
+  const change = (bias.widthDelta || 0) + (bias.depthDelta || 0);
+  return change < 0 ? { sizes: [6, 7], upTo: change <= -6 ? 43 : 50 } : 'bigger';
+}
+
+/** Same plan with other ground-floor rooms, checked against every rule; null when it breaks one. */
+export function withGroundRooms(candidate, rooms, input, requirements) {
+  const copy = structuredClone({ ...candidate, floors: [{ ...candidate.floors[0], rooms }, ...candidate.floors.slice(1)] });
+  const { evaluated } = evaluateCandidate(copy, input, requirements);
+  return evaluated ? { ...candidate, ...evaluated } : null;
+}
+
+function attachBaths(candidate, input, requirements) {
+  const rooms = withAttachedBaths(candidate, input.aiPreferences);
+  return (rooms && withGroundRooms(candidate, rooms, input, requirements)) || candidate;
+}
+
+/** A utility nobody asked for gives its floor to the hall, so that the sofa can stand well back from the TV. */
+function withOpenUtility(candidate, input, requirements) {
+  if (input.aiPreferences?.disableUtility === false) return candidate;
+  for (const rooms of withoutUtility(candidate.floors[0].rooms)) {
+    const plan = withGroundRooms(candidate, rooms, input, requirements);
+    if (plan) return plan;
+  }
+  return candidate;
+}
+
+/** Furnish the halls. Where TV, sofa and dining do not sit well on the ground floor, share its open space differently. */
+function settleHall(solved, input, requirements) {
+  // A pooja needs no more than 5 ft a side, unless the customer asked for another size.
+  const bias = input.aiPreferences?.roomSizeBias;
+  const slim = bias?.f0_pooja || bias?.pooja ? solved.floors[0].rooms : slimPooja(solved.floors[0].rooms);
+  const slimmed = (slim !== solved.floors[0].rooms && withGroundRooms(solved, slim, input, requirements)) || solved;
+  const candidate = withOpenUtility(slimmed, input, requirements);
+  let best = candidate;
+  let comfort = candidate.floors.map((f) => arrangeHall(f))[0]?.comfort ?? 0;
+  const asked = diningRequest(input.aiPreferences?.roomSizeBias);
+  if (asked === 'bigger') return best;
+  const { rooms: own } = candidate.floors[0];
+  const diningArea = (rooms) => rooms.filter((r) => r.type === 'dining').reduce((a, r) => a + r.w * r.h, 0);
+  const roomy = diningArea(own) > DINING.most;
+  if (comfort >= GOOD_HALL && !roomy && !asked && !shorterDining(own)) return best;
+  comfort = asked ? -Infinity : comfort + CLEARLY_BETTER;
+  const consider = (options) => {
+    for (const rooms of options) {
+      const plan = withGroundRooms(candidate, withOpenKitchen(rooms), input, requirements);
+      if (!plan) continue;
+      const found = arrangeHall(plan.floors[0], comfort)?.comfort ?? 0;
+      if (found > comfort) [best, comfort] = [plan, found];
+      if (comfort >= BEST_HALL && best !== candidate) return;
+    }
+  };
+  if (asked) consider([...compactDinings(own, asked), ...hallVariants(own).filter((rooms) => diningArea(rooms) <= asked.upTo && asked.upTo < Infinity)]);
+  // The pooja and the dining side by side on the outer wall, the TV on the wall of the bedrooms and baths.
+  if (!asked) {
+    const opened = openPassages(own);
+    for (const base of opened ? [opened, own] : [own]) {
+      const beside = poojaByDining(base);
+      consider([...(base === own ? [] : [base]), ...beside, ...hallVariants(base).filter(diningByPooja)]);
+      if (roomy) consider([base, ...beside].flatMap((rooms) => compactDinings(rooms)));
+    }
+  }
+  if (roomy && !(asked && best !== candidate)) consider(compactDinings(own));
+  if (!asked && comfort < GOOD_HALL) consider(hallVariants(own).filter((rooms) => !diningByPooja(rooms)));
+  // The dining gives a foot to the sofa beside it, where the utility was.
+  const shorter = !asked && shorterDining(best.floors[0].rooms);
+  const roomier = shorter && withGroundRooms(best, withOpenKitchen(shorter), input, requirements);
+  if (roomier && (arrangeHall(roomier.floors[0])?.comfort ?? 0) > comfort - 40) best = roomier;
+  if (best !== candidate) best.floors.slice(1).forEach((f) => arrangeHall(f));
+  return best;
 }
 
 /** Run one layout through doors, windows, furniture and every rule check. */
@@ -217,6 +306,25 @@ export function hasFrontReception(candidate) {
   const y1 = Math.max(innerRect.y + innerRect.h, wing ? wing.y + wing.h : 0);
   return rooms.some((r) => !r.isExtension && ['living', 'drawing'].includes(r.type)
     && r.y + r.h / 2 >= innerRect.y + (y1 - innerRect.y) * 0.5);
+}
+
+/**
+ * With a bathroom in the backyard, choose layouts where both inside baths can belong to a bedroom,
+ * as long as that does not make the rooms clearly more cramped.
+ */
+function preferAttachedBaths(valid, input) {
+  if (input.aiPreferences?.preferBathBed2 === false || input.aiPreferences?.preferStrategyId) return valid;
+  const deepYard = (c) => c.plotGeom.setbacks.rear > 5.25;
+  // Vastu: no bath reaches into the northeast third.
+  const inNortheast = (c) => {
+    const e = c.plotGeom.innerRect;
+    return c.floors[0].rooms.some((r) => /_bath$/.test(r.type)
+      && Math.max(0, r.x + r.w - e.x - (e.w * 2) / 3) * Math.max(0, e.y + e.h / 3 - r.y) > 0.2);
+  };
+  const fits = (c) => (!c.floors[0].rooms.some((r) => r.type === 'common_bath') || Boolean(withAttachedBaths(c))) && !inNortheast(c);
+  const easiest = (deep, ok) => Math.min(...valid.filter((c) => c.rearCornerBath && deepYard(c) === deep && fits(c) === ok).map((c) => c.comfortPenalty));
+  const worthIt = new Map([true, false].map((deep) => [deep, easiest(deep, true) <= easiest(deep, false) + 45]));
+  return valid.filter((c) => !c.rearCornerBath || fits(c) || !worthIt.get(deepYard(c)));
 }
 
 function preferFrontReception(valid, input) {

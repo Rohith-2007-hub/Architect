@@ -471,6 +471,9 @@ function classifyConnection(roomA, roomB, isUpperFloor = false) {
     if (other.type === 'utility') {
       return { kind: 'door', width: ENTRANCE_CONFIG.utilityDoorWidthFt, swingInto: other.id, priority: 92 };
     }
+    if (other.type === 'living' && (roomA.openToHall || roomB.openToHall)) {
+      return { kind: 'open_arch', width: Math.max(ENTRANCE_CONFIG.kitchenDoorWidthFt, 3.25), swingInto: null, priority: 98 };
+    }
     if (other.type === 'passage' || other.type === 'living') {
       return { kind: 'door', width: ENTRANCE_CONFIG.kitchenDoorWidthFt, swingInto: roomA.type === 'kitchen' ? roomA.id : roomB.id, priority: 50 };
     }
@@ -483,6 +486,10 @@ function classifyConnection(roomA, roomB, isUpperFloor = false) {
     const other = util === roomA ? roomB : roomA;
     if (other.type === 'passage' || other.type === 'dining') {
       return { kind: 'door', width: ENTRANCE_CONFIG.utilityDoorWidthFt, swingInto: util.id, priority: 60 };
+    }
+    // The hall is only used where a compact dining no longer reaches the utility.
+    if (other.type === 'living' && /_wing_d\d$/.test(other.id)) {
+      return { kind: 'door', width: ENTRANCE_CONFIG.utilityDoorWidthFt, swingInto: util.id, priority: 40 };
     }
     return null;
   }

@@ -141,9 +141,9 @@ class Pictures {
 }
 
 export class WebHouse {
-  /** Resolves with the house built and its pictures loaded. `light` is false on very weak devices. */
-  static async build(sceneData, { signal, mobile = false, onProgress } = {}) {
-    const house = new WebHouse(mobile);
+  /** Resolves with the house built and its pictures loaded, at half size where memory is short. */
+  static async build(sceneData, { signal, mobile = false, smallPictures = mobile, onProgress } = {}) {
+    const house = new WebHouse(mobile || smallPictures);
     const stop = () => house.dispose();
     signal?.addEventListener('abort', stop, { once: true });
     try {
@@ -168,9 +168,9 @@ export class WebHouse {
     }
   }
 
-  constructor(mobile) {
+  constructor(smallPictures) {
     this.builder = new Builder();
-    this.pictures = new Pictures(mobile ? 512 : 1024);
+    this.pictures = new Pictures(smallPictures ? 512 : 1024);
   }
 
   /** One room on its own: { root, info } with the same details a house file carries. */

@@ -1,6 +1,6 @@
 /**
  * WalkthroughController — first-person whole-house walkthrough with:
- *   - Fixed 75° vertical human-eye FOV (consistent across desktop & mobile)
+ *   - The viewer's own camera, with the field of view the user chose
  *   - Human eye-level camera (1.62 m above active floor/stair tread)
  *   - Laptop: WASD / Arrow movement + mouse drag / pointer-lock look
  *   - Mobile: lower-left virtual joystick + dedicated right-side touch-look surface
@@ -10,7 +10,6 @@
 
 import * as THREE from '../vendor/three/three.module.js';
 
-export const FIXED_WALKTHROUGH_FOV = 75;
 export const DOOR_OPEN_THRESHOLD_M = 2.05;
 export const DOOR_CLOSE_THRESHOLD_M = 2.95;
 
@@ -45,7 +44,6 @@ export class WalkthroughController {
     this.eyeHeight = 1.62;
     this.radius = 0.17;
     this.speed = 2.45; // m/s calm residential walking pace
-    this.fov = FIXED_WALKTHROUGH_FOV;
     this.yaw = 0;
     this.pitch = 0;
     this._targetYaw = 0;
@@ -54,7 +52,6 @@ export class WalkthroughController {
     this._velZ = 0;
     this.footY = 0;
     this._hasNavigated = false;
-    this._prevFov = null;
     this._prevNear = null;
     this._listenersAttached = false;
     this._furnitureColliders = this._buildFurnitureColliders();
@@ -276,11 +273,8 @@ export class WalkthroughController {
 
     // Capture exterior camera state only on initial transition into walkthrough
     if (!wasActive) {
-      this._prevFov = this.camera.fov || 45;
       this._prevNear = this.camera.near ?? 0.18;
     }
-    // Fixed 75° vertical human-eye FOV across all devices
-    this.camera.fov = FIXED_WALKTHROUGH_FOV;
     this.camera.near = 0.08;
     this.camera.updateProjectionMatrix();
 
@@ -345,10 +339,6 @@ export class WalkthroughController {
     for (const d of this.house?.doorInteractables || []) {
       d.isOpen = false;
       d.targetAngle = d.closedAngle;
-    }
-    if (this._prevFov !== null) {
-      this.camera.fov = this._prevFov;
-      this._prevFov = null;
     }
     if (this._prevNear !== null) {
       this.camera.near = this._prevNear;
@@ -570,9 +560,13 @@ export class WalkthroughController {
     this._updateAutoDoors();
   }
 
-  getCurrentFloorLabel() {
-    const idx = Math.max(0,
+  currentFloorIndex() {
+    return Math.max(0,
       Math.round((this.footY - this.sceneData.envelope.plinthHeightM) / (this.sceneData.floors[0]?.floorToFloorM || 3.048)));
+  }
+
+  getCurrentFloorLabel() {
+    const idx = this.currentFloorIndex();
     if (idx >= this.sceneData.floorCount) return 'Roof';
     return this.sceneData.floors[idx]?.floorName || 'Ground Floor';
   }

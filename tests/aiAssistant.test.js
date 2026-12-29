@@ -567,8 +567,23 @@ test('Natural-language plurals, floor-scoped resize, dining/kitchen trade-off, b
   assert.ok(nextDining.w * nextDining.h < prevDining.w * prevDining.h, 'Expected Dining area to strictly decrease');
   assert.equal(validate3DSceneData(adaptFloorPlanTo3D(nextEast), nextEast).valid, true);
 
+  // A smaller dining is never answered with a bigger one, even where it is already compact
+  for (const [plotLength, facing] of [[40, 'south'], [50, 'east'], [50, 'west']]) {
+    const input = { ...eastInput, plotWidth: 30, plotLength, facing };
+    const currentCandidate = generateFloorPlans(input).candidates[0];
+    const area = (cand) => cand.floors[0].rooms.filter((r) => r.type === 'dining').reduce((sum, r) => sum + r.w * r.h, 0);
+    const smaller = applyModificationProposal({
+      currentInput: input,
+      currentCandidate,
+      modifications: [{ action: 'resize_room', room_id: 'f0_dining', room_type: 'dining', property: 'size', operation: 'decrease', amount_ft: 2 }],
+    });
+    if (smaller.applied) assert.ok(area(smaller.result.candidates[0]) < area(currentCandidate), `${facing} dining grew`);
+    else assert.equal(facing, 'south', 'only the already tiny dining may be refused');
+  }
+
   // 4. Bathroom resize increases depth within safe bounds & refuses no-op resize once already capped
-  const prevBath = eastBase.floors[0].rooms.find((r) => r.id === 'f0_bath_common');
+  // (with a backyard bathroom, the second inside bath belongs to Bedroom 2; "common bath" still means that one)
+  const prevBath = eastBase.floors[0].rooms.find((r) => r.id === 'f0_bath_bed2');
   assert.ok(prevBath);
   const bathMod1 = applyModificationProposal({
     currentInput: eastInput,
@@ -576,7 +591,7 @@ test('Natural-language plurals, floor-scoped resize, dining/kitchen trade-off, b
     modifications: [{ action: 'resize_room', room_id: 'f0_bath_common', room_type: 'common_bath', property: 'depth', operation: 'increase', amount_ft: 2 }],
   });
   assert.equal(bathMod1.applied, true);
-  const nextBath1 = bathMod1.result.candidates[0].floors[0].rooms.find((r) => r.id === 'f0_bath_common');
+  const nextBath1 = bathMod1.result.candidates[0].floors[0].rooms.find((r) => r.id === 'f0_bath_bed2');
   assert.ok(nextBath1.w > prevBath.w, 'Expected Common Bath depth (w) to increase cleanly from 5.0 ft');
   // Keep asking until the 9.5 ft limit is reached
   let bathMod2 = bathMod1;

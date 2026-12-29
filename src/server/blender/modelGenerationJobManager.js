@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process';
 import { BlenderExecutableManager } from './blenderExecutableManager.js';
 import { validateSceneInputForBlender, validateExportedBundle } from './modelValidationService.js';
 
-export const MODEL_CACHE_VERSION = 'b53_v27';
+export const MODEL_CACHE_VERSION = 'b53_v29';
 
 const HASH_RE = /^[a-f0-9]{16,64}$/;
 const ALLOWED_REL_EXT = new Set(['.glb', '.json', '.png']);

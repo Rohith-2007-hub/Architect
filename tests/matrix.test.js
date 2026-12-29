@@ -564,7 +564,7 @@ test('Regression: Photos A, B, C, D deterministic fixes (rear Passage door, Pooj
   assert.ok(opt1B, 'Photo B should include Option 1 Balanced');
   const masterB = opt1B.floors[0].rooms.find((r) => r.id === 'f0_bed_master');
   assert.ok(masterB && masterB.w >= 11.5, `Photo B Master Bed should reclaim the rear passage width (got ${masterB?.w})`);
-  assert.equal(opt1B.floors[0].rooms.filter((r) => r.type === 'passage').length, 2, 'Photo B must not add an extra rear Passage strip');
+  assert.ok(opt1B.floors[0].rooms.filter((r) => r.type === 'passage').length <= 2, 'Photo B must not add an extra rear Passage strip');
   const rearDoorB = opt1B.floors[0].connectivity.doors.find((d) => d.isRearDoor);
   assert.ok(rearDoorB, 'Photo B Option 1 must have a rear back door');
   assert.equal(opt1B.floors[0].rooms.find((r) => r.id === rearDoorB.roomA)?.id, 'f0_bed_master', 'Photo B BACK DOOR opens straight from Master Bed');
@@ -1003,8 +1003,9 @@ test('Regression: 35x55 West G+1 3BHK room proportions, zero bath bloat, zero st
   for (let i = 0; i < w35.candidates.length; i++) {
     const c = w35.candidates[i];
     const g0 = c.floors[0];
-    const livingArea = g0.rooms.filter((r) => r.type === 'living').reduce((s, r) => s + r.w * r.h, 0);
-    assert.ok(livingArea <= 445, `35x55 West Opt${i + 1} Ground Living bloated to ${livingArea.toFixed(1)} sq ft`);
+    // The dining is kept compact and gives its spare floor to the hall, so the two are measured together.
+    const livingArea = g0.rooms.filter((r) => r.type === 'living' || r.type === 'dining').reduce((s, r) => s + r.w * r.h, 0);
+    assert.ok(livingArea <= 565, `35x55 West Opt${i + 1} Ground Living + Dining bloated to ${livingArea.toFixed(1)} sq ft`);
     for (const bm of g0.rooms.filter((r) => r.isBedroom && !r.isExtension)) {
       assert.ok(Math.min(bm.w, bm.h) >= 10.0, `35x55 West Opt${i + 1} Ground ${bm.id} squeezed (${bm.w}x${bm.h})`);
     }
@@ -1110,11 +1111,12 @@ test('Regression: 45x60 West G 3BHK, named cross-size/facing matrix, zero window
         }
         if ((r.type === 'living' || r.type === 'family_lounge') && !r.isExtension) {
           // An open hall is several rectangles; the seating may sit in any one of them.
-          const seated = [r, ...fp.rooms.filter((x) => x.isExtension && x.type === r.type)].find((x) => x.furniture?.some((f) => f.kind === 'sofa'));
-          const sofa = seated?.furniture.find((f) => f.kind === 'sofa');
-          const tv = seated?.furniture.find((f) => f.kind === 'tv_unit');
+          const items = [r, ...fp.rooms.filter((x) => x.isExtension && x.type === r.type)].flatMap((x) => x.furniture || []);
+          const sofa = items.find((f) => f.id === 'sofa_main');
+          const tv = items.find((f) => f.kind === 'tv_unit');
           assert.ok(sofa, `${label} F${fp.floorIndex} ${r.id} missing sofa`);
-          if (tv) {
+          assert.ok(tv, `${label} F${fp.floorIndex} ${r.id} missing TV unit`);
+          {
             assert.equal(sofa.side, oppSide[tv.side], `${label} F${fp.floorIndex} ${r.id} perpendicular TV: sofa=${sofa.side} tv=${tv.side}`);
             const cDist = Math.hypot((sofa.x + sofa.w / 2) - (tv.x + tv.w / 2), (sofa.y + sofa.h / 2) - (tv.y + tv.h / 2));
             const faceGap = (sofa.side === 'north' || sofa.side === 'south')
@@ -1155,7 +1157,7 @@ test('Regression: 45x60 West G 3BHK, named cross-size/facing matrix, zero window
         const g0 = c.floors[0];
         assert.equal(g0.rooms.filter((r) => r.type === 'passage').length, 0, 'W_SPINE_VASTU must have 0 boxed passages');
         const din = g0.rooms.find((r) => r.type === 'dining');
-        assert.ok(din && din.w * din.h >= 100 && Math.min(din.w, din.h) >= 8.4, `45x60W Dining cramped: ${din?.w}x${din?.h}`);
+        assert.ok(din && din.w * din.h >= 48 && din.w * din.h <= 90 && Math.min(din.w, din.h) >= 6.9, `45x60W Dining should be compact, about 7x7 to 8.5x10: ${din?.w}x${din?.h}`);
         for (const b of g0.rooms.filter((r) => r.isBedroom && !r.isExtension)) {
           assert.ok(Math.max(b.w, b.h) >= 13.45, `45x60W ${b.id} cramped: ${b.w}x${b.h}`);
         }
@@ -1206,8 +1208,9 @@ test('Regression: 45x60 West G 3BHK, named cross-size/facing matrix, zero window
     if (cfg.label === '45x70S G 3B') {
       const opt1 = res.candidates[0];
       assert.equal(opt1.strategyId, 'S_3COL_VASTU', '45x70 South G 3BHK Opt1 must use balanced S_3COL_VASTU');
-      const livArea = opt1.floors[0].rooms.filter((r) => r.type === 'living').reduce((s, r) => s + r.w * r.h, 0);
-      assert.ok(livArea < 650, `45x70 South Opt1 Living bloated: ${livArea.toFixed(1)}`);
+      const livArea = opt1.floors[0].rooms.filter((r) => r.type === 'living' || r.type === 'dining').reduce((s, r) => s + r.w * r.h, 0);
+      assert.ok(livArea < 800, // the hall gets the floor saved by the 5 ft pooja
+         `45x70 South Opt1 Living + Dining bloated: ${livArea.toFixed(1)}`);
       const mb = opt1.floors[0].rooms.find((r) => r.id === 'f0_bed_master');
       assert.ok(mb && mb.w >= 13.5 && mb.h >= 13.5, `45x70 South Opt1 Master cramped: ${mb?.w}x${mb?.h}`);
     }

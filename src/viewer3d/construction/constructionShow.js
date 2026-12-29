@@ -252,7 +252,7 @@ export class ConstructionShow {
     this.view.margin = lerp(this._from.margin, final.margin, k);
     this.view.inset = lerp(this._from.inset, final.insetBottom, k);
     this.view.top = this.houseBox.max.y;
-    this._frame();
+    this._frame({ ...final, share: k });
     if (this.phaseClock >= ORBIT_S) this._end();
   }
 
@@ -293,8 +293,8 @@ export class ConstructionShow {
     this.scene.fog.color.copy(from ? from.clone().lerp(day, t) : day);
   }
 
-  /** Put the camera where `view` says, always fitting the plot to the screen. */
-  _frame() {
+  /** Put the camera where `view` says, fitting the plot to the screen; `last` is the viewer's own view, blended in by `share`. */
+  _frame(last = null) {
     const v = this.view;
     const box = this.plotBox.clone();
     box.max.y = v.top;
@@ -302,6 +302,11 @@ export class ConstructionShow {
     const flat = clamp01(1 - v.polar / (35 * DEG));
     box.expandByVector(new THREE.Vector3(1.2 * flat, 0, 1.2 * flat));
     const pose = this.camera.poseForDirection(box, this.sceneData.facing, v.az, v.polar, { margin: v.margin, insetBottom: v.inset });
+    if (last?.points) {
+      const own = this.camera.poseForDirection(this.houseBox, this.sceneData.facing, v.az, v.polar, { ...last, margin: v.margin, insetBottom: v.inset });
+      pose.position.lerp(own.position, last.share);
+      pose.target.lerp(own.target, last.share);
+    }
     this.camera.place(pose);
   }
 
