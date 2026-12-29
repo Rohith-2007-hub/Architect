@@ -1,5 +1,6 @@
 /** Register, sign in, sign out, email links, Google and password reset. */
 
+import crypto from 'node:crypto';
 import { sendJson, redirect, readJson } from './http.js';
 import { loginOf } from './session.js';
 import { cleanEmail, cleanName, cleanPassword, safeNext, InputError } from './validate.js';
@@ -36,8 +37,7 @@ export function createAuthRoutes({ api, sessions, config, limits }) {
   const mayReset = (token) => (recovery.get(loginOf(token)) || 0) > Date.now();
   let google = { on: false, until: 0 };
 
-  const callback = (flow, next) =>
-    `${config.siteUrl}/auth/callback?${new URLSearchParams({ flow, ...(next ? { next } : {}) })}`;
+  const callback = (flow, extra = {}) => `${config.siteUrl}/auth/callback?${new URLSearchParams({ flow, ...extra })}`;
 
   async function googleReady() {
     if (google.until < Date.now()) {
@@ -112,9 +112,10 @@ export function createAuthRoutes({ api, sessions, config, limits }) {
     'POST /api/auth/forgot': async (req, res, { ip }) => {
       const email = cleanEmail((await readJson(req)).email);
       if (!limits.take(res, 'mailPlace', ip) || !limits.take(res, 'mail', email)) return;
+      const link = crypto.randomBytes(24).toString('base64url');
       await api
-        .auth(`/recover?${new URLSearchParams({ redirect_to: callback('recovery') })}`, {
-          body: { email, ...sessions.newVerifier(res) },
+        .auth(`/recover?${new URLSearchParams({ redirect_to: callback('recovery', { link }) })}`, {
+          body: { email, ...sessions.newVerifier(res, link) },
         })
         .catch((err) => {
           if (err.status === 429 || err.status >= 500) throw err;
@@ -142,7 +143,7 @@ export function createAuthRoutes({ api, sessions, config, limits }) {
       }
       const params = new URLSearchParams({
         provider: 'google',
-        redirect_to: callback('google', safeNext(query.get('next'))),
+        redirect_to: callback('google', { next: safeNext(query.get('next')) }),
         ...sessions.newVerifier(res),
       });
       redirect(res, api.authUrl(`/authorize?${params}`));
@@ -151,11 +152,11 @@ export function createAuthRoutes({ api, sessions, config, limits }) {
     'GET /auth/callback': async (req, res, { query }) => {
       const flow = query.get('flow');
       const code = String(query.get('code') || '');
-      const verifier = sessions.takeVerifier(req, res);
       if (!code) {
         redirect(res, flow === 'recovery' ? '/forgot-password?notice=link-expired' : '/login?notice=link-expired');
         return;
       }
+      const verifier = sessions.takeVerifier(req, res, flow === 'recovery' ? query.get('link') : null);
       try {
         if (!verifier) throw new Error('opened in another browser');
         const tokens = await api.auth('/token?grant_type=pkce', { body: { auth_code: code, code_verifier: verifier } });
@@ -170,7 +171,7 @@ export function createAuthRoutes({ api, sessions, config, limits }) {
         redirect(res, safeNext(query.get('next')));
       } catch {
         // The email itself is verified by now; only this browser could not be signed in.
-        redirect(res, flow === 'signup' ? '/login?notice=verified' : flow === 'recovery' ? '/forgot-password?notice=other-browser' : '/login?notice=link-expired');
+        redirect(res, flow === 'signup' ? '/login?notice=verified' : flow === 'recovery' ? '/forgot-password?notice=link-expired' : '/login?notice=link-expired');
       }
     },
   };

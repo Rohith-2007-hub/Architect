@@ -11,7 +11,6 @@ const NOTICES = {
   'signed-out': ['Please log in again to continue.'],
   verified: ['Your email is verified. Log in to continue.'],
   'link-expired': ['That link has expired or was already used. Try again.', true],
-  'other-browser': ['Open the reset link in the same browser you asked from. You can ask for a new one here.', true],
   'google-off': ['Google login is not available right now. Use your email instead.', true],
   'password-saved': ['Your new password is saved.'],
 };

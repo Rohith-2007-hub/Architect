@@ -11,6 +11,7 @@ const REFRESH = 'pmh_rt';
 const KEEP = 'pmh_keep';
 const VERIFIER = 'pmh_pkce';
 const THIRTY_DAYS = 30 * 24 * 3600;
+const LINK_TTL_MS = 24 * 3600 * 1000;
 const VERIFY_TTL_MS = 30000;
 const REFRESH_REUSE_MS = 20000;
 
@@ -45,6 +46,7 @@ export function loginOf(token) {
 export function createSessions({ api, secure }) {
   const verified = new Map(); // token digest -> { user, until }
   const refreshing = new Map(); // refresh token digest -> promise of new tokens
+  const links = new Map(); // reset link id -> { verifier, until }
 
   function addCookie(res, name, value, { maxAge, path = '/' } = {}) {
     const bits = [`${name}=${value}`, `Path=${path}`, 'HttpOnly', 'SameSite=Lax'];
@@ -119,13 +121,26 @@ export function createSessions({ api, secure }) {
     clear,
     forget: (token) => verified.delete(digest(token)),
 
-    /** PKCE: the link in an email or from Google only works in the browser that asked for it. */
-    newVerifier(res) {
+    /**
+     * PKCE: a sign-up or Google link only signs in the browser that asked for it.
+     * A reset link also passes its own `linkId`, so it works in any browser: people ask on
+     * one and open the email in another. The cookie still serves if this server restarted.
+     */
+    newVerifier(res, linkId) {
       const verifier = crypto.randomBytes(48).toString('base64url');
+      if (linkId) {
+        for (const [id, link] of links) if (link.until < Date.now() || links.size >= 5000) links.delete(id);
+        links.set(linkId, { verifier, until: Date.now() + LINK_TTL_MS });
+      }
       addCookie(res, VERIFIER, verifier, { maxAge: 24 * 3600, path: '/auth' });
       return { code_challenge: digest(verifier), code_challenge_method: 's256' };
     },
-    takeVerifier(req, res) {
+    takeVerifier(req, res, linkId) {
+      const link = links.get(linkId);
+      if (link) {
+        links.delete(linkId);
+        if (link.until > Date.now()) return link.verifier;
+      }
       const v = parseCookies(req)[VERIFIER] || '';
       addCookie(res, VERIFIER, '', { maxAge: 0, path: '/auth' });
       return v;

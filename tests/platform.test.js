@@ -230,6 +230,34 @@ test('forgotten and changed passwords', async (t) => {
   assert.equal((await b.go('/dashboard')).status, 200, 'this device stays logged in');
 });
 
+test('a reset link works wherever it is opened, and an older link does not spoil the newer one', async (t) => {
+  const { person, browser, openMail, fake } = await site(t);
+  const a = await person('asha');
+  const ask = async (b) => {
+    assert.equal((await b.go('/api/auth/forgot', { method: 'POST', body: { email: a.email } })).status, 200);
+    return fake.state.outbox.at(-1);
+  };
+
+  // Another browser, or 127.0.0.1 against localhost: the asking browser's cookies are not there.
+  await ask(browser());
+  const other = browser();
+  assert.equal((await openMail(other, a.email)).location, '/reset-password');
+  assert.equal((await other.go('/api/auth/reset', { method: 'POST', body: { password: 'NewHouse2027' } })).status, 200);
+
+  // Asked twice: both emails work, in either order, and a used-up link does not break the next.
+  const b = browser();
+  const open = async (mail) => {
+    const back = new URL((await fetch(mail.link, { redirect: 'manual' })).headers.get('location'));
+    return { path: back.pathname + back.search, ...(await b.go(back.pathname + back.search)) };
+  };
+  const [first, second] = [await ask(b), await ask(b)];
+  const opened = await open(first);
+  assert.equal(opened.location, '/reset-password');
+  assert.equal((await b.go(opened.path)).location, '/forgot-password?notice=link-expired', 'a link works once');
+  assert.equal((await b.go('/auth/callback?flow=recovery&error_code=otp_expired')).location, '/forgot-password?notice=link-expired');
+  assert.equal((await open(second)).location, '/reset-password');
+});
+
 test('a project is saved, versioned, reopened exactly, renamed and deleted', async (t) => {
   const { person, browser, fake } = await site(t);
   const a = await person('asha');
