@@ -1,0 +1,430 @@
+/* "Upload my plan": the page on the left, one question at a time on the right. */
+
+.upload {
+  width: min(1180px, calc(100vw - 32px));
+  max-width: none;
+  height: min(820px, calc(100dvh - 32px));
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-radius: 28px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 15px;
+  overflow: hidden;
+}
+
+.upload[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+}
+
+.upload::backdrop {
+  background: rgb(52 44 38 / 0.5);
+}
+
+.upload-page {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  padding: 20px;
+  background: var(--sheet);
+  overflow: auto;
+}
+
+.upload-side {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 26px 24px 20px;
+}
+
+.upload-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin-inline: -4px;
+  padding-inline: 4px;
+}
+
+.upload-body h2 {
+  margin: 0 40px 10px 0;
+  font-size: 21px;
+  line-height: 1.25;
+}
+
+.upload-body p {
+  margin: 0 0 14px;
+}
+
+.upload-body .ask {
+  margin: 0 0 16px;
+}
+
+.upload-close {
+  position: absolute;
+  z-index: 1;
+  top: 18px;
+  right: 16px;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--sheet);
+  font-size: 22px;
+  line-height: 1;
+}
+
+.upload-close:hover {
+  background: var(--stone);
+}
+
+.upload-error {
+  margin: 10px 0 0;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--err-soft);
+  color: var(--alert);
+}
+
+.upload-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 14px;
+}
+
+.upload-actions .btn {
+  flex: 1 1 auto;
+  min-height: 44px;
+}
+
+.upload[data-busy] {
+  cursor: progress;
+}
+
+.upload-note {
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--warn-soft);
+  font-size: 14px;
+}
+
+.reading-state:empty {
+  display: none;
+}
+
+.reading-state {
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--blue-soft);
+}
+
+.drop {
+  display: grid;
+  place-content: center;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  border: 2px dashed var(--edge);
+  border-radius: 20px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.drop:hover,
+.drop:focus-within {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.drop input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.drop b {
+  font-size: 22px;
+}
+
+.page-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 240px));
+  justify-content: center;
+  gap: 20px;
+  width: 100%;
+}
+
+.page-card {
+  display: grid;
+  gap: 8px;
+}
+
+.page-thumb {
+  display: grid;
+  place-items: center;
+  height: 230px;
+}
+
+.page-thumb canvas {
+  max-width: 100%;
+  max-height: 230px;
+  box-shadow: var(--soft);
+}
+
+.page-card select,
+.upload-body select {
+  min-height: 42px;
+  padding: 4px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 13px;
+  background: var(--paper);
+}
+
+.turn-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.lean {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 14px;
+}
+
+.lean input,
+.picture-tool input {
+  width: 100%;
+  accent-color: var(--blue);
+}
+
+.upload .size-row {
+  margin-bottom: 10px;
+}
+
+.gap-title {
+  font-weight: 650;
+}
+
+.upload-page:has(.frame-page) {
+  overflow: hidden;
+}
+
+.frame-page {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  box-shadow: var(--soft);
+}
+
+.frame-canvas,
+.wait-page canvas {
+  display: block;
+  max-width: 100%;
+  max-height: calc(min(820px, 100dvh - 32px) - 40px);
+}
+
+.wait-page canvas {
+  animation: reading 1.8s ease-in-out infinite alternate;
+}
+
+@keyframes reading {
+  to { opacity: 0.45; }
+}
+
+.frame {
+  position: absolute;
+  border: 2px solid var(--blue);
+  box-shadow: 0 0 0 4000px rgb(52 44 38 / 0.38);
+  cursor: move;
+  touch-action: none;
+}
+
+.frame-grip {
+  position: absolute;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  background: none;
+  transform: translate(-50%, -50%);
+  touch-action: none;
+}
+
+.frame-grip::after {
+  content: "";
+  position: absolute;
+  inset: 12px;
+  border: 2px solid var(--blue);
+  border-radius: 4px;
+  background: #fff;
+}
+
+.frame-grip:hover::after,
+.frame-grip:focus-visible::after {
+  background: var(--blue);
+}
+
+.is-nw { left: 0; top: 0; cursor: nwse-resize; }
+.is-n { left: 50%; top: 0; cursor: ns-resize; }
+.is-ne { left: 100%; top: 0; cursor: nesw-resize; }
+.is-e { left: 100%; top: 50%; cursor: ew-resize; }
+.is-se { left: 100%; top: 100%; cursor: nwse-resize; }
+.is-s { left: 50%; top: 100%; cursor: ns-resize; }
+.is-sw { left: 0; top: 100%; cursor: nesw-resize; }
+.is-w { left: 0; top: 50%; cursor: ew-resize; }
+
+/* In the editor */
+.have-plan {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 20px;
+  padding: 14px 16px 16px;
+  border-radius: 18px;
+  background: var(--sheet);
+}
+
+.have-plan p {
+  margin: 0;
+}
+
+.board .picture-svg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  mix-blend-mode: multiply;
+}
+
+.picture-tool {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.picture-tool input {
+  width: 110px;
+}
+
+.room-shape.is-unsure {
+  stroke: var(--alert);
+  stroke-dasharray: 8 6;
+}
+
+.review {
+  margin-bottom: 20px;
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--blue-soft);
+}
+
+.review p {
+  margin: 0 0 12px;
+}
+
+.review .btn {
+  width: 100%;
+}
+
+.to-check .is-read {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+}
+
+.to-check .is-read .settle {
+  width: auto;
+  margin-right: 4px;
+  padding: 6px 10px;
+  color: var(--blue);
+  font-weight: 650;
+}
+
+@media (max-width: 960px) {
+  .upload {
+    width: 100vw;
+    height: 100dvh;
+    border-radius: 0;
+  }
+
+  .upload[open] {
+    grid-template-columns: none;
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .upload[data-step="choose"] {
+    grid-template-rows: 40dvh auto;
+  }
+
+  .upload-page {
+    padding: 14px 22px;
+  }
+
+  .upload-side {
+    max-height: 54dvh;
+    padding: 16px 16px max(14px, env(safe-area-inset-bottom));
+  }
+
+  .upload-close {
+    top: 10px;
+    right: 10px;
+  }
+
+  .upload-body h2 {
+    margin-bottom: 6px;
+    font-size: 18px;
+  }
+
+  .upload-body p {
+    margin-bottom: 10px;
+  }
+
+  .frame-canvas,
+  .wait-page canvas {
+    max-height: calc(46dvh - 28px);
+  }
+
+  .page-list {
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+
+  .page-thumb,
+  .page-thumb canvas {
+    height: auto;
+    max-height: 130px;
+  }
+
+  .picture-tool span {
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  .picture-tool input {
+    width: 84px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wait-page canvas { animation: none; }
+}
+
+.upload-body > .size-field {
+  margin-bottom: 16px;
+}
+
+.kind-field {
+  margin-top: 12px;
+}
+
+/* The strip of rooms is short here; "Change plot, road or floors" holds the same button. */
+@media (max-width: 960px) {
+  .room-shelf > .shelf-upload { display: none; }
+}
+
+@media (max-width: 960px) {
+  .design-space .stage-tools:has(> .picture-tool:not([hidden])) { flex-wrap: wrap; row-gap: 6px; }
+}
