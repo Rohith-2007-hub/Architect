@@ -587,7 +587,7 @@ function classifyConnection(roomA, roomB, isUpperFloor = false) {
 /**
  * Create a door/open_arch opening object anchored on a wall segment.
  */
-function buildOpeningOnWall(id, wall, kind, desiredWidth, swingIntoId, roomsById, offsetPref = 'center', minOpenArchWidth = 2.4, targetCoord = null) {
+export function buildOpeningOnWall(id, wall, kind, desiredWidth, swingIntoId, roomsById, offsetPref = 'center', minOpenArchWidth = 2.4, targetCoord = null) {
   let minMargin = kind === 'open_arch' ? 0.125 : ENTRANCE_CONFIG.doorHingeMarginFt;
   let maxWidth = wall.length - 2 * minMargin;
   const minRequired = kind === 'open_arch' ? minOpenArchWidth : 2.1;

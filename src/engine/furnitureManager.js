@@ -105,7 +105,7 @@ export function getRoomWallMeta(room, doors, windows, allRooms = []) {
         else zRect = { x: room.x + room.w - clearDepth, y: d.y, w: clearDepth, h: d.yEnd - d.y };
 
         if (d.kind === 'open_arch') {
-          if (!isOpenPlanSeam(room.type, otherRoom?.type)) {
+          if (room.walled || otherRoom?.walled || !isOpenPlanSeam(room.type, otherRoom?.type)) {
             nonMergeArchZones.push(zRect);
           }
         } else {
@@ -134,7 +134,7 @@ export function getRoomWallMeta(room, doors, windows, allRooms = []) {
   for (const other of allRooms || []) {
     if (other.id === room.id) continue;
     const sameMerge = Boolean(room.mergeGroup && other.mergeGroup && room.mergeGroup === other.mergeGroup);
-    if (!sameMerge && !isOpenPlanSeam(room.type, other.type)) continue;
+    if (!sameMerge && (room.walled || other.walled || !isOpenPlanSeam(room.type, other.type))) continue;
     const ovY = [Math.max(room.y, other.y), Math.min(room.y + room.h, other.y + other.h)];
     const ovX = [Math.max(room.x, other.x), Math.min(room.x + room.w, other.x + other.w)];
     if (ovY[1] - ovY[0] > 0.35) {

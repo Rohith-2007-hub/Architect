@@ -485,7 +485,7 @@ function narrowerWindows(floorPlan, parts) {
   const KEEP = 2.75;
   const ids = new Set(parts.map((p) => p.id));
   const windows = floorPlan.windows || [];
-  return windows.filter((w) => w.kind === 'window' && ids.has(w.roomId) && w.width >= KEEP + 1).flatMap((w) => {
+  return windows.filter((w) => w.kind === 'window' && !w.isOwn && ids.has(w.roomId) && w.width >= KEEP + 1).flatMap((w) => {
     const [from, to] = w.orientation === 'h' ? ['x', 'xEnd'] : ['y', 'yEnd'];
     return [{ [to]: roundFt(w[from] + KEEP, 3) }, { [from]: roundFt(w[to] - KEEP, 3) }]
       .map((change) => windows.map((o) => (o === w ? { ...w, ...change, width: KEEP } : o)));
