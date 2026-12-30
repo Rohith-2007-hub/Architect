@@ -1,6 +1,6 @@
 /* eslint-disable */
 // Written by scripts/house_to_web.py from the scripts in blender/. Do not edit: change those and run it again.
-// source 5bec200aa02f66cd
+// source 39bbf9850828a4b5
 
 import {
   $TAU,
@@ -2370,7 +2370,7 @@ function ab$_resolve_skirting_sides(wall, floor_parts_by_id) {
 }
 
 function ab$_build_wall_and_openings(wall, base_elev_m, mats, col, colliders, doors_meta, windows_meta, floor_index, parent = null, id_prefix = '', skirting_sides = [], allow_curtain = true, face_specs = []) {
-  let b, band_y, cap_y, cursor, e_sign, edge, floor_cuts, idx_s, is_ext, is_h, is_parapet, kind, length_m, mat, no_skirt, off, op, ops, pos, push_seg, railed, s_sign, seg_l, side_tag, sk_spans, sk_y, skin, thick_m, top_y, u0, u1, u_mid, uv_scale, wall_h, wid;
+  let b, band_y, cap_y, cursor, e_sign, edge, floor_cuts, idx_s, is_ext, is_h, is_parapet, kind, length_m, mat, no_skirt, off, op, ops, out_s, pos, push_seg, railed, s_sign, seg_l, side_tag, sk_spans, sk_y, skin, thick_m, top_y, u0, u1, u_mid, uv_scale, wall_h, wid;
   b = wall.bounds;
   is_h = (wall.orientation === 'h');
   length_m = ($t(is_h) ? b.wM : b.dM);
@@ -2486,6 +2486,10 @@ function ab$_build_wall_and_openings(wall, base_elev_m, mats, col, colliders, do
     kind = $get(op, 'kind');
     if ((kind === 'open_arch')) {
       ab$_build_arch(op, thick_m, base_elev_m, is_parapet, mats, col, parent, wid);
+      if ($t($get(op, 'hasSteps'))) {
+        out_s = (($in($get(op, 'side'), ['north', 'west'])) ? (-1) : 1);
+        ab$_build_entrance_steps(wid, 'gap', is_h, out_s, ($float(op.widthM) - 0.5), thick_m, base_elev_m, $float(op.cxM), $float(op.czM), mats, col, parent);
+      }
     } else if (($in(kind, ['window', 'ventilator']))) {
       ab$_build_window(op, thick_m, base_elev_m, is_ext, $get(wall, 'side'), floor_index, mats, col, windows_meta, parent, wid, allow_curtain, fi$drapes_reach_floor(wall, op, face_specs), fi$drape_reach(wall, op, face_specs));
     } else {
@@ -3633,7 +3637,9 @@ function ab$build_house_scene(scene_data, mats) {
   emit_comp_edge('east', false, (pb.maxXM - (ct / 2)), ($add(pb.minZM, ct) - 0.001), ((pb.maxZM - ct) + 0.001), true);
   if ($t(pk)) {
     bb = pk.bayBounds;
-    ab$make_uv_box('parking_paving', bb.wM, 0.078, bb.dM, bb.cxM, 0.019, bb.czM, mats.paving, site_col, 2.0, site_root);
+    if ($t(bb)) {
+      ab$make_uv_box('parking_paving', bb.wM, 0.078, bb.dM, bb.cxM, 0.019, bb.czM, mats.paving, site_col, 2.0, site_root);
+    }
     if ($t($get(pk, 'pedestrianPath'))) {
       pp = pk.pedestrianPath;
       ab$make_uv_box('pedestrian_path', pp.wM, 0.092, pp.dM, pp.cxM, 0.026, pp.czM, mats.ped_path, site_col, 1.6, site_root);
@@ -3687,6 +3693,9 @@ function ab$build_house_scene(scene_data, mats) {
   plinth_plates = [ob_env];
   if ($t($get(env, 'frontWingOuterBounds'))) {
     plinth_plates.push(env.frontWingOuterBounds);
+  }
+  if ($t($get(env, 'footprintBounds'))) {
+    plinth_plates = env.footprintBounds;
   }
   drip_bot = (plinth_h - 0.072);
   drip_h = 0.04;

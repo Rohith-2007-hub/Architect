@@ -457,6 +457,9 @@ def _build_wall_and_openings(
         kind = op.get("kind")
         if kind == "open_arch":
             _build_arch(op, thick_m, base_elev_m, is_parapet, mats, col, parent, wid)
+            if op.get("hasSteps"):  # from the ground up to a sit-out
+                out_s = -1 if op.get("side") in ("north", "west") else 1
+                _build_entrance_steps(wid, "gap", is_h, out_s, float(op["widthM"]) - 0.5, thick_m, base_elev_m, float(op["cxM"]), float(op["czM"]), mats, col, parent)
         elif kind in ("window", "ventilator"):
             _build_window(op, thick_m, base_elev_m, is_ext, wall.get("side"), floor_index, mats, col, windows_meta, parent, wid, allow_curtain=allow_curtain, drape_floor=drapes_reach_floor(wall, op, face_specs), reach=drape_reach(wall, op, face_specs))
         else:
@@ -1778,7 +1781,8 @@ def build_house_scene(scene_data: dict, mats: dict) -> dict:
     # Parking bay (top = 0.058), pedestrian path (top = 0.072), & vehicles (base = 0.060)
     if pk:
         bb = pk["bayBounds"]
-        make_uv_box("parking_paving", bb["wM"], 0.078, bb["dM"], bb["cxM"], 0.019, bb["czM"], mats["paving"], site_col, 2.0, site_root)
+        if bb:
+            make_uv_box("parking_paving", bb["wM"], 0.078, bb["dM"], bb["cxM"], 0.019, bb["czM"], mats["paving"], site_col, 2.0, site_root)
         if pk.get("pedestrianPath"):
             pp = pk["pedestrianPath"]
             make_uv_box("pedestrian_path", pp["wM"], 0.092, pp["dM"], pp["cxM"], 0.026, pp["czM"], mats["ped_path"], site_col, 1.6, site_root)
@@ -1844,6 +1848,9 @@ def build_house_scene(scene_data: dict, mats: dict) -> dict:
     plinth_plates = [ob_env]
     if env.get("frontWingOuterBounds"):
         plinth_plates.append(env["frontWingOuterBounds"])
+    # A house drawn by hand can have any outline.
+    if env.get("footprintBounds"):
+        plinth_plates = env["footprintBounds"]
     drip_bot = plinth_h - 0.072
     drip_h = 0.040
     base_plinth_h = max(0.08, drip_bot + 0.018)
