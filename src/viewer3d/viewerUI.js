@@ -581,7 +581,7 @@ export class Viewer3DModal {
       const inp = this.sceneData.input;
       const ob = this.sceneData.envelope?.outerBounds;
       const bldgDims = ob ? ` · Bldg ${formatDims(ob.wFt, ob.dFt, unit)}` : '';
-      this.el.querySelector('#v3dTitle').textContent = `${inp.facing.charAt(0).toUpperCase() + inp.facing.slice(1)}-facing ${inp.floors} ${inp.bhk} BHK`;
+      this.el.querySelector('#v3dTitle').textContent = `${inp.facing.charAt(0).toUpperCase() + inp.facing.slice(1)}-facing ${inp.floors}${inp.bhk ? ` ${inp.bhk} BHK` : ''}`;
       this.el.querySelector('#v3dSubtitle').textContent =
         `Plot ${formatDims(inp.plotWidth, inp.plotLength, unit)}${bldgDims} · ${check.stats.rooms} rooms`;
 

@@ -9,7 +9,7 @@
 import { formatLength, formatDims, formatArea, formatCents, roundFt } from '../engine/config/units.js';
 import { getVastuZoneForPoint } from '../engine/directionMapper.js';
 
-const ROOM_FILLS = Object.freeze({
+export const ROOM_FILLS = Object.freeze({
   living:         '#f9f8f7',
   drawing:        '#f6f4f2',
   dining:         '#f6f4f0',
@@ -20,6 +20,7 @@ const ROOM_FILLS = Object.freeze({
   attached_bath:  '#edf2f3',
   common_bath:    '#eaeff0',
   utility:        '#f3f2f1',
+  store:          '#f1efec',
   foyer:          '#f3f2f1',
   passage:        '#f6f5f3',
   staircase:      '#eeedea',
@@ -254,9 +255,9 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
   let parkingPillObstacle = null;
   if (isGround && candidate.parking) {
     const pk = candidate.parking;
-    const vb = vt.toViewRect(pk.bayRect);
-    out.push(`<rect x="${px(vb.x)}" y="${py(vb.y)}" width="${ps(vb.w)}" height="${ps(vb.h)}" fill="#f3f2f0" stroke="#7d7772" stroke-width="1.2" stroke-dasharray="4 2"/>`);
-    out.push(`<rect x="${px(vb.x)}" y="${py(vb.y)}" width="${ps(vb.w)}" height="${ps(vb.h)}" fill="url(#hatchParking)" opacity="0.55"/>`);
+    const vb = vt.toViewRect(pk.bayRect || pk.pedGateRect);
+    if (pk.bayRect) out.push(`<rect x="${px(vb.x)}" y="${py(vb.y)}" width="${ps(vb.w)}" height="${ps(vb.h)}" fill="#f3f2f0" stroke="#7d7772" stroke-width="1.2" stroke-dasharray="4 2"/>`);
+    if (pk.bayRect) out.push(`<rect x="${px(vb.x)}" y="${py(vb.y)}" width="${ps(vb.w)}" height="${ps(vb.h)}" fill="url(#hatchParking)" opacity="0.55"/>`);
 
     if (pk.pedestrianPath) {
       const vp = vt.toViewRect(pk.pedestrianPath);
@@ -286,13 +287,13 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
       const vg = vt.toViewRect(pk.gateRect);
       out.push(`<rect x="${px(vg.x)}" y="${py(vg.y)}" width="${Math.max(4, ps(vg.w))}" height="${Math.max(4, ps(vg.h))}" fill="#b58e4b" fill-opacity="0.7" stroke="#6e4932" stroke-width="0.8"/>`);
     }
-    const pkLabel = `${pk.label.replace(' Parking', '').toUpperCase()} · ${formatDims(pk.bayUv.du, pk.bayUv.dv, unit)}`;
+    const pkLabel = pk.bayRect && `${pk.label.replace(' Parking', '').toUpperCase()} · ${formatDims(pk.bayUv.du, pk.bayUv.dv, unit)}`;
     const bayLeftPx = px(vb.x);
     const bayRightPx = px(vb.x + vb.w);
     const bayTopPx = py(vb.y);
     const bayBotPx = py(vb.y + vb.h);
     const pkFont = ps(vb.w) < 126 ? 6.5 : 7.2;
-    const pkLw = Math.min(ps(vb.w) - 4, Math.max(76, pkLabel.length * (pkFont * 0.66) + 12));
+    const pkLw = pkLabel && Math.min(ps(vb.w) - 4, Math.max(76, pkLabel.length * (pkFont * 0.66) + 12));
     const pkH = 13;
     const pkObs = [
       ...doorBadges,
@@ -331,7 +332,7 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
     const pkLx = pkBest.cx;
     const pkLy = pkBest.cy;
     parkingPillObstacle = { x: pkLx - pkLw / 2, y: pkLy - 9, w: pkLw, h: pkH };
-    out.push(`<g>
+    if (pkLabel) out.push(`<g>
       <rect x="${pkLx - pkLw / 2}" y="${pkLy - 9}" width="${pkLw}" height="${pkH}" rx="3" fill="rgba(255,255,255,0.94)" stroke="#aba6a1" stroke-width="0.6"/>
       <text x="${pkLx}" y="${pkLy + 0.5}" text-anchor="middle" font-size="${pkFont}" font-weight="700" fill="#49443f">${esc(pkLabel)}</text>
     </g>`);
@@ -374,7 +375,9 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
     ? { ...geom.frontCeilingSlab, outerRects: upperMeta.upperFrontSlabOuterRects, clearTerraceRects: upperMeta.upperFrontSlabClearRects }
     : (geom.frontCeilingSlab || null);
 
-  if (terraceRooms.length > 0) {
+  if (fp.shell) {
+    drawHandDrawnShell(out, fp, px, py, ps, vt);
+  } else if (terraceRooms.length > 0) {
     drawUpperFloorTerraceAndShell(out, enclosedRooms, terraceRooms, vInner, vWingInner, extThick, intThick, px, py, ps, vt, {
       floorIndex: fp.floorIndex,
       frontCeilingSlab: frontSlabForFloor,
@@ -547,7 +550,7 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
 
   // 8. Doors, Open Arches & Main/Upper Entrance (skip dashed arch lines across seamlessly merged room seams!)
   for (const d of fp.connectivity?.doors || []) {
-    if (d.kind === 'open_arch' && mergedWallIds.has(d.wallId)) continue;
+    if (d.isOpenSeam || (d.kind === 'open_arch' && mergedWallIds.has(d.wallId))) continue;
     drawDoor(out, d, px, py, ps, vt, { floorIndex: fp.floorIndex, upperHouseEntryDoorId });
   }
 
@@ -577,6 +580,7 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
   const roomPills = [];
   for (const room of fp.rooms) {
     if (room.isExtension && room.type !== 'open_terrace') continue;
+    if (room.isSpace && room.type === 'passage') continue;
     if (room.type === 'passage' && largestPassage && room.id !== largestPassage.id) continue;
     if (room.type === 'open_terrace' && !terraceCompInfo.anchors.has(room.id)) continue;
     let vr = vt.toViewRect(room);
@@ -741,10 +745,10 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
     const bx1 = px(bldgMaxX);
     const by0 = py(bldgMinY);
     const by1 = py(bldgMaxY);
-    drawDimensionLine(out, bx0, padTop + plotPxH + 16, bx1, padTop + plotPxH + 16, `Bldg ${formatLength(bldgW, unit)}`, 'h', '#5e6d97');
-    drawDimensionLine(out, padLeft + plotPxW + 18, by0, padLeft + plotPxW + 18, by1, `Bldg ${formatLength(bldgH, unit)}`, 'v', '#5e6d97');
+    if (!geom.isEmpty) drawDimensionLine(out, bx0, padTop + plotPxH + 16, bx1, padTop + plotPxH + 16, `Bldg ${formatLength(bldgW, unit)}`, 'h', '#5e6d97');
+    if (!geom.isEmpty) drawDimensionLine(out, padLeft + plotPxW + 18, by0, padLeft + plotPxW + 18, by1, `Bldg ${formatLength(bldgH, unit)}`, 'v', '#5e6d97');
 
-    const sb = geom.setbacks.cardinal;
+    const sb = geom.isEmpty ? {} : geom.setbacks.cardinal;
     const topSide = vt.edgeKeyToSide.top;
     const botSide = vt.edgeKeyToSide.bottom;
     const leftSide = vt.edgeKeyToSide.left;
@@ -881,7 +885,7 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
   }
 
   // 11b. Explicit stair-to-compound-wall gap dimension line & badge (always rendered above hatch/border!)
-  if (candidate.externalStair) {
+  if (candidate.externalStair && !candidate.externalStair.isHandPlaced) {
     drawStairCompoundGap(out, candidate.externalStair, padTop, plotPxH, px, py, ps, unit, vt);
   }
 
@@ -905,8 +909,8 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
     : `${formatDims(geom.outerUv.du, geom.outerUv.dv, unit)} (${formatArea(plinthArea, unit)})`;
   out.push(`<g>
     <rect x="${padLeft}" y="${footerY}" width="${plotPxW}" height="${footerH}" rx="6" fill="#fbfaf9" stroke="#d9d6d3" stroke-width="1"/>
-    <text x="${padLeft + 14}" y="${footerY + 22}" font-size="13" font-weight="800" fill="#211c18">${esc(fp.floorName.toUpperCase())} — ${esc(candidate.input.facing.toUpperCase())}-FACING ${candidate.input.floors} ${candidate.input.bhk}BHK</text>
-    <text x="${padLeft + 14}" y="${footerY + 39}" font-size="10" fill="#5d5853">Plot: ${formatDims(geom.plotWidth, geom.plotLength, unit)} (${formatArea(geom.plotWidth * geom.plotLength, unit)}, ${formatCents(geom.plotWidth * geom.plotLength)})  ·  Plinth: ${plinthText}  ·  Score: ${candidate.scores.overall}/100</text>
+    <text x="${padLeft + 14}" y="${footerY + 22}" font-size="13" font-weight="800" fill="#211c18">${esc(fp.floorName.toUpperCase())} — ${esc(candidate.input.facing.toUpperCase())}-FACING ${candidate.input.floors}${candidate.input.bhk ? ` ${candidate.input.bhk}BHK` : ''}</text>
+    <text x="${padLeft + 14}" y="${footerY + 39}" font-size="10" fill="#5d5853">Plot: ${formatDims(geom.plotWidth, geom.plotLength, unit)} (${formatArea(geom.plotWidth * geom.plotLength, unit)}, ${formatCents(geom.plotWidth * geom.plotLength)})${geom.isEmpty ? '' : `  ·  Plinth: ${plinthText}`}${candidate.isHandDrawn ? '' : `  ·  Score: ${candidate.scores.overall}/100`}</text>
     <text x="${padLeft + 14}" y="${footerY + 54}" font-size="8.5" fill="#7d7772">Strategy: ${esc(candidate.strategyLabel)}  ·  Ext wall: 9"  ·  Int wall: 4.5"${terraceRooms.length > 0 ? '  ·  Parapet: 6"' : ''}${compactFooter ? '' : '  ·  Facing viewer (Road at bottom).'}</text>
     <g transform="translate(${swatchX}, ${swatchY})">
       <rect x="0" y="0" width="12" height="6" fill="#312c28"/>
@@ -928,6 +932,22 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
 
   out.push(`</svg>`);
   return out.join('\n');
+}
+
+function drawHandDrawnShell(out, fp, px, py, ps, vt) {
+  const box = (r, fill, more = '') => {
+    const v = vt.toViewRect(r);
+    out.push(`<rect x="${px(v.x)}" y="${py(v.y)}" width="${ps(v.w)}" height="${ps(v.h)}" fill="${fill}"${more}/>`);
+  };
+  const { walls, guards, guardPosts, seams } = fp.shell;
+  for (const r of [...guards, ...guardPosts]) box(r, '#b9b3ad');
+  for (const r of fp.rooms.filter((o) => o.type === 'open_terrace')) {
+    box(r, ROOM_FILLS.open_terrace);
+    box(r, 'url(#hatchTerrace)', ' opacity="0.85"');
+  }
+  for (const r of walls) box(r, '#312c28');
+  // Open sides between hall, dining and the space between rooms.
+  for (const r of seams) box({ x: r.x - 0.04, y: r.y - 0.04, w: r.w + 0.08, h: r.h + 0.08 }, ROOM_FILLS.passage);
 }
 
 function drawExternalStaircase(out, ext, floorIndex, totalFloors, px, py, ps, unit, vt, upperStairDoor = null) {
@@ -999,12 +1019,12 @@ function drawExternalStaircase(out, ext, floorIndex, totalFloors, px, py, ps, un
     ? 'N→S'
     : ext.stairInfo.principalAscentDir.toUpperCase();
   const tag = totalFloors === 1
-    ? `EXT. STAIR · UP ${ascTxt}`
+    ? `${ext.isDrawn ? 'STAIRS' : 'EXT. STAIR'} · UP ${ascTxt}`
     : floorIndex === 0
-      ? `EXT. STAIR · UP ${ascTxt}`
+      ? `${ext.isDrawn ? 'STAIRS' : 'EXT. STAIR'} · UP ${ascTxt}`
       : isTop
-        ? `EXT. STAIR · UP TO ROOF`
-        : `EXT. STAIR · UP/DN`;
+        ? `${ext.isDrawn ? 'STAIRS' : 'EXT. STAIR'} · UP TO ROOF`
+        : `${ext.isDrawn ? 'STAIRS' : 'EXT. STAIR'} · UP/DN`;
   const dims = totalFloors === 1
     ? `TO TERRACE · ${formatLength(ext.stairWidthFt, unit)} × ${formatLength(ext.stairDepthFt, unit)}`
     : floorIndex >= 1

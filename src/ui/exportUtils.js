@@ -274,7 +274,7 @@ export async function downloadMultiFloorPdf({ candidate, unit, svgs, filename })
   const geom = candidate.plotGeom;
   const plotText = formatDims(geom.plotWidth, geom.plotLength, unit);
   const facing = candidate.input.facing.toUpperCase();
-  const bhk = `${candidate.input.bhk}BHK`;
+  const bhk = candidate.input.bhk ? ` ${candidate.input.bhk}BHK` : '';
   const floorsStr = candidate.input.floors;
 
   const pages = [];
@@ -283,8 +283,8 @@ export async function downloadMultiFloorPdf({ candidate, unit, svgs, filename })
     const canvas = await svgMarkupToCanvas(svgs[i], 1750);
     const jpegBytes = dataUrlToBytes(canvas.toDataURL('image/jpeg', 0.92));
     pages.push({
-      title: `${floorName} - ${facing}-Facing ${floorsStr} ${bhk}`,
-      subtitle: `Plot: ${plotText}  |  Score: ${candidate.scores?.overall ?? '-'}/100  |  ${candidate.strategyLabel || 'Individual House'}  |  ${new Date().toLocaleDateString()}`,
+      title: `${floorName} - ${facing}-Facing ${floorsStr}${bhk}`,
+      subtitle: `Plot: ${plotText}  |  ${candidate.isHandDrawn ? '' : `Score: ${candidate.scores?.overall ?? '-'}/100  |  `}${candidate.strategyLabel || 'Individual House'}  |  ${new Date().toLocaleDateString()}`,
       footer: 'PlanMyHome - Verify local municipal rules, setbacks & structural design before construction.',
       jpegBytes,
       imgW: canvas.width,
