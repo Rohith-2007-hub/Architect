@@ -6,13 +6,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { BRAND } from './config.js';
-import { featurePlots } from './featurePlots.js';
+import { featurePlots, startLinks } from './featurePlots.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 /** access: 'open' for anyone, 'guest' for signed-out visitors only, 'member' for signed-in people. */
 export const PAGES = Object.freeze({
   '/': { file: 'home', layout: 'public', access: 'open', title: 'Draw your house plan and walk through it in 3D', script: 'home' },
+  '/pricing': { file: 'pricing', layout: 'public', access: 'open', title: 'Pricing' },
   '/about': { file: 'about', layout: 'public', access: 'open', title: 'About' },
   '/contact': { file: 'contact', layout: 'public', access: 'open', title: 'Contact' },
   '/support': { file: 'support', layout: 'public', access: 'open', title: 'Support' },
@@ -25,7 +26,8 @@ export const PAGES = Object.freeze({
   '/dashboard': { file: 'dashboard', layout: 'app', access: 'member', title: 'Dashboard', script: 'dashboard' },
   '/projects': { file: 'projects', layout: 'app', access: 'member', title: 'My projects', script: 'projects' },
   '/account': { file: 'account', layout: 'app', access: 'member', title: 'Profile and settings', script: 'account' },
-  '/studio': { studio: true, access: 'member', title: 'Design studio' },
+  '/studio': { whole: 'index.html', access: 'member', title: 'Design studio' },
+  '/design': { whole: 'design.html', access: 'member', title: 'Design it yourself' },
 });
 
 const MARK = `<svg class="mark" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#7b5b45"/><path d="M7 25V13.5L16 7l9 6.5V25z" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/><path d="M16 16h9v9h-9z" fill="#d2b496"/><path d="M7 16h18M16 16v9" stroke="#fff" stroke-width="2.4"/></svg>`;
@@ -38,7 +40,7 @@ const publicTop = (here, member) => `
   ${logo('/')}
   <button class="menu-btn" type="button" aria-expanded="false" aria-controls="siteNav"><span class="sr">Menu</span><i></i></button>
   <nav id="siteNav" class="top-nav" aria-label="Main">
-    ${link('/', 'Home', here)}<a href="/#how">How it works</a><a href="/#features">Tools</a><a href="/#pricing">Pricing</a>
+    ${link('/', 'Home', here)}<a href="/#how">How it works</a><a href="/#features">Tools</a>${link('/pricing', 'Pricing', here)}
     ${member ? '<a href="/projects">My projects</a><a class="btn btn-main" href="/dashboard">Open dashboard</a>' : `${link('/login', 'Log in', here)}<a class="btn btn-main" href="/register">Get started</a>`}
   </nav>
 </div></header>`;
@@ -46,7 +48,7 @@ const publicTop = (here, member) => `
 const publicFoot = (contact) => `
 <footer class="foot"><div class="wrap foot-row">
   <div>${logo('/')}<p>House plans and 3D homes for Indian plots.</p></div>
-  <nav aria-label="Footer">${link('/about', 'About')}${link('/contact', 'Contact')}${link('/support', 'Support')}${link('/privacy', 'Privacy policy')}${link('/terms', 'Terms and conditions')}</nav>
+  <nav aria-label="Footer">${link('/pricing', 'Pricing')}${link('/about', 'About')}${link('/contact', 'Contact')}${link('/support', 'Support')}${link('/privacy', 'Privacy policy')}${link('/terms', 'Terms and conditions')}</nav>
   <p class="foot-mail"><a href="mailto:${esc(contact)}">${esc(contact)}</a></p>
 </div></footer>`;
 
@@ -55,7 +57,7 @@ const appTop = (here) => `
   ${logo('/')}
   <button class="menu-btn" type="button" aria-expanded="false" aria-controls="siteNav"><span class="sr">Menu</span><i></i></button>
   <nav id="siteNav" class="top-nav" aria-label="Main">
-    ${link('/', 'Home', here)}${link('/dashboard', 'Dashboard', here)}${link('/projects', 'My projects', here)}${link('/studio', 'Design studio', here)}
+    ${link('/', 'Home', here)}${link('/dashboard', 'Dashboard', here)}${link('/projects', 'My projects', here)}${link('/studio', 'Draw 2D plan', here)}${link('/design', 'Design it yourself', here)}
     <div class="me">
       <a class="me-link" href="/account"${here === '/account' ? ' aria-current="page"' : ''}><span class="face" data-face></span><span data-me-name>Profile</span><span class="sr"> profile and settings</span></a>
       <button class="link-btn" type="button" data-logout>Log out</button>
@@ -94,12 +96,13 @@ export function createPages({ rootDir, contactEmail }) {
   return {
     render(route, { member }) {
       const page = PAGES[route];
-      if (page.studio) return read('index.html');
+      if (page.whole) return read(page.whole);
       const body = read(`pages/${page.file}.html`)
         .replaceAll('{{brand}}', BRAND)
         .replaceAll('{{contact}}', esc(contactEmail))
         .replaceAll('{{start}}', member ? '/studio' : '/register')
-        .replace('{{features}}', () => featurePlots());
+        .replace('{{features}}', () => featurePlots())
+        .replace('{{starts}}', () => startLinks());
       const top = page.layout === 'app' ? appTop(route) : page.layout === 'auth' ? `<header class="top"><div class="wrap top-row">${logo('/')}<a class="btn btn-quiet btn-small" href="/">Back to home</a></div></header>` : publicTop(route, member);
       return shell({ ...page, top, body, foot: page.layout === 'public' ? publicFoot(contactEmail) : '' });
     },

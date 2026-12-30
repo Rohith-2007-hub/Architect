@@ -8,6 +8,28 @@ const scenes = [...story.querySelectorAll('[data-scene]')];
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const phone = matchMedia('(max-width: 860px)');
 
+// The menu marks the part of the page being read. Pricing used to be a part of this page.
+const toPricing = () => location.hash === '#pricing' && location.replace('/pricing');
+toPricing();
+addEventListener('hashchange', toPricing);
+const parts = [['/#features', 'features'], ['/#how', 'how'], ['/', 'main']].map(([href, id]) => ({ link: document.querySelector(`#siteNav a[href="${href}"]`), part: document.getElementById(id) }));
+function markMenu() {
+  const now = parts.find((p) => p.part.getBoundingClientRect().top <= innerHeight * 0.4) || parts.at(-1);
+  for (const p of parts) {
+    if (p === now) p.link.setAttribute('aria-current', p.part.id === 'main' ? 'page' : 'location');
+    else p.link.removeAttribute('aria-current');
+  }
+}
+markMenu();
+addEventListener('scroll', markMenu, { passive: true });
+addEventListener('resize', markMenu);
+parts.at(-1).link.addEventListener('click', (e) => {
+  if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault();
+  history.replaceState(null, '', '/');
+  scrollTo({ top: 0 });
+});
+
 const VIEWS = {
   hero: { lift: 0, dusk: 0.5, az: 0.72, el: 0.33, dist: 44, y: 2.2 },
   plan: { t: 4.4, lift: 0, dusk: 0, az: 1.5708, el: 1.5, dist: 44, y: 0 },
