@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#f1f0ee" />
+  <title>Design it yourself | PlanMyHome</title>
+  <link rel="icon" href="/assets/site/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/src/web/kit.css" />
+  <link rel="stylesheet" href="/src/viewer3d/viewer3d.css" />
+  <link rel="stylesheet" href="/src/ui/design/design.css" />
+  <link rel="stylesheet" href="/src/ui/design/upload/upload.css" />
+</head>
+<body>
+  <header class="app-header">
+    <a class="brand" href="/" title="PlanMyHome home page">
+      <svg class="brand-mark" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#7b5b45"/><path d="M7 25V13.5L16 7l9 6.5V25z" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/><path d="M16 16h9v9h-9z" fill="#d2b496"/><path d="M7 16h18M16 16v9" stroke="#fff" stroke-width="2.4"/></svg>
+      <h1>PlanMyHome</h1>
+    </a>
+    <a class="btn btn-quiet home-link" href="/"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg><span>Home</span></a>
+    <div id="projectBar" class="project-bar" hidden>
+      <a href="/projects">My projects</a>
+      <input id="projectName" type="text" maxlength="80" placeholder="Untitled project" aria-label="Project name" autocomplete="off" />
+      <span id="saveState" class="save-state" role="status"></span>
+      <button id="btnSaveAgain" class="btn btn-quiet" type="button" hidden>Save again</button>
+      <button id="btnVersions" class="btn btn-quiet" type="button" hidden>Earlier versions</button>
+    </div>
+  </header>
+
+  <main class="workspace design-space" data-step="plot">
+    <form id="plotForm" class="plot-panel plot-form" aria-label="Your plot" novalidate>
+      <div class="have-plan">
+        <p>Do you already have a plan on paper or as a file?</p>
+        <button class="btn btn-primary" type="button" data-upload>Upload my plan</button>
+      </div>
+      <h2 class="panel-title">Your empty plot</h2>
+      <fieldset class="ask">
+        <legend>Plot size</legend>
+        <div class="size-row">
+          <label class="size-field">
+            <span>Road side</span>
+            <input id="plotWidth" name="plotWidth" type="number" inputmode="decimal" step="any" value="30" aria-describedby="widthHint" required />
+          </label>
+          <span class="size-times" aria-hidden="true">×</span>
+          <label class="size-field">
+            <span>Front to back</span>
+            <input id="plotLength" name="plotLength" type="number" inputmode="decimal" step="any" value="50" aria-describedby="lengthHint" required />
+          </label>
+          <label class="size-field">
+            <span>Unit</span>
+            <select id="unitSelect" name="unit">
+              <option value="ft" selected>feet</option>
+              <option value="m">metres</option>
+              <option value="yd">yards</option>
+            </select>
+          </label>
+        </div>
+        <p id="widthHint" class="size-error" role="alert" hidden></p>
+        <p id="lengthHint" class="size-error" role="alert" hidden></p>
+      </fieldset>
+
+
+      <fieldset class="ask">
+        <legend>Which side is the road?</legend>
+        <div class="segments">
+          <label><input type="radio" name="facing" value="north" /><span>North</span></label>
+          <label><input type="radio" name="facing" value="east" checked /><span>East</span></label>
+          <label><input type="radio" name="facing" value="south" /><span>South</span></label>
+          <label><input type="radio" name="facing" value="west" /><span>West</span></label>
+        </div>
+      </fieldset>
+
+      <div class="plot-summary">
+        <svg id="plotBoard" aria-hidden="true"></svg>
+        <div id="plotArea" aria-live="polite"></div>
+      </div>
+
+      <fieldset class="ask">
+        <legend>How many floors?</legend>
+        <div class="segments">
+          <label><input type="radio" name="floors" value="G" checked /><span>1 floor</span></label>
+          <label><input type="radio" name="floors" value="G+1" /><span>2 (G+1)</span></label>
+          <label><input type="radio" name="floors" value="G+2" /><span>3 (G+2)</span></label>
+        </div>
+      </fieldset>
+      <div class="draw-bar"><button id="btnStart" class="btn btn-main" type="submit">Start placing rooms</button></div>
+    </form>
+
+    <section class="plot-panel room-shelf" aria-labelledby="shelfTitle">
+      <h2 id="shelfTitle" class="panel-title">Rooms</h2>
+      <p class="muted shelf-hint">Drag a room onto your plot, or tap it to place it.</p>
+      <div id="shelf" class="shelf"></div>
+      <button class="btn btn-quiet shelf-upload" type="button" data-upload>Upload my plan</button>
+      <button id="btnPlot" class="btn btn-quiet" type="button">Change plot, road or floors</button>
+    </section>
+
+    <section class="stage" aria-label="Your plan">
+      <div class="stage-bar">
+        <div class="edit-tools">
+          <button id="btnUndo" class="icon-btn" type="button" aria-label="Undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+          <button id="btnRedo" class="icon-btn" type="button" aria-label="Redo" title="Redo (Ctrl+Y)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+          <button id="btnTidy" class="btn btn-quiet" type="button">Tidy<i> my plan</i></button>
+        </div>
+        <div class="plan-actions">
+          <button id="btnView3d" class="btn btn-3d" type="button"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/><path d="M3 7l9 5 9-5"/><path d="M12 12v10"/></svg><span>View in 3D</span></button>
+          <button id="btnDownload" class="btn btn-quiet" type="button"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Download</span></button>
+        </div>
+      </div>
+      <div class="stage-tools">
+        <div id="floorTabs" class="segments floor-tabs" role="group" aria-label="Floors"></div>
+        <div class="layer-toggles">
+          <label><input id="chkFurniture" type="checkbox" checked /><span>Furniture</span></label>
+          <label><input id="chkVastuGrid" type="checkbox" /><span>Vastu grid</span></label>
+        </div>
+        <label id="pictureTool" class="picture-tool" hidden><span>My drawing</span><input id="pictureFade" type="range" min="0" max="100" step="5" value="60" aria-label="How strongly your drawing shows over the plan" /></label>
+        <div class="zoom-controls">
+          <button id="btnZoomOut" class="icon-btn" type="button" aria-label="Zoom out">−</button>
+          <span id="zoomLabel">100%</span>
+          <button id="btnZoomIn" class="icon-btn" type="button" aria-label="Zoom in">+</button>
+          <button id="btnZoomReset" class="icon-btn" type="button">Fit</button>
+        </div>
+      </div>
+      <div id="boardViewport" class="canvas-viewport"><div id="board" class="board"></div></div>
+    </section>
+
+    <aside id="details" class="inspector design-details" aria-label="Details">
+      <div id="detailBody"></div>
+      <p class="legal-note">Check setbacks, fire safety and structure with your local authority and engineer before you build.</p>
+    </aside>
+    <button id="btnDetails" class="btn btn-quiet details-toggle" type="button" aria-expanded="false" aria-controls="details">Checks and cost</button>
+  </main>
+
+  <script type="module" src="/src/ui/design/app.js"></script>
+</body>
+</html>

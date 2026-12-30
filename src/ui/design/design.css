@@ -1,0 +1,733 @@
+/* "Design it yourself": the empty plot, the list of rooms and the handles on the plan. */
+
+.design-space {
+  position: relative;
+  grid-template-columns: 268px minmax(0, 1fr) 306px;
+}
+
+.panel-title {
+  margin-bottom: 14px;
+  font-size: 18px;
+}
+
+.design-space[data-step="plot"] .room-shelf,
+.design-space[data-step="plot"] .design-details,
+.design-space[data-step="plot"] .stage-bar,
+.design-space[data-step="plot"] .details-toggle,
+.design-space[data-step="rooms"] .plot-form {
+  display: none;
+}
+
+.design-space[data-step="plot"] {
+  grid-template-columns: 340px minmax(0, 1fr);
+}
+
+.design-space[data-step="plot"] .stage-tools {
+  justify-content: flex-end;
+}
+
+.design-space[data-step="plot"] .layer-toggles,
+.design-space[data-step="plot"] .floor-tabs {
+  display: none;
+}
+
+.edit-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#btnTidy {
+  gap: 0;
+}
+
+#btnTidy i {
+  font-style: normal;
+  white-space: pre;
+}
+
+.edit-tools .icon-btn {
+  display: grid;
+  place-items: center;
+  min-width: 40px;
+  min-height: 40px;
+}
+
+.edit-tools .icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.design-space .btn:disabled {
+  cursor: default;
+}
+
+/* The sheet's bars */
+.design-space .stage-bar {
+  align-items: center;
+}
+
+.design-space .floor-tabs {
+  flex: none;
+  overflow: visible;
+}
+
+.design-space .floor-tabs button {
+  flex: none;
+  padding-inline: 14px;
+}
+
+/* Rooms to place, each drawn to the same scale */
+.room-shelf {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 16px;
+}
+
+.shelf-hint {
+  margin-bottom: 10px;
+}
+
+.shelf {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  margin: 0 -10px 14px;
+}
+
+.shelf-room {
+  display: grid;
+  grid-template-columns: 58px 1fr;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  font-weight: 620;
+  text-align: left;
+  touch-action: pan-y;
+  user-select: none;
+  cursor: grab;
+}
+
+.shelf-room:hover:not(:disabled) {
+  background: var(--sheet);
+}
+
+.shelf-room small {
+  display: block;
+  color: var(--muted);
+  font-weight: 450;
+  font-size: 12.5px;
+}
+
+.shelf-room:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.shelf-shape {
+  display: grid;
+  place-items: center;
+}
+
+.shelf-shape i {
+  display: block;
+  border: 2px solid var(--oak);
+  border-radius: 1px;
+}
+
+.ghost-room {
+  position: fixed;
+  z-index: 60;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--blue);
+  background: rgb(220 230 238 / 0.85);
+  color: var(--blue-dark);
+  font-weight: 650;
+  pointer-events: none;
+}
+
+.is-carrying,
+.is-carrying * {
+  cursor: grabbing !important;
+}
+
+/* The sheet */
+.board {
+  position: relative;
+  width: max-content;
+  margin: auto;
+}
+
+.board svg {
+  display: block;
+}
+
+.board .plan-svg {
+  pointer-events: none;
+  border-radius: 10px;
+}
+
+.touch-svg {
+  position: absolute;
+  inset: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.touch-svg .grid,
+.touch-svg .open-space,
+.touch-svg .meet,
+.touch-svg .size-live,
+.touch-svg .room-live,
+.touch-svg .opening-live {
+  pointer-events: none;
+}
+
+.open-space {
+  fill: none;
+  stroke: var(--teak);
+  stroke-width: 1.3px;
+  stroke-dasharray: 7 5;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.75;
+}
+
+.room-shape {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 2.5px;
+  vector-effect: non-scaling-stroke;
+  cursor: move;
+  outline: none;
+}
+
+.room-shape:hover,
+.room-shape:focus-visible {
+  stroke: rgb(58 104 144 / 0.55);
+}
+
+.room-shape.is-on {
+  fill: rgb(58 104 144 / 0.08);
+  stroke: var(--blue);
+  touch-action: none;
+}
+
+.room-shape.is-old {
+  fill: rgb(255 255 255 / 0.72);
+  stroke: none;
+}
+
+.room-live {
+  fill: rgb(196 214 228 / 0.72);
+  stroke: var(--blue);
+  stroke-width: 2.5px;
+  vector-effect: non-scaling-stroke;
+}
+
+.meet {
+  stroke: var(--teak);
+  stroke-width: 1.4px;
+  stroke-dasharray: 3 3;
+  vector-effect: non-scaling-stroke;
+}
+
+.size-live {
+  fill: var(--blue-dark);
+  font: 700 1px var(--type);
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 0.22;
+}
+
+.opening {
+  touch-action: none;
+  cursor: grab;
+}
+
+.opening .frame {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.opening:hover .frame {
+  fill: rgb(210 180 150 / 0.4);
+  stroke: var(--teak);
+}
+
+.opening.is-on .frame {
+  fill: rgb(58 104 144 / 0.2);
+  stroke: var(--blue);
+}
+
+/* The walls a door or window can be let go on, while it is carried. */
+.wall-free {
+  stroke: #a9cbe4;
+  stroke-width: 4px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+.opening-live {
+  stroke: var(--blue);
+  stroke-width: 9px;
+  vector-effect: non-scaling-stroke;
+}
+
+.grip,
+.grip-half {
+  touch-action: none;
+}
+
+.grab {
+  fill: transparent;
+}
+
+.pill {
+  fill: #fff;
+  stroke: var(--blue);
+  stroke-width: 2.2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.grip:hover .pill,
+.grip-half .pill {
+  fill: var(--blue);
+}
+
+.grip-half .pill {
+  stroke: #fff;
+}
+
+.is-flat { cursor: ns-resize; }
+.is-tall { cursor: ew-resize; }
+.is-down { cursor: nwse-resize; }
+.is-up { cursor: nesw-resize; }
+
+/* Details */
+.design-details {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.design-details h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+}
+
+.design-details h3 {
+  margin: 22px 0 8px;
+  font-size: 15px;
+}
+
+.tally b {
+  display: block;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+}
+
+.tally span {
+  color: var(--muted);
+}
+
+.design-details .facts {
+  margin-top: 12px;
+}
+
+.stepper-pair {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.stepper > span:first-child {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 650;
+}
+
+.stepper-row {
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.stepper-row button {
+  min-height: 42px;
+  border: 0;
+  background: var(--sheet);
+  font-size: 20px;
+}
+
+.stepper-row button:hover {
+  background: var(--blue-soft);
+}
+
+.stepper-row input {
+  width: 100%;
+  border: 0;
+  text-align: center;
+  font-size: 18px;
+  font-weight: 700;
+  appearance: textfield;
+}
+
+.stepper-row input::-webkit-inner-spin-button {
+  display: none;
+}
+
+.stepper-row :focus-visible {
+  outline-offset: -3px;
+}
+
+.shape-help {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--blue-soft);
+}
+
+.act-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.act-grid .btn {
+  padding-inline: 8px;
+}
+
+.act-grid .is-remove {
+  color: var(--alert);
+}
+
+.to-check {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.to-check li {
+  border-radius: 12px;
+  background: var(--warn-soft);
+}
+
+.to-check .is-first {
+  background: var(--err-soft);
+}
+
+.to-check button,
+.to-check span {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  text-align: left;
+}
+
+.to-check button:hover {
+  text-decoration: underline;
+}
+
+.text-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--blue);
+  font-weight: 650;
+  text-decoration: underline;
+}
+
+.gone {
+  margin-top: 10px;
+}
+
+.gap-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.gap-grid .size-field input {
+  font-size: 16px;
+}
+
+.details-toggle {
+  display: none;
+}
+
+@media (max-width: 1240px) {
+  /* Unlike the studio, all three parts stay side by side and the page itself never scrolls. */
+  body:has(> .design-space) {
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .design-space {
+    grid-template-columns: 210px minmax(0, 1fr) 256px;
+    align-items: stretch;
+  }
+
+  .design-space > * {
+    grid-area: auto;
+    height: auto;
+    min-height: 0;
+  }
+
+  .design-space > .plot-panel,
+  .design-space > .inspector {
+    overflow-y: auto;
+  }
+}
+
+/* Tablets held upright and phones: the plan on top, rooms or the chosen room below */
+@media (max-width: 960px) {
+  .design-space,
+  .design-space[data-step="plot"] {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0 8px 8px;
+  }
+
+  .design-space > * {
+    align-self: stretch;
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    border-radius: 24px;
+  }
+
+  .design-space > .plot-panel,
+  .design-space > .stage,
+  .design-space > .inspector {
+    display: flex;
+  }
+
+  .design-space[data-step="plot"] {
+    overflow-y: auto;
+  }
+
+  .design-space > .plot-form {
+    display: block;
+    flex: none;
+    overflow: visible;
+  }
+
+  .design-space[data-step="plot"] .stage {
+    flex: none;
+    height: 60vh;
+  }
+
+  .design-space .stage {
+    order: 1;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .design-space[data-step="plot"] .stage { order: 3; }
+
+  .design-space[data-step="plot"] > .room-shelf,
+  .design-space[data-step="plot"] > .design-details,
+  .design-space[data-step="rooms"] > .plot-form {
+    display: none;
+  }
+
+  .design-space > .room-shelf {
+    order: 2;
+    flex: none;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 8px;
+    border-radius: 20px;
+    overflow: hidden;
+  }
+
+  .room-shelf .panel-title,
+  .shelf-hint {
+    display: none;
+  }
+
+  .shelf {
+    display: flex;
+    order: -1;
+    min-width: 0;
+    margin: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .shelf-room {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: 4px;
+    flex: none;
+    width: 86px;
+    padding: 4px;
+    font-size: 12.5px;
+    line-height: 1.2;
+    text-align: center;
+    touch-action: pan-x;
+  }
+
+  .shelf-shape {
+    height: 44px;
+  }
+
+  .shelf-shape i {
+    zoom: 0.9;
+  }
+
+  .room-shelf > .btn {
+    flex: none;
+    width: 74px;
+    padding: 6px;
+    border-radius: 14px;
+    font-size: 12px;
+    line-height: 1.25;
+    white-space: normal;
+  }
+
+  .design-space > .design-details {
+    display: none;
+    order: 3;
+    flex: none;
+    max-height: 36dvh;
+    padding-block: 14px;
+    border-radius: 20px;
+  }
+
+  .design-space.has-choice > .design-details,
+  .design-space > .design-details.is-open {
+    display: block;
+  }
+
+  .design-space.has-choice > .room-shelf,
+  .design-space:has(> .design-details.is-open) > .room-shelf {
+    display: none;
+  }
+
+  .design-space.has-choice .legal-note,
+  .design-space[data-step="rooms"].has-choice .details-toggle {
+    display: none;
+  }
+
+  .design-details h2 {
+    font-size: 17px;
+  }
+
+  .stepper-pair {
+    grid-template-columns: 1fr 1fr;
+    margin: 10px 0;
+  }
+
+  .act-grid {
+    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+    margin-top: 0;
+  }
+
+  .act-grid .btn {
+    padding-inline: 4px;
+    font-size: 13.5px;
+  }
+
+  .design-space[data-step="rooms"] .details-toggle {
+    display: inline-flex;
+    min-height: 44px;
+    order: 4;
+    flex: none;
+  }
+
+  .design-space .layer-toggles {
+    display: none;
+  }
+
+  .design-space .stage-bar {
+    flex-flow: row nowrap;
+    align-items: center;
+    padding-bottom: 6px;
+  }
+
+  .design-space .stage-tools {
+    flex-wrap: nowrap;
+    padding: 6px 12px;
+  }
+
+  .design-space .floor-tabs {
+    flex: 0 1 auto;
+  }
+
+  .design-space .stage-bar .btn {
+    padding-inline: 12px;
+  }
+
+  .design-space .zoom-controls {
+    margin-left: auto;
+  }
+
+  .design-space #btnDownload span {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .toasts {
+    top: 10px;
+    bottom: auto;
+  }
+}
+
+@media (max-width: 480px) {
+  .design-space #btnRedo,
+  .design-space #btnTidy i {
+    display: none;
+  }
+
+  .design-space #btnView3d svg {
+    display: none;
+  }
+}
+
+/* An upright tablet has room for the plan, the room list and the chosen room together. */
+@media (min-width: 600px) and (max-width: 960px) and (min-height: 800px) {
+  .design-space.has-choice[data-step="rooms"] > .room-shelf,
+  .design-space[data-step="rooms"]:has(> .design-details.is-open) > .room-shelf {
+    display: flex;
+  }
+
+  .design-space > .design-details {
+    max-height: 30dvh;
+  }
+
+  .design-space .layer-toggles {
+    display: flex;
+  }
+}
+
+.shelf-upload + .btn {
+  margin-top: 8px;
+}
