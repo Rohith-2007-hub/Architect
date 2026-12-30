@@ -115,13 +115,13 @@ async function site(t, { env = {}, fakeOptions = {} } = {}) {
 test('a visitor reaches public pages only; private pages and interfaces are refused by the server', async (t) => {
   const { browser, fake } = await site(t);
   const v = browser();
-  for (const p of ['/', '/about', '/contact', '/support', '/privacy', '/terms', '/login', '/register', '/forgot-password']) {
+  for (const p of ['/', '/pricing', '/about', '/contact', '/support', '/privacy', '/terms', '/login', '/register', '/forgot-password']) {
     const r = await v.go(p);
     assert.equal(r.status, 200, p);
     assert.match(r.headers.get('content-security-policy'), /script-src 'self'/);
     assert.doesNotMatch(r.text, /\{\{/, `${p} has an unfilled placeholder`);
   }
-  for (const p of ['/dashboard', '/projects', '/studio', '/account']) {
+  for (const p of ['/dashboard', '/projects', '/studio', '/design', '/account']) {
     const r = await v.go(p);
     assert.equal(r.status, 303, p);
     assert.equal(r.location, `/login?next=${encodeURIComponent(p)}`);
@@ -384,6 +384,7 @@ test('requests from other websites, guessing and overuse are stopped', async (t)
   assert.equal((await a.go('/api/projects', { method: 'POST', body: Buffer.from('{"name":"x"}'), headers: { 'Content-Type': 'text/plain' } })).status, 415);
   for (const next of ['https://evil.example', '//evil.example', '/\\evil.example', '/api/account', 'javascript:alert(1)']) assert.equal(safeNext(next), '/dashboard');
   assert.equal(safeNext('/studio?project=abc'), '/studio?project=abc');
+  assert.equal(safeNext('/design?project=abc'), '/design?project=abc');
 
   const built = [];
   for (let i = 0; i < 3; i++) built.push((await a.go('/api/3d/generate', { method: 'POST', body: { sceneData: {} } })).status);
@@ -422,7 +423,7 @@ test('it fails closed: no settings, a secret key, or Supabase being down', async
   const empty = await site(t, { env: { SUPABASE_URL: '', SUPABASE_PUBLISHABLE_KEY: '' } });
   const v = empty.browser();
   assert.equal((await v.go('/')).status, 200);
-  for (const p of ['/studio', '/dashboard', '/login', '/api/projects', '/api/3d/status']) assert.equal((await v.go(p)).status, 503, p);
+  for (const p of ['/studio', '/design', '/dashboard', '/login', '/api/projects', '/api/3d/status']) assert.equal((await v.go(p)).status, 503, p);
 
   const s = await site(t);
   const a = await s.person('asha');
@@ -444,8 +445,10 @@ test('the homepage lists every tool, shows no made-up house bill, and every page
   for (const f of FEATURES) assert.ok(home.includes(`<h3>${f.title}</h3>`), f.title);
   assert.equal(home.match(/Coming soon/g).length, FEATURES.filter((f) => f.status === 'soon').length);
   assert.doesNotMatch(home, /₹|lakh|house-[nsew]\d|\.jpg/, 'no estimate and no ready-drawn houses');
+  assert.doesNotMatch(home, /id="pricing"/, 'pricing has its own page');
+  assert.match((await browser().go('/pricing')).text, /<a href="\/pricing" aria-current="page">/);
   const a = await person('asha');
-  for (const p of ['/dashboard', '/projects', '/account', '/studio']) assert.match((await a.go(p)).text, /<a[^>]* href="\/"[^>]*>(?:<svg.*?<\/svg>)?(?:<span>)?Home</, p);
+  for (const p of ['/dashboard', '/projects', '/account', '/studio', '/design']) assert.match((await a.go(p)).text, /<a[^>]* href="\/"[^>]*>(?:<svg.*?<\/svg>)?(?:<span>)?Home</, p);
   for (const p of ['/login', '/register', '/forgot-password']) assert.match((await browser().go(p)).text, /href="\/">Back to home</, p);
   assert.doesNotMatch((await a.go('/dashboard')).text, /Future Feature/);
 });
@@ -467,7 +470,7 @@ test('page files go out compressed and are not sent twice', async (t) => {
 
 test('page scripts keep no login details and load nothing from other websites', () => {
   for (const dir of ['src/web', 'src/ui', 'pages']) {
-    for (const f of fs.readdirSync(path.join(ROOT, dir))) {
+    for (const f of fs.readdirSync(path.join(ROOT, dir), { recursive: true }).filter((n) => /\.\w+$/.test(n))) {
       const s = fs.readFileSync(path.join(ROOT, dir, f), 'utf8');
       assert.doesNotMatch(s, /localStorage|sessionStorage|document\.cookie|supabase\.co|sb_publishable|service_role|sb_secret/, `${dir}/${f}`);
       assert.doesNotMatch(s, /<script|(?:src|href)="https?:/i, `${dir}/${f}`);
