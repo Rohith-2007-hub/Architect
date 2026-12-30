@@ -1,5 +1,6 @@
 /** Checks on everything a browser sends. Each returns clean data or throws a 400 with a plain message. */
 
+import { cleanDesign } from '../../engine/custom/design.js';
 import { cleanTextInput } from '../securityGuard.js';
 
 export class InputError extends Error {
@@ -39,7 +40,7 @@ export function cleanName(v, { field = 'fullName', what = 'your name', max = 80 
 /** Only a page on this site may be opened after signing in. */
 export function safeNext(v, fallback = '/dashboard') {
   const s = String(v || '');
-  return /^\/(?:dashboard|projects|studio|account)(?:[?#][\w=&%.-]*)?$/.test(s) ? s : fallback;
+  return /^\/(?:dashboard|projects|studio|design|account)(?:[?#][\w=&%.-]*)?$/.test(s) ? s : fallback;
 }
 
 const small = (v) => (Number.isInteger(v) && v >= 0 && v <= 9 ? v : 0);
@@ -66,17 +67,26 @@ export function cleanPlan(plan) {
     if (!(n > 0 && n <= 1000)) throw bad();
     return n;
   };
-  const bhk = Number(input.bhk);
-  if (!Number.isInteger(bhk) || bhk < 1 || bhk > 20) throw bad();
+  const width = feet(input.plotWidth);
+  const length = feet(input.plotLength);
+  // A house drawn by hand may have no bedroom yet.
+  let own = {};
+  if (input.design !== undefined) {
+    const design = cleanDesign(input.design, width, length);
+    if (!design || result.candidates.length !== 1) throw bad();
+    own = { design };
+  }
+  const bhk = own.design && !input.bhk ? null : Number(input.bhk);
+  if (bhk !== null && (!Number.isInteger(bhk) || bhk < 1 || bhk > (own.design ? 80 : 20))) throw bad();
   return {
-    plan: { format: 1, input, result },
+    plan: { format: 1, input: { ...input, ...own }, result },
     summary: {
-      plot_width_ft: feet(input.plotWidth),
-      plot_length_ft: feet(input.plotLength),
+      plot_width_ft: width,
+      plot_length_ft: length,
       plot_unit: unit,
       facing_direction: pick(input.facing, ['north', 'east', 'south', 'west']),
       floors: pick(input.floors, ['G', 'G+1', 'G+2']),
-      bhk,
+      bhk: bhk && Math.min(bhk, 20),
     },
   };
 }

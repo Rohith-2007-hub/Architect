@@ -12,10 +12,10 @@ const UNIT_WORD = { ft: 'feet', m: 'metres', yd: 'yards' };
 const SIDE = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
 
 /** Value for a size box in the chosen unit, rounded inwards so the limits themselves stay valid. */
-export function toUnitInput(ft, unit) {
+export function toUnitInput(ft, unit, limits = PLOT_LIMITS) {
   if (unit === 'ft') return String(Math.round(ft * 2) / 2);
-  const max = Math.abs(ft - PLOT_LIMITS.maxWidth) < 0.01 || Math.abs(ft - PLOT_LIMITS.maxLength) < 0.01;
-  const min = Math.abs(ft - PLOT_LIMITS.minWidth) < 0.01 || Math.abs(ft - PLOT_LIMITS.minLength) < 0.01;
+  const max = Math.abs(ft - limits.maxWidth) < 0.01 || Math.abs(ft - limits.maxLength) < 0.01;
+  const min = Math.abs(ft - limits.minWidth) < 0.01 || Math.abs(ft - limits.minLength) < 0.01;
   const n = fromFeet(ft, unit) * 100;
   const r = max ? Math.floor(n + 1e-6) : min ? Math.ceil(n - 1e-6) : Math.round(n);
   return (r / 100).toFixed(2);
@@ -29,34 +29,34 @@ function node(tag, attrs = {}, text = null) {
 }
 
 /** Plot size in feet, or null while a box is empty or out of the supported range. */
-export function readPlotFeet({ plotWidth, plotLength, unit }) {
+export function readPlotFeet({ plotWidth, plotLength, unit }, limits = PLOT_LIMITS) {
   const w = toFeet(Number(plotWidth.value), unit.value);
   const l = toFeet(Number(plotLength.value), unit.value);
   const ok = (v, lo, hi) => Number.isFinite(v) && v >= lo - 0.01 && v <= hi + 0.01;
   return {
     w,
     l,
-    widthOk: ok(w, PLOT_LIMITS.minWidth, PLOT_LIMITS.maxWidth),
-    lengthOk: ok(l, PLOT_LIMITS.minLength, PLOT_LIMITS.maxLength),
+    widthOk: ok(w, limits.minWidth, limits.maxWidth),
+    lengthOk: ok(l, limits.minLength, limits.maxLength),
   };
 }
 
 /** Keeps the small plot picture, the land area and the size messages in step with the form. */
-export function initPlotBoard({ svg, els, areaOut }) {
+export function initPlotBoard({ svg, els, areaOut, limits = PLOT_LIMITS }) {
   svg.setAttribute('viewBox', `0 0 ${VIEW} ${VIEW}`);
 
   function render() {
-    const size = readPlotFeet(els);
+    const size = readPlotFeet(els, limits);
     const unit = els.unit.value;
     const valid = size.widthOk && size.lengthOk;
     const side = document.querySelector('input[name="facing"]:checked')?.value || 'east';
 
     for (const [input, hint, ok, name, lo, hi] of [
-      [els.plotWidth, els.widthHint, size.widthOk, 'Road side', PLOT_LIMITS.minWidth, PLOT_LIMITS.maxWidth],
-      [els.plotLength, els.lengthHint, size.lengthOk, 'Front to back', PLOT_LIMITS.minLength, PLOT_LIMITS.maxLength],
+      [els.plotWidth, els.widthHint, size.widthOk, 'Road side', limits.minWidth, limits.maxWidth],
+      [els.plotLength, els.lengthHint, size.lengthOk, 'Front to back', limits.minLength, limits.maxLength],
     ]) {
       input.setAttribute('aria-invalid', String(!ok));
-      const text = `${name} must be ${toUnitInput(lo, unit)} to ${toUnitInput(hi, unit)} ${UNIT_WORD[unit]}.`;
+      const text = `${name} must be ${toUnitInput(lo, unit, limits)} to ${toUnitInput(hi, unit, limits)} ${UNIT_WORD[unit]}.`;
       if (hint.textContent !== text) hint.textContent = text;
       hint.hidden = ok;
     }

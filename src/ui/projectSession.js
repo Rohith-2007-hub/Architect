@@ -12,7 +12,8 @@ import { svgMarkupToCanvas } from './exportUtils.js';
 const RETRY_SEC = [5, 15, 45];
 
 export function initProjectSession({ getView, restore }) {
-  const on = location.pathname === '/studio';
+  const here = location.pathname;
+  const on = here === '/studio' || here === '/design';
   const els = {
     bar: document.getElementById('projectBar'),
     name: document.getElementById('projectName'),
@@ -37,7 +38,7 @@ export function initProjectSession({ getView, restore }) {
   }
 
   const autoName = (i) =>
-    `${i.plotWidth}×${i.plotLength} ${i.unit === 'ft' ? '' : `${i.unit} `}${i.facing[0].toUpperCase()}${i.facing.slice(1)} ${i.bhk} BHK`;
+    `${i.plotWidth}×${i.plotLength} ${i.unit === 'ft' ? '' : `${i.unit} `}${i.facing[0].toUpperCase()}${i.facing.slice(1)}${i.bhk ? ` ${i.bhk} BHK` : ''}${i.design ? ', my design' : ''}`;
 
   function setName(next) {
     name = next;
@@ -64,7 +65,7 @@ export function initProjectSession({ getView, restore }) {
         id = r.project.id;
         if (name === typed) setName(r.project.name);
         else await api(`/api/projects/${id}`, { method: 'PATCH', body: { name } }); // renamed while it was being made
-        history.replaceState(null, '', `/studio?project=${id}`);
+        history.replaceState(null, '', `${here}?project=${id}`);
         els.versions.hidden = false;
       }
       const view = getView();
@@ -173,7 +174,8 @@ export function initProjectSession({ getView, restore }) {
     });
   }
 
-  function planDrawn({ input, result }) {
+  /** `later`: wait this many milliseconds for more changes before saving. */
+  function planDrawn({ input, result }, later = 0) {
     if (!on) return;
     if (!result?.feasible) {
       tell(id ? 'ok' : '', id ? 'Your last plan that fits is saved' : '');
@@ -182,7 +184,11 @@ export function initProjectSession({ getView, restore }) {
     pending = { input, result };
     lastDrawn = pending;
     failures = 0;
-    save();
+    if (later) {
+      if (!working) tell('', 'Not saved yet');
+      clearTimeout(timer);
+      timer = setTimeout(save, later);
+    } else save();
   }
 
   if (on) {
@@ -230,6 +236,12 @@ export function initProjectSession({ getView, restore }) {
       if (!on || !id) return null;
       try {
         const plan = await open();
+        // Houses drawn by hand open in their own workspace, and generated plans in the studio.
+        const home = plan?.input.design ? '/design' : '/studio';
+        if (plan && home !== here) {
+          location.replace(`${home}?project=${id}`);
+          return new Promise(() => {});
+        }
         version = plan?.version || 0;
         if (plan) lastDrawn = { input: plan.input, result: plan.result };
         tell(plan ? 'ok' : '', plan ? 'Saved' : 'Saves by itself once you draw');
@@ -246,6 +258,7 @@ export function initProjectSession({ getView, restore }) {
       }
     },
     planDrawn,
+    save,
     viewChanged() {
       if (!on || (!version && !working)) return; // nothing saved yet, nor being saved
       viewDirty = true;
