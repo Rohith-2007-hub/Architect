@@ -237,6 +237,7 @@ function normalizeOpening(op, roomType, wallRectFt, wallOrient, originX, originZ
     isStairAccess: Boolean(op.isStairAccess),
     isMainUpperEntry: Boolean(op.isMainUpperEntry),
     isTerraceDoor: Boolean(op.isTerraceDoor),
+    ...(op.isPorchGap ? { hasSteps: true } : {}),
     roomA: op.roomA || null,
     roomB: op.roomB || null,
     roomId: op.roomId || op.roomA || null,
@@ -558,7 +559,7 @@ function extractNormalizedWalls(floorPlan, roomsById, originX, originZ, clearHei
         : op);
 
     // Skip short parapet wall stubs surrounded inside contiguous Open Terrace bays (e.g. L-junctions into Front Open Terrace)
-    if (isParapet && normOps.length === 0 && isInteriorTerraceStub(wallRectFt, w.side)) {
+    if (isParapet && !floorPlan.shell && normOps.length === 0 && isInteriorTerraceStub(wallRectFt, w.side)) {
       continue;
     }
 
@@ -621,7 +622,7 @@ function extractNormalizedWalls(floorPlan, roomsById, originX, originZ, clearHei
     const sameMerge = Boolean(a?.mergeGroup && b?.mergeGroup && a.mergeGroup === b.mergeGroup);
     const bothTerrace = a?.type === 'open_terrace' && b?.type === 'open_terrace';
     const openSeam = isOpenPlanSeam(a?.type, b?.type);
-    if (sameMerge || bothTerrace || openSeam) continue;
+    if (sameMerge || bothTerrace || (openSeam && !w.keep)) continue;
 
     const wallRectFt = wallSegmentToRectFt(w);
     const matched = matchingOpeningsForWall(w);
@@ -649,6 +650,19 @@ function extractNormalizedWalls(floorPlan, roomsById, originX, originZ, clearHei
       openings: normOps,
       isHiddenSeam: false,
     });
+  }
+
+  // A plan drawn by hand already says exactly what fills the joints between its walls.
+  if (floorPlan.shell) {
+    floorPlan.shell.inner.forEach((r, i) => {
+      const near = (floorPlan.rooms || []).filter((o) => o.x < r.x + r.w + 0.5 && o.x + o.w > r.x - 0.5 && o.y < r.y + r.h + 0.5 && o.y + o.h > r.y - 0.5);
+      walls.push({
+        id: `int_joint_${i + 1}`, kind: 'internal', isParapet: false, orientation: r.w >= r.h ? 'h' : 'v', side: null, sideA: null, sideB: null,
+        roomA: near[0]?.id || null, roomB: near[1]?.id || null, roomIds: near.map((o) => o.id), thicknessFt: Math.min(r.w, r.h),
+        heightFt: clearHeightFt, heightM: round(ftToM(clearHeightFt), 4), bounds: rectFtTo3D(r, originX, originZ), openings: [], isHiddenSeam: false,
+      });
+    });
+    return walls;
   }
 
   // 3. Seal collinear 4.5" (0.375 ft) junction slots along external & terrace_boundary walls
@@ -1225,7 +1239,7 @@ export function adaptFloorPlanTo3D(candidate) {
       const rFt = { x: w.bounds.xFt, y: w.bounds.zFt, w: w.bounds.wFt, h: w.bounds.dFt };
       return isSurroundedParapetStub(rFt);
     };
-    for (let wi = walls.length - 1; wi >= 0; wi--) {
+    for (let wi = walls.length - 1; wi >= 0 && !fp.shell; wi--) {
       if (isInteriorParapetTile(walls[wi])) walls.splice(wi, 1);
     }
     // Re-filter corner pillars after interior terrace stub removal so no orphan post remains
@@ -1236,8 +1250,9 @@ export function adaptFloorPlanTo3D(candidate) {
     }));
     // Where an L-shaped plan steps out, a corner pillar can land inside a window: drop those.
     const openingsFt = [...(fp.windows || []), ...(fp.connectivity?.doors || []).filter((d) => !d.isTerraceSeam)];
-    const cleanedPillars = buildCornerPillarsFt(innerForFloor, wingInnerForFloor, extT, fp.rooms, filteredWallsFt)
-      .filter((p) => !openingsFt.some((o) =>
+    const cleanedPillars = fp.shell
+      ? [...fp.shell.posts.map((p) => ({ ...p, isParapet: false })), ...fp.shell.guardPosts.map((p) => ({ ...p, isParapet: true }))]
+      : buildCornerPillarsFt(innerForFloor, wingInnerForFloor, extT, fp.rooms, filteredWallsFt).filter((p) => !openingsFt.some((o) =>
         Math.min(p.x + p.w, o.xEnd) - Math.max(p.x, o.x) > 0.05
         && Math.min(p.y + p.h, o.yEnd) - Math.max(p.y, o.y) > 0.05));
     const cornerPillars = cleanedPillars
@@ -1441,7 +1456,7 @@ export function adaptFloorPlanTo3D(candidate) {
     ? {
         type: candidate.parking.type,
         label: candidate.parking.label,
-        bayBounds: rectFtTo3D(candidate.parking.bayRect, originX, originZ),
+        bayBounds: candidate.parking.bayRect ? rectFtTo3D(candidate.parking.bayRect, originX, originZ) : null,
         pedestrianPath: candidate.parking.pedestrianPath ? rectFtTo3D(candidate.parking.pedestrianPath, originX, originZ) : null,
         gateBounds: candidate.parking.gateRect ? rectFtTo3D(candidate.parking.gateRect, originX, originZ) : null,
         pedGateBounds: candidate.parking.pedGateRect ? rectFtTo3D(candidate.parking.pedGateRect, originX, originZ) : null,
@@ -1533,6 +1548,11 @@ export function adaptFloorPlanTo3D(candidate) {
     }
   }
 
+  if (externalStair && candidate.externalStair.isHandPlaced) {
+    const gate = candidate.externalStair.roofGateRect;
+    externalStair.roofGate = gate ? { id: 'roof_stair_gate', roomId: null, bounds: rectFtTo3D(gate, originX, originZ) } : null;
+  }
+
   const topFloor = floors[floors.length - 1];
   if (floors.length > 1 && frontCeilingSlab && topFloor) {
     const frontRects = frontCeilingSlab.upperOuterBoundsList?.length ? frontCeilingSlab.upperOuterBoundsList : frontCeilingSlab.outerBoundsList;
@@ -1543,6 +1563,9 @@ export function adaptFloorPlanTo3D(candidate) {
     } : null);
     if (bridge) topFloor.roofBridges = [bridge];
   }
+  // A sit-out on the ground of a one-floor house is covered by the roof.
+  const porch = floors.length === 1 && candidate.floors[0].shell?.porch;
+  if (porch) topFloor.roofBridges = porch.map((r) => rectFtTo3D(r, originX, originZ));
 
   return {
     version: '1.0',
@@ -1583,6 +1606,7 @@ export function adaptFloorPlanTo3D(candidate) {
       upperOuterBounds: geom.upperFloorMeta?.upperOuterRect ? rectFtTo3D(geom.upperFloorMeta.upperOuterRect, originX, originZ) : null,
       upperInnerBounds: geom.upperFloorMeta?.upperInnerRect ? rectFtTo3D(geom.upperFloorMeta.upperInnerRect, originX, originZ) : null,
       frontWingOuterBounds: geom.frontWingRect ? rectFtTo3D(geom.frontWingRect, originX, originZ) : null,
+      ...(geom.footprint ? { footprintBounds: geom.footprint.map((r) => rectFtTo3D(r, originX, originZ)) } : {}),
       frontWingInnerBounds: geom.frontWingInnerRect ? rectFtTo3D(geom.frontWingInnerRect, originX, originZ) : null,
       upperWingInnerBounds: geom.upperFloorMeta?.upperWingInnerRect ? rectFtTo3D(geom.upperFloorMeta.upperWingInnerRect, originX, originZ) : null,
       zeroLotSide: geom.upperFloorMeta?.zeroLotSide || null,
@@ -1601,6 +1625,8 @@ export function adaptFloorPlanTo3D(candidate) {
     parking,
     rearCornerBath,
     floorCount: candidate.floors.length,
+    // A customer's drawing may not show its stairs; the house is still built.
+    ...(candidate.isDrawn && candidate.floors.length > 1 && !externalStair ? { isWithoutStairs: true } : {}),
     floors,
     allRooms: allLogicalRooms,
     roomsById,

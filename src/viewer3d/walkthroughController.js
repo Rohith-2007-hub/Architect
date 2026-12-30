@@ -451,7 +451,7 @@ export class WalkthroughController {
     if (Math.abs(roofElevM - curFootY) <= 0.9) {
       const env = this.sceneData.envelope;
       const roofRects = (nFloors === 1
-        ? [env.outerBounds, env.frontWingOuterBounds, ...(env.frontCeilingSlab?.outerBoundsList || [])]
+        ? [...(env.footprintBounds || [env.outerBounds]), env.frontWingOuterBounds, ...(env.frontCeilingSlab?.outerBoundsList || [])]
         : [...(this.sceneData.floors[nFloors - 1].enclosedSlabs || []), ...(this.sceneData.floors[nFloors - 1].roofBridges || []), ...this._upperFrontSlabs()]
       ).filter(Boolean);
       for (const rb of roofRects) {
@@ -463,7 +463,7 @@ export class WalkthroughController {
 
     const ob = this.sceneData.envelope.outerBounds;
     const wb = this.sceneData.envelope.frontWingOuterBounds;
-    const onMain = x >= ob.minXM - 0.4 && x <= ob.maxXM + 0.4 && z >= ob.minZM - 0.4 && z <= ob.maxZM + 0.4;
+    const onMain = (this.sceneData.envelope.footprintBounds || [ob]).some((b) => x >= b.minXM - 0.4 && x <= b.maxXM + 0.4 && z >= b.minZM - 0.4 && z <= b.maxZM + 0.4);
     const onWing = wb && x >= wb.minXM - 0.4 && x <= wb.maxXM + 0.4 && z >= wb.minZM - 0.4 && z <= wb.maxZM + 0.4;
     return (onMain || onWing) ? this.sceneData.envelope.plinthHeightM : 0.04;
   }

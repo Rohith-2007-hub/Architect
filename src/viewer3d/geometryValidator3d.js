@@ -191,7 +191,9 @@ export function validate3DSceneData(sceneData, sourceCandidate = null) {
   }
 
   // External staircase check
-  if (sceneData.floorCount > 1 && !sceneData.externalStair) {
+  if (sceneData.isWithoutStairs) {
+    warnings.push('The drawing shows no stairs between the floors.');
+  } else if (sceneData.floorCount > 1 && !sceneData.externalStair) {
     errors.push('Multi-floor house is missing staircase geometry connecting floors.');
   }
   if (sceneData.externalStair) {

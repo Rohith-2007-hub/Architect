@@ -130,7 +130,7 @@ export function validateSceneInputForBlender(sceneData) {
   }
   if (roomCount === 0) errors.push('Scene contains zero rooms.');
   if (roomCount > 120) errors.push('Scene exceeds maximum supported room count.');
-  if (Array.isArray(sceneData.floors) && sceneData.floors.length > 1 && !sceneData.externalStair?.flights?.length) {
+  if (Array.isArray(sceneData.floors) && sceneData.floors.length > 1 && sceneData.isWithoutStairs !== true && !sceneData.externalStair?.flights?.length) {
     errors.push('Multi-floor house requires external staircase flight geometry.');
   }
 
