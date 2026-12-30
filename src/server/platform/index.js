@@ -15,6 +15,7 @@ import { createModelTracker } from './modelTracker.js';
 import { createPages, PAGES } from './pages.js';
 import { PAGE_HEADERS, sendJson, redirect } from './http.js';
 import { isUuid, safeNext } from './validate.js';
+import { createPlanReader } from '../planReader/index.js';
 
 const MIN = 60000;
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -59,7 +60,7 @@ function compile(routes) {
   });
 }
 
-export function createPlatform({ rootDir, env = process.env, jobs, fetchImpl }) {
+export function createPlatform({ rootDir, env = process.env, jobs, fetchImpl, readerFetch }) {
   const config = getPlatformConfig(env);
   const origin = new URL(config.siteUrl).origin;
   const api = createSupabaseApi({ url: config.url, key: config.key, fetchImpl });
@@ -71,8 +72,10 @@ export function createPlatform({ rootDir, env = process.env, jobs, fetchImpl }) 
   const projects = createProjectRoutes({ api, limits, models });
   models.useFiles(projects);
 
+  const reader = createPlanReader({ env, limits, fetchImpl: readerFetch });
+
   const openRoutes = compile(auth.routes);
-  const memberRoutes = compile({ ...createAccountRoutes({ api, sessions, limits }), ...projects.routes });
+  const memberRoutes = compile({ ...createAccountRoutes({ api, sessions, limits }), ...projects.routes, ...reader.routes });
 
   const ipOf = (req) =>
     (config.trustProxy && String(req.headers['x-forwarded-for'] || '').split(',').pop().trim()) || req.socket?.remoteAddress || 'unknown';
@@ -246,5 +249,5 @@ export function createPlatform({ rootDir, env = process.env, jobs, fetchImpl }) 
     }
   }
 
-  return { config, handle, submitModel, prune: limits.prune };
+  return { config, handle, submitModel, prune: () => { limits.prune(); reader.prune(); } };
 }
