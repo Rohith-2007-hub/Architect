@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { createAppServer } from '../server.js';
 import { generateFloorPlans } from '../src/engine/floorPlanEngine.js';
 import { FEATURES } from '../src/web/features.js';
+import { READY_PLANS } from '../src/web/readyPlans.js';
 import { getPlatformConfig } from '../src/server/platform/config.js';
 import { safeNext } from '../src/server/platform/validate.js';
 import { startFakeSupabase } from './support/fakeSupabase.js';
@@ -439,18 +440,49 @@ test('it fails closed: no settings, a secret key, or Supabase being down', async
   assert.equal(a.jar.size, 0, 'logging out works during an outage too');
 });
 
-test('the homepage lists every tool, shows no made-up house bill, and every page leads back to it', async (t) => {
+test('every way to start is a button on the homepage and in the menu of every page', async (t) => {
   const { browser, person } = await site(t);
   const home = (await browser().go('/')).text;
-  for (const f of FEATURES) assert.ok(home.includes(`<h3>${f.title}</h3>`), f.title);
-  assert.equal(home.match(/Coming soon/g).length, FEATURES.filter((f) => f.status === 'soon').length);
-  assert.doesNotMatch(home, /₹|lakh|house-[nsew]\d|\.jpg/, 'no estimate and no ready-drawn houses');
+  const inMenu = (html, f) => html.includes(`<a href="${f.route}">${f.title}</a>`) || html.includes(`<a href="${f.route}" aria-current="page">${f.title}</a>`);
+  for (const f of FEATURES) {
+    assert.ok(home.includes(`<h3>${f.title}</h3>`) && home.includes(`<span class="key-go">${f.action}</span>`), f.title);
+    assert.ok(inMenu(home, f), f.title);
+  }
+  assert.doesNotMatch(home, /Coming soon|Future Feature|₹|lakh|\.jpg/, 'no empty promises and no made-up bill');
   assert.doesNotMatch(home, /id="pricing"/, 'pricing has its own page');
   assert.match((await browser().go('/pricing')).text, /<a href="\/pricing" aria-current="page">/);
   const a = await person('asha');
-  for (const p of ['/dashboard', '/projects', '/account', '/studio', '/design']) assert.match((await a.go(p)).text, /<a[^>]* href="\/"[^>]*>(?:<svg.*?<\/svg>)?(?:<span>)?Home</, p);
+  // Exactly one menu item is marked, and it is the page you are on.
+  for (const p of ['/dashboard', '/projects', '/account', '/studio', '/design', '/design?upload=1', '/plans', '/pricing', '/']) {
+    const html = (await a.go(p)).text;
+    for (const f of FEATURES) assert.ok(inMenu(html, f), `${p} ${f.title}`);
+    assert.match(html, /<a href="\/"[^>]*>Home</, p);
+    if (p === '/pricing') continue; // not in the menu of members
+    assert.deepEqual([...html.matchAll(/href="([^"]*)" aria-current="page"/g)].map((m) => m[1]), [p], p);
+  }
   for (const p of ['/login', '/register', '/forgot-password']) assert.match((await browser().go(p)).text, /href="\/">Back to home</, p);
   assert.doesNotMatch((await a.go('/dashboard')).text, /Future Feature/);
+});
+
+test('ready plans and shared plans open without an account, and a ready plan opens in the studio after login', async (t) => {
+  const { browser, person } = await site(t);
+  const v = browser();
+  const plans = await v.go('/plans');
+  assert.equal(plans.status, 200);
+  assert.equal(READY_PLANS.length, 9);
+  for (const p of READY_PLANS) {
+    assert.ok(plans.text.includes(`/studio?ready=${p.id}`), p.id);
+    const picture = await v.go(`/assets/site/plans/${p.id}.svg`);
+    assert.equal(picture.status, 200, p.id);
+    assert.match(picture.headers.get('content-type'), /svg/);
+  }
+  const view = await v.go('/view');
+  assert.equal(view.status, 200);
+  assert.match(view.text, /noindex/, 'shared plans stay out of search engines');
+  const ask = await v.go('/studio?ready=30x50-east');
+  assert.ok([302, 303].includes(ask.status), `${ask.status}`);
+  assert.equal(new URL(ask.headers.get('location'), 'http://x').searchParams.get('next'), '/studio?ready=30x50-east');
+  assert.equal((await (await person('asha')).go('/studio?ready=30x50-east')).status, 200);
 });
 
 test('page files go out compressed and are not sent twice', async (t) => {
