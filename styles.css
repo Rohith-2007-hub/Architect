@@ -68,8 +68,8 @@ h2 {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 66px;
-  padding: 10px 20px;
+  min-height: 54px;
+  padding: 7px 20px;
   background: none;
 }
 
@@ -159,7 +159,7 @@ h2 {
   flex: none;
 }
 
-.floor-tabs button {
+.segments.floor-tabs button {
   flex: none;
 }
 
@@ -404,14 +404,14 @@ h2 {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 8px 16px;
-  padding: 10px 16px 0;
+  gap: 8px 10px;
+  padding: 10px 14px 0;
   flex-wrap: wrap;
 }
 
 .option-tabs {
   display: flex;
-  gap: 4px;
+  gap: 2px;
   align-self: flex-end;
 }
 
@@ -420,7 +420,7 @@ h2 {
   align-items: baseline;
   gap: 7px;
   min-height: 42px;
-  padding: 8px 14px;
+  padding: 8px 11px;
   border: 1px solid transparent;
   border-bottom: 0;
   border-radius: 16px 16px 0 0;
@@ -1322,13 +1322,6 @@ h2 {
   gap: 10px;
   flex: 1;
   min-width: 0;
-  margin-left: 8px;
-}
-
-.project-bar a {
-  color: var(--blue);
-  font-weight: 700;
-  white-space: nowrap;
 }
 
 .project-bar input {
@@ -1428,15 +1421,6 @@ h2 {
   letter-spacing: -0.03em;
 }
 
-.home-link {
-  color: var(--ink);
-  text-decoration: none;
-}
-
-.home-link:hover {
-  color: var(--blue);
-}
-
 /* The rest of the page settles in around the sheet; a new drawing is unrolled onto it. */
 .plot-panel,
 .inspector,
@@ -1460,19 +1444,6 @@ h2 {
 }
 
 @media (max-width: 800px) {
-  .home-link {
-    min-width: 42px;
-    padding: 0;
-  }
-
-  .home-link span {
-    display: none;
-  }
-
-  .app-header .brand h1 {
-    display: none;
-  }
-
   .in-account .app-header {
     padding-bottom: 8px;
   }

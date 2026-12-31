@@ -11,11 +11,12 @@ import { buildCustomPlan, roomNames, windowSpot } from '../../engine/custom/plan
 import { FLOOR_KEYS, FLOOR_NAMES, ROOM_KINDS, isBedroom, isHouse, suggestedSetbacks } from '../../engine/custom/roomKinds.js';
 import { boxOf, isGoodOutline, outlineArea, r3 } from '../../engine/custom/shapes.js';
 import { tidyDesign } from '../../engine/custom/tidy.js';
-import { ROOM_FILLS, renderFloorPlanSvg } from '../../renderer/svgPlanRenderer.js';
+import { ROOM_FILLS } from '../../renderer/svgPlanRenderer.js';
 import { ask, esc, toast } from '../../web/kit.js';
-import { downloadFloorImagePng, downloadMultiFloorPdf } from '../exportUtils.js';
+import { downloadBuilderPdf } from '../builderPdf.js';
 import { initPlotBoard, readPlotFeet, toUnitInput } from '../plotBoard.js';
 import { initProjectSession } from '../projectSession.js';
+import { aboutPlan, sharePlan } from '../sharePlan.js';
 import { initBoard } from './board.js';
 
 /** Hand-drawn houses can stand on smaller and larger plots than the automatic planner knows. */
@@ -116,7 +117,7 @@ function refresh({ quiet = false } = {}) {
   $('btnUndo').disabled = !past.length;
   $('btnRedo').disabled = !future.length;
   const empty = !st.design.rooms.length;
-  for (const id of ['btnTidy', 'btnView3d', 'btnDownload']) $(id).disabled = empty;
+  for (const id of ['btnTidy', 'btnView3d', 'btnDownload', 'btnShare']) $(id).disabled = empty;
   warn(quiet);
 }
 
@@ -655,15 +656,16 @@ $('btnDownload').addEventListener('click', async () => {
   $('btnDownload').disabled = true;
   text.textContent = 'Preparing…';
   try {
-    const svgs = candidate.floors.map((_, i) => renderFloorPlanSvg(candidate, i, { unit: st.unit, showFurniture: st.layers.furniture, showVastuGrid: st.layers.vastu }));
-    const name = `my-house-plan-${st.plot.plotWidth}x${st.plot.plotLength}`;
-    if (svgs.length === 1) await downloadFloorImagePng(svgs[0], `${name}.png`);
-    else await downloadMultiFloorPdf({ candidate, unit: st.unit, svgs, filename: `${name}.pdf` });
+    await downloadBuilderPdf({ candidate, unit: st.unit, layers: { showFurniture: st.layers.furniture, showVastuGrid: st.layers.vastu }, filename: `my-house-plan-${st.plot.plotWidth}x${st.plot.plotLength}.pdf` });
   } catch {
     say('The download did not work. Please try again.', { bad: true });
   }
   $('btnDownload').disabled = false;
-  text.textContent = 'Download';
+  text.textContent = 'Download PDF';
+});
+$('btnShare').addEventListener('click', () => {
+  const { input } = savedPlan();
+  sharePlan({ about: aboutPlan(input, { plotWidthFt: st.plot.plotWidth, plotLengthFt: st.plot.plotLength, unit: st.unit }), getPlan: () => ({ input, option: 0 }) });
 });
 document.addEventListener('visibilitychange', () => document.hidden && project.save());
 

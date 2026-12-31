@@ -1,13 +1,7 @@
 /**
- * Zero-dependency, offline floor-plan exporters:
- *   - downloadFloorImagePng(): crisp high-resolution PNG download for single-floor plans
- *   - downloadMultiFloorPdf(): genuine multi-page A4 PDF 1.4 binary download (no popup blockers!)
- *
- * Uses exact byte offsets for PDF xref tables so every PDF reader (Chrome, Edge, Acrobat, Preview)
- * opens and prints the downloaded .pdf cleanly.
+ * Files made in the browser, without any library: pictures of plans (PNG, JPEG) and PDF pages.
+ * The PDF writer keeps exact byte offsets, so that every PDF reader opens the file cleanly.
  */
-
-import { formatDims } from '../engine/config/units.js';
 
 function ensureSvgDimensions(svgMarkup) {
   const parser = new DOMParser();
@@ -73,7 +67,7 @@ export async function svgMarkupToCanvas(svgMarkup, maxSidePx = 1800) {
   }
 }
 
-function triggerBlobDownload(blob, filename) {
+export function triggerBlobDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -109,15 +103,23 @@ function dataUrlToBytes(dataUrl) {
   return bytes;
 }
 
-function pdfEscapeText(str) {
-  // Strip non-ASCII chars for built-in Helvetica standard encoding
-  const ascii = String(str ?? '')
-    .replace(/×/g, 'x')
-    .replace(/[—–]/g, '-')
-    .replace(/·/g, '|')
-    .replace(/[^\x20-\x7E]/g, '');
-  return ascii.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+export async function svgToJpeg(svg) {
+  const canvas = await svgMarkupToCanvas(svg, 2200);
+  return { bytes: dataUrlToBytes(canvas.toDataURL('image/jpeg', 0.92)), w: canvas.width, h: canvas.height };
 }
+
+/** Text for the PDF's built-in letters, which know only plain English ones. */
+const plain = (str) => String(str ?? '').replace(/×/g, 'x').replace(/[—–‑−]/g, '-').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/₹\s*/g, 'Rs ').replace(/²/g, '2').replace(/·/g, '|').replace(/[^\x20-\x7E]/g, '');
+export const pdfText = (str) => plain(str).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+
+/** How wide each letter of Helvetica is, from the space to "~", in thousandths of its size. */
+const WIDTHS = [
+  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
+  1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
+  333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+];
+export const textWidth = (str, size, bold = false) =>
+  ([...plain(str)].reduce((sum, c) => sum + WIDTHS[c.charCodeAt(0) - 32] * (bold && /[A-Za-z]/.test(c) ? 1.06 : 1), 0) * size) / 1000;
 
 function concatChunks(chunks) {
   let total = 0;
@@ -131,168 +133,67 @@ function concatChunks(chunks) {
   return out;
 }
 
+export const A4 = Object.freeze({ w: 595.28, h: 841.89 });
+
 /**
- * Pure binary PDF 1.4 builder embedding one high-resolution JPEG per A4 portrait page.
- *
- * Each page entry: { title, subtitle, footer, jpegBytes, imgW, imgH }
+ * A PDF of A4 pages. Each page has { title, subtitle } and either { image: { bytes, w, h } }, one JPEG
+ * fitted to the page, or { body }, drawing commands for a page of text.
  */
-export function buildMultiPagePdfBytes(pages) {
+export function buildPdf(pages, footer = '') {
   const enc = new TextEncoder();
-  const strBytes = (s) => enc.encode(s);
-
-  // A4 portrait dimensions in PDF points (72 pt/in)
-  const PAGE_W = 595.28;
-  const PAGE_H = 841.89;
-  const MARGIN_X = 32;
-  const HEADER_TOP = 34;
-  const HEADER_BOTTOM = 74;
-  const FOOTER_H = 30;
-
-  // Object numbering:
-  //   1: Catalog
-  //   2: Pages
-  //   3: Font (Helvetica)
-  //   4: Font (Helvetica-Bold)
-  //   For each page i (0..n-1):
-  //     pageObj     = 5 + i * 3
-  //     contentObj  = 5 + i * 3 + 1
-  //     imageObj    = 5 + i * 3 + 2
+  const LEFT = 40;
+  const TOP = 78;
+  const FOOT = 34;
   const objects = [];
-  const addObj = (id, bodyChunks) => {
-    objects.push({ id, bodyChunks });
-  };
+  const add = (...body) => objects.push(body.map((b) => (typeof b === 'string' ? enc.encode(b) : b)));
+  const stream = (dict, bytes) => add(`<< ${dict} /Length ${bytes.length} >>\nstream\n`, bytes, '\nendstream');
 
-  const pageIds = pages.map((_, i) => 5 + i * 3);
-
-  addObj(1, [strBytes('<< /Type /Catalog /Pages 2 0 R >>')]);
-  addObj(2, [strBytes(`<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pages.length} >>`)]);
-  addObj(3, [strBytes('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')]);
-  addObj(4, [strBytes('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>')]);
+  // 1 catalogue, 2 list of pages, 3 and 4 letters, then for each page itself, its drawing and its picture
+  let id = 5;
+  const ids = pages.map((p) => {
+    const mine = id;
+    id += p.image ? 3 : 2;
+    return mine;
+  });
+  add('<< /Type /Catalog /Pages 2 0 R >>');
+  add(`<< /Type /Pages /Kids [${ids.map((i) => `${i} 0 R`).join(' ')}] /Count ${pages.length} >>`);
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>');
 
   pages.forEach((p, i) => {
-    const pageId = 5 + i * 3;
-    const contentId = pageId + 1;
-    const imgId = pageId + 2;
-    const imgName = `Im${i + 1}`;
-
-    // Compute best-fit placement rectangle inside A4 safe area
-    const availW = PAGE_W - MARGIN_X * 2;
-    const availH = PAGE_H - HEADER_BOTTOM - FOOTER_H - 12;
-    const ratio = p.imgW / p.imgH;
-    let drawW = availW;
-    let drawH = drawW / ratio;
-    if (drawH > availH) {
-      drawH = availH;
-      drawW = drawH * ratio;
-    }
-    const drawX = (PAGE_W - drawW) / 2;
-    const drawY = FOOTER_H + (availH - drawH) / 2 + 4;
-
-    const titleY = PAGE_H - HEADER_TOP;
-    const subY = PAGE_H - HEADER_TOP - 16;
-    const ruleY = PAGE_H - HEADER_BOTTOM + 12;
-    const footerText = `${p.footer}  |  Page ${i + 1} of ${pages.length}`;
-
-    const contentStream = [
-      // Header bar rule
-      `0.12 0.23 0.54 rg`,
-      `BT /F2 14 Tf ${MARGIN_X} ${titleY.toFixed(2)} Td (${pdfEscapeText(p.title)}) Tj ET`,
-      `0.35 0.42 0.52 rg`,
-      `BT /F1 8.5 Tf ${MARGIN_X} ${subY.toFixed(2)} Td (${pdfEscapeText(p.subtitle)}) Tj ET`,
-      `0.82 0.86 0.90 RG 0.8 w ${MARGIN_X} ${ruleY.toFixed(2)} m ${(PAGE_W - MARGIN_X).toFixed(2)} ${ruleY.toFixed(2)} l S`,
-      // Embedded high-res floor plan image
-      `q`,
-      `${drawW.toFixed(2)} 0 0 ${drawH.toFixed(2)} ${drawX.toFixed(2)} ${drawY.toFixed(2)} cm`,
-      `/${imgName} Do`,
-      `Q`,
-      // Subtle footer rule + note
-      `0.85 0.88 0.92 RG 0.6 w ${MARGIN_X} ${(FOOTER_H - 4).toFixed(2)} m ${(PAGE_W - MARGIN_X).toFixed(2)} ${(FOOTER_H - 4).toFixed(2)} l S`,
-      `0.45 0.50 0.58 rg`,
-      `BT /F1 7.5 Tf ${MARGIN_X} 14 Td (${pdfEscapeText(footerText)}) Tj ET`,
-    ].join('\n');
-    const contentBytes = strBytes(contentStream);
-
-    addObj(pageId, [
-      strBytes(
-        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W.toFixed(2)} ${PAGE_H.toFixed(2)}] ` +
-        `/Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << /${imgName} ${imgId} 0 R >> >> ` +
-        `/Contents ${contentId} 0 R >>`
-      ),
-    ]);
-
-    addObj(contentId, [
-      strBytes(`<< /Length ${contentBytes.length} >>\nstream\n`),
-      contentBytes,
-      strBytes('\nendstream'),
-    ]);
-
-    addObj(imgId, [
-      strBytes(
-        `<< /Type /XObject /Subtype /Image /Width ${p.imgW} /Height ${p.imgH} ` +
-        `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpegBytes.length} >>\nstream\n`
-      ),
-      p.jpegBytes,
-      strBytes('\nendstream'),
-    ]);
+    const count = `Page ${i + 1} of ${pages.length}`;
+    const right = A4.w - LEFT;
+    const ops = [
+      `0.18 0.16 0.15 rg BT /F2 17 Tf ${LEFT} ${A4.h - 46} Td (${pdfText(p.title)}) Tj ET`,
+      `0.39 0.36 0.34 rg BT /F1 9 Tf ${LEFT} ${A4.h - 62} Td (${pdfText(p.subtitle)}) Tj ET`,
+      `0.48 0.36 0.27 RG 1.4 w ${LEFT} ${A4.h - 72} m ${right} ${A4.h - 72} l S`,
+      `0.39 0.36 0.34 rg BT /F1 7.5 Tf ${LEFT} 20 Td (${pdfText(footer)}) Tj ET`,
+      `BT /F1 7.5 Tf ${(right - textWidth(count, 7.5)).toFixed(2)} 20 Td (${count}) Tj ET`,
+    ];
+    if (p.image) {
+      const scale = Math.min((A4.w - 48) / p.image.w, (A4.h - TOP - FOOT) / p.image.h);
+      const [w, h] = [p.image.w * scale, p.image.h * scale];
+      ops.push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${((A4.w - w) / 2).toFixed(2)} ${(FOOT + (A4.h - TOP - FOOT - h) / 2).toFixed(2)} cm /Im Do Q`);
+    } else ops.push(p.body);
+    const picture = p.image ? ` /XObject << /Im ${ids[i] + 2} 0 R >>` : '';
+    add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${A4.w} ${A4.h}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${picture} >> /Contents ${ids[i] + 1} 0 R >>`);
+    stream('', enc.encode(ops.join('\n')));
+    if (p.image) stream(`/Type /XObject /Subtype /Image /Width ${p.image.w} /Height ${p.image.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`, p.image.bytes);
   });
 
-  // Sort by object id (already sorted, kept safe) and serialize with exact byte offsets
-  objects.sort((a, b) => a.id - b.id);
-  const header = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]);
-  const chunks = [header];
-  let cursor = header.length;
-  const offsets = new Map();
-
-  for (const obj of objects) {
-    offsets.set(obj.id, cursor);
-    const head = strBytes(`${obj.id} 0 obj\n`);
-    const tail = strBytes('\nendobj\n');
-    chunks.push(head, ...obj.bodyChunks, tail);
-    cursor += head.length + tail.length;
-    for (const b of obj.bodyChunks) cursor += b.length;
-  }
-
-  const maxId = objects[objects.length - 1].id;
-  const xrefStart = cursor;
-  const xrefLines = [`xref\n0 ${maxId + 1}\n0000000000 65535 f \n`];
-  for (let id = 1; id <= maxId; id++) {
-    const off = offsets.get(id) ?? 0;
-    xrefLines.push(`${String(off).padStart(10, '0')} 00000 n \n`);
-  }
-  xrefLines.push(
-    `trailer\n<< /Size ${maxId + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`
-  );
-  chunks.push(strBytes(xrefLines.join('')));
-
+  const chunks = [new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a])];
+  let cursor = chunks[0].length;
+  const put = (bytes) => {
+    chunks.push(bytes);
+    cursor += bytes.length;
+  };
+  const offsets = objects.map((body, i) => {
+    const at = cursor;
+    put(enc.encode(`${i + 1} 0 obj\n`));
+    body.forEach(put);
+    put(enc.encode('\nendobj\n'));
+    return at;
+  });
+  put(enc.encode(`xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${cursor}\n%%EOF\n`));
   return concatChunks(chunks);
-}
-
-/**
- * Download a genuine multi-page A4 PDF containing every floor of a multi-floor candidate.
- */
-export async function downloadMultiFloorPdf({ candidate, unit, svgs, filename }) {
-  const geom = candidate.plotGeom;
-  const plotText = formatDims(geom.plotWidth, geom.plotLength, unit);
-  const facing = candidate.input.facing.toUpperCase();
-  const bhk = candidate.input.bhk ? ` ${candidate.input.bhk}BHK` : '';
-  const floorsStr = candidate.input.floors;
-
-  const pages = [];
-  for (let i = 0; i < svgs.length; i++) {
-    const floorName = candidate.floors[i]?.floorName || `Floor ${i + 1}`;
-    const canvas = await svgMarkupToCanvas(svgs[i], 1750);
-    const jpegBytes = dataUrlToBytes(canvas.toDataURL('image/jpeg', 0.92));
-    pages.push({
-      title: `${floorName} - ${facing}-Facing ${floorsStr}${bhk}`,
-      subtitle: `Plot: ${plotText}  |  ${candidate.isHandDrawn ? '' : `Score: ${candidate.scores?.overall ?? '-'}/100  |  `}${candidate.strategyLabel || 'Individual House'}  |  ${new Date().toLocaleDateString()}`,
-      footer: 'PlanMyHome - Verify local municipal rules, setbacks & structural design before construction.',
-      jpegBytes,
-      imgW: canvas.width,
-      imgH: canvas.height,
-    });
-  }
-
-  const pdfBytes = buildMultiPagePdfBytes(pages);
-  const blob = new Blob([pdfBytes], { type: 'application/pdf' });
-  triggerBlobDownload(blob, filename);
 }

@@ -6,18 +6,18 @@ import { measurePlan } from '../engine/costEstimator.js';
 import {
   getAllowedBhks,
   toFeet,
-  formatDims,
-  formatArea,
-  formatCents,
-  formatLength,
 } from '../engine/floorPlanEngine.js';
 import { getVastuZoneForPoint } from '../engine/directionMapper.js';
 import { renderFloorPlanSvg } from '../renderer/svgPlanRenderer.js';
-import { downloadFloorImagePng, downloadMultiFloorPdf } from './exportUtils.js';
+import { plotFacts, roomSchedule, stairGapFt } from '../engine/schedules.js';
+import { downloadBuilderPdf } from './builderPdf.js';
+import { downloadFloorImagePng } from './exportUtils.js';
 import { initAiAssistant } from './aiAssistant.js';
 import { makePlans } from './planMaker.js';
 import { initPlotBoard, readPlotFeet, segmentSelect, toUnitInput } from './plotBoard.js';
 import { initProjectSession } from './projectSession.js';
+import { aboutPlan, forPeople, sharePlan } from './sharePlan.js';
+import { readyPlan } from '../web/readyPlans.js';
 import { toast } from '../web/kit.js';
 
 /** The 3D viewer is fetched when the page is quiet, or at the latest when it is asked for. */
@@ -45,6 +45,7 @@ const state = {
   aiUndoStack: [],
   drawnInput: '',
   drawnFrom: null,
+  isDrawnNow: false, // drawn from its details in this visit, not opened from a project or changed by the assistant
   pickedRoom: null,
 };
 
@@ -68,6 +69,7 @@ const els = {
   planPrimaryActions: document.getElementById('planPrimaryActions'),
   btnDownloadImage: document.getElementById('btnDownloadImage'),
   btnDownloadPdf: document.getElementById('btnDownloadPdf'),
+  btnShare: document.getElementById('btnShare'),
   btnView3d: document.getElementById('btnView3d'),
   chkFurniture: document.getElementById('chkFurniture'),
   chkDimensions: document.getElementById('chkDimensions'),
@@ -294,7 +296,7 @@ function buildCompactPlanContext() {
       rearSetbackFt: c.plotGeom.setbacks.rear,
       sideLeftFt: s.left,
       sideRightFt: s.right,
-      stairGapFt: getStairToCompoundGapFt(c.externalStair, c.plotGeom),
+      stairGapFt: stairGapFt(c.externalStair, c.plotGeom),
       mainEntranceSide: me?.side || c.plotGeom.facing,
       hasBackDoor: Boolean(c.floors[0]?.connectivity?.rearDoor),
       hasCornerBath: Boolean(c.rearCornerBath),
@@ -372,7 +374,7 @@ function buildCompactPlanContext() {
       attachSide: cand.externalStair.attachSide,
       stairWidthFt: cand.externalStair.stairWidthFt,
       stairDepthFt: cand.externalStair.stairDepthFt,
-      stairToCompoundGapFt: getStairToCompoundGapFt(cand.externalStair, cand.plotGeom),
+      stairToCompoundGapFt: stairGapFt(cand.externalStair, cand.plotGeom),
       principalAscentDir: cand.externalStair.stairInfo?.principalAscentDir || 'south',
     } : null,
     rooms,
@@ -405,6 +407,7 @@ async function runGeneration({ clearAiPrefs = false } = {}) {
   showDrawing(false);
   if (state.planVersion !== before) return false;
   state.drawnFrom = input;
+  state.isDrawnNow = true;
   state.drawnInput = key;
   state.lastResult = res;
   state.selectedCandidateIdx = 0;
@@ -476,6 +479,7 @@ function renderAll() {
   if (res.validationErrors && res.validationErrors.length > 0) {
     els.planPrimaryActions.hidden = true;
     els.btnView3d.disabled = true;
+    els.btnShare.disabled = true;
     els.btnDownloadImage.hidden = true;
     els.btnDownloadPdf.hidden = true;
     if (viewer3d?.isOpen) viewer3d.close();
@@ -494,6 +498,7 @@ function renderAll() {
   if (!res.feasible || res.candidates.length === 0) {
     els.planPrimaryActions.hidden = true;
     els.btnView3d.disabled = true;
+    els.btnShare.disabled = true;
     els.btnDownloadImage.hidden = true;
     els.btnDownloadPdf.hidden = true;
     if (viewer3d?.isOpen) viewer3d.close();
@@ -523,9 +528,10 @@ function renderAll() {
   const isMultiFloor = firstCand.floors.length > 1;
   els.planPrimaryActions.hidden = false;
   els.btnView3d.disabled = false;
+  els.btnShare.disabled = false;
   els.btnDownloadImage.hidden = isMultiFloor;
   els.btnDownloadImage.disabled = false;
-  els.btnDownloadPdf.hidden = !isMultiFloor;
+  els.btnDownloadPdf.hidden = false;
   els.btnDownloadPdf.disabled = false;
   const cand = firstCand;
   const floor = cand.floors[state.selectedFloorIdx] || cand.floors[0];
@@ -577,7 +583,6 @@ function renderAll() {
 
   // Render inspector
   const sc = cand.scores;
-  const geom = cand.plotGeom;
   const rows = [
     ['Vastu', sc.vastu],
     ['Moving between rooms', sc.connectivity],
@@ -589,95 +594,12 @@ function renderAll() {
     ['Room sizes', sc.preferredDimensions],
   ];
 
-  const parkingRow = floor.floorIndex === 0 && cand.parking
-    ? `<tr>
-        <td>${escHtml(cand.parking.label)}</td>
-        <td>Front</td>
-        <td>${escHtml(formatDims(cand.parking.bayUv.du, cand.parking.bayUv.dv, unit))}</td>
-        <td>${escHtml(formatArea(cand.parking.bayUv.du * cand.parking.bayUv.dv, unit))}</td>
-      </tr>`
-    : '';
-  const rearBathRow = floor.floorIndex === 0 && cand.rearCornerBath
-    ? `<tr>
-        <td>${escHtml(cand.rearCornerBath.name)}</td>
-        <td>${escHtml(cand.rearCornerBath.corner)}</td>
-        <td>${escHtml(formatDims(cand.rearCornerBath.widthFt, cand.rearCornerBath.depthFt, unit))}</td>
-        <td>${escHtml(formatArea(cand.rearCornerBath.areaSqFt, unit))}</td>
-      </tr>`
-    : '';
-  const stairGapFt = getStairToCompoundGapFt(cand.externalStair, geom);
-  const stairRow = cand.externalStair
-    ? `<tr>
-        <td>Outside stairs</td>
-        <td>${escHtml(cand.externalStair.attachSide.charAt(0).toUpperCase() + cand.externalStair.attachSide.slice(1))}</td>
-        <td>${escHtml(formatDims(cand.externalStair.stairWidthFt, cand.externalStair.stairDepthFt, unit))}</td>
-        <td>${escHtml(formatArea(cand.externalStair.areaSqFt, unit))}</td>
-      </tr>`
-    : '';
-  // Aggregate seamless merged extension wings into their parent room's area,
-  // and collapse all Open Terrace bays into ONE clean unified schedule row!
-  const mergedTotals = new Map();
-  const mergedCounts = new Map();
-  for (const r of floor.rooms) {
-    if (r.mergeGroup) {
-      mergedTotals.set(r.mergeGroup, (mergedTotals.get(r.mergeGroup) || 0) + r.w * r.h);
-      mergedCounts.set(r.mergeGroup, (mergedCounts.get(r.mergeGroup) || 0) + 1);
-    }
-  }
-  const terraceGroups = new Map();
-  for (const r of floor.rooms) {
-    if (r.type !== 'open_terrace') continue;
-    const key = r.mergeGroup || (r.name === 'Entry Balcony' ? 'entry_balcony' : r.name === 'Balcony' ? 'balcony' : 'open_terrace');
-    if (!terraceGroups.has(key)) terraceGroups.set(key, []);
-    terraceGroups.get(key).push(r);
-  }
-  const terraceRow = Array.from(terraceGroups.entries())
-    .map(([key, list]) => {
-      const label = list[0]?.name || (key === 'entry_balcony' ? 'Entry Balcony' : key === 'balcony' ? 'Balcony' : 'Open Terrace');
-      const totalArea = list.reduce((s, r) => s + r.w * r.h, 0);
-      const dimsTxt = list.length === 1 ? formatDims(list[0].w, list[0].h, unit) : 'Open';
-      return `<tr data-room="${escHtml(list[0].mergeGroup || list[0].id)}">
-        <td>${escHtml(label)}</td>
-        <td></td>
-        <td>${escHtml(dimsTxt)}</td>
-        <td>${escHtml(formatArea(totalArea, unit))}</td>
-      </tr>`;
-    })
+  const scheduleRows = roomSchedule(cand, floor, unit)
+    .map((r) => `<tr${r.key ? ` data-room="${escHtml(r.key)}"` : ''}><td>${escHtml(r.name)}</td><td>${escHtml(r.side)}</td><td>${escHtml(r.size)}</td><td>${escHtml(r.area)}</td></tr>`)
     .join('');
-  const scheduleRows = floor.rooms
-    .filter((r) => !r.isExtension && !['passage', 'open_terrace'].includes(r.type))
-    .map((r) => {
-      const zone = getVastuZoneForPoint(r.x + r.w / 2, r.y + r.h / 2, geom.innerRect);
-      const isMerged = r.mergeGroup && (mergedCounts.get(r.mergeGroup) || 0) > 1;
-      const areaVal = isMerged ? mergedTotals.get(r.mergeGroup) : r.w * r.h;
-      const dimsTxt = isMerged ? 'Open shape' : formatDims(r.w, r.h, unit);
-      return `<tr data-room="${escHtml(r.mergeGroup || r.id)}">
-        <td>${escHtml(r.name)}</td>
-        <td>${zone}</td>
-        <td>${escHtml(dimsTxt)}</td>
-        <td>${escHtml(formatArea(areaVal, unit))}</td>
-      </tr>`;
-    })
-    .join('') + terraceRow + parkingRow + rearBathRow + stairRow;
 
   const devs = cand.deviations || [];
-  const bldgDu = geom.frontWingUv
-    ? Math.max(geom.outerUv.u + geom.outerUv.du, geom.frontWingUv.u + geom.frontWingUv.du) - Math.min(geom.outerUv.u, geom.frontWingUv.u)
-    : geom.outerUv.du;
-  const bldgDv = geom.frontWingUv
-    ? Math.max(geom.outerUv.v + geom.outerUv.dv, geom.frontWingUv.v + geom.frontWingUv.dv) - Math.min(geom.outerUv.v, geom.frontWingUv.v)
-    : (geom.frontWingRect ? geom.outerUv.dv + (geom.frontStepFt || 0) : geom.outerUv.dv);
-  const plotSqFt = geom.plotWidth * geom.plotLength;
-  const gap = geom.setbacks.cardinal;
-  const facts = [
-    ['Plot', formatDims(geom.plotWidth, geom.plotLength, unit)],
-    ['Land', `${formatCents(plotSqFt)}, ${formatArea(plotSqFt, unit)}`],
-    ['House', `${formatDims(bldgDu, bldgDv, unit)}${geom.frontWingRect ? ', L shape' : ''}`],
-    ...['north', 'east', 'south', 'west'].map((d) => [
-      `Open space, ${d}${d === geom.facing ? ' (road)' : ''}`, formatLength(gap[d], unit),
-    ]),
-    ...(Number.isFinite(stairGapFt) ? [['Stairs to compound wall', formatLength(stairGapFt, unit)]] : []),
-  ];
+  const facts = plotFacts(cand, unit);
 
   els.inspector.innerHTML = `
     <h2>${escHtml(floor.floorName)} rooms</h2>
@@ -758,47 +680,23 @@ async function downloadImage() {
 
 async function downloadPdf() {
   const cand = state.lastResult?.candidates?.[state.selectedCandidateIdx];
-  if (!cand || cand.floors.length <= 1) return;
-  const labelSpan = els.btnDownloadPdf.querySelector('span');
-  const prevText = labelSpan ? labelSpan.textContent : '';
+  if (!cand) return;
+  const label = els.btnDownloadPdf.querySelector('span');
   els.btnDownloadPdf.disabled = true;
-  if (labelSpan) labelSpan.textContent = 'Preparing…';
+  label.textContent = 'Preparing…';
   try {
-    const unit = els.unit.value;
-    const svgs = cand.floors.map((_, idx) =>
-      renderFloorPlanSvg(cand, idx, {
-        unit,
-        showFurniture: els.chkFurniture.checked,
-        showDimensions: els.chkDimensions.checked,
-        showVastuGrid: els.chkVastuGrid.checked,
-      })
-    );
-    const floorsSlug = cand.input.floors.toLowerCase().replace(/\+/g, '-plus-');
-    const filename = `vastu-plan-${cand.input.facing}-${cand.input.plotWidth}x${cand.input.plotLength}-${floorsSlug}-${cand.input.bhk}bhk.pdf`;
-    await downloadMultiFloorPdf({ candidate: cand, unit, svgs, filename });
-  } catch (err) {
-    alert(`Could not download PDF: ${err.message || err}`);
-  } finally {
-    els.btnDownloadPdf.disabled = false;
-    if (labelSpan) labelSpan.textContent = prevText || 'Download PDF';
+    const { facing, plotWidth, plotLength, bhk } = cand.input;
+    await downloadBuilderPdf({
+      candidate: cand,
+      unit: els.unit.value,
+      layers: { showFurniture: els.chkFurniture.checked, showVastuGrid: els.chkVastuGrid.checked },
+      filename: `house-plan-${plotWidth}x${plotLength}-${facing}-${bhk}bhk.pdf`,
+    });
+  } catch {
+    toast('The PDF could not be made. Please try again.', { bad: true });
   }
-}
-
-function getStairToCompoundGapFt(ext, geom) {
-  if (!ext) return null;
-  if (Number.isFinite(ext.stairToCompoundGapFt)) return ext.stairToCompoundGapFt;
-  const r = ext.rect;
-  if (!r || !geom) return null;
-  if (ext.positionLabel === 'rear') {
-    if (geom.facing === 'north') return Math.max(0, geom.plotH - (r.y + r.h));
-    if (geom.facing === 'south') return Math.max(0, r.y);
-    if (geom.facing === 'west') return Math.max(0, geom.plotW - (r.x + r.w));
-    return Math.max(0, r.x);
-  }
-  if (geom.facing === 'north') return Math.max(0, r.y);
-  if (geom.facing === 'south') return Math.max(0, geom.plotH - (r.y + r.h));
-  if (geom.facing === 'west') return Math.max(0, r.x);
-  return Math.max(0, geom.plotW - (r.x + r.w));
+  els.btnDownloadPdf.disabled = false;
+  label.textContent = 'Download PDF';
 }
 
 function escHtml(s) {
@@ -883,6 +781,25 @@ window.addEventListener('resize', () => {
 });
 els.btnDownloadImage.addEventListener('click', downloadImage);
 els.btnDownloadPdf.addEventListener('click', downloadPdf);
+els.btnShare.addEventListener('click', () => {
+  const option = state.selectedCandidateIdx;
+  const input = state.drawnFrom;
+  const cand = state.lastResult?.candidates?.[option];
+  if (!cand) return;
+  sharePlan({
+    about: aboutPlan(input, { plotWidthFt: cand.plotGeom.plotWidth, plotLengthFt: cand.plotGeom.plotLength, unit: input.unit }),
+    getPlan: async () => {
+      // The link holds the details, not the drawing, so they must still give this very plan.
+      if (!state.isDrawnNow) {
+        const again = (await makePlans(input)).candidates?.[option];
+        if (JSON.stringify(again?.floors) !== JSON.stringify(cand.floors)) {
+          throw forPeople('This plan was drawn by an earlier version of the website. Press “Show my plans” to draw it afresh, then share it.');
+        }
+      }
+      return { input, option };
+    },
+  });
+});
 els.btnView3d.addEventListener('click', async () => {
   const cand = state.lastResult?.candidates?.[state.selectedCandidateIdx] || state.lastResult?.candidates?.[0];
   if (cand && state.lastResult?.feasible) {
@@ -914,6 +831,7 @@ function applyUpdatedPlanFromAi(result, updatedInput) {
   syncFormFromInput(updatedInput);
   state.lastResult = result;
   state.drawnFrom = readRawInput();
+  state.isDrawnNow = false;
   state.selectedCandidateIdx = 0;
   state.selectedFloorIdx = 0;
   state.planVersion += 1;
@@ -932,6 +850,7 @@ function undoLastAiPlan() {
   syncFormFromInput(prev.rawInput);
   state.lastResult = prev.result;
   state.drawnFrom = readRawInput();
+  state.isDrawnNow = false;
   state.selectedCandidateIdx = prev.selectedCandidateIdx ?? 0;
   state.selectedFloorIdx = prev.selectedFloorIdx ?? 0;
   state.planVersion += 1;
@@ -979,6 +898,7 @@ function restorePlan(plan) {
   state.activeAiPreferences = plan.input.aiPreferences || null;
   syncFormFromInput(plan.input);
   state.drawnFrom = plan.input;
+  state.isDrawnNow = false;
   state.lastResult = plan.result;
   state.selectedCandidateIdx = Math.min(plan.option || 0, plan.result.candidates.length - 1);
   state.selectedFloorIdx = Math.min(plan.floor || 0, plan.result.candidates[state.selectedCandidateIdx].floors.length - 1);
@@ -1004,6 +924,15 @@ if (saved) {
   restorePlan(saved);
   setView('plan');
 } else {
-  await runGeneration({ clearAiPrefs: true });
+  // A ready-made plan opens with its own details and is saved like any other.
+  const ready = readyPlan(new URLSearchParams(location.search).get('ready'));
+  if (ready) syncFormFromInput(ready.input);
+  const drawn = await runGeneration({ clearAiPrefs: true });
+  if (ready && drawn && state.lastResult.feasible) {
+    state.selectedCandidateIdx = Math.min(ready.option, state.lastResult.candidates.length - 1);
+    renderAll();
+    project.planDrawn(drawnPlan());
+    setView('plan');
+  }
 }
 (window.requestIdleCallback || ((f) => setTimeout(f, 1200)))(() => loadViewer().catch(() => {}), { timeout: 4000 });
