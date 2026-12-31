@@ -6,6 +6,7 @@
  * the same as showing it. The picture is drawn only while it is on screen.
  */
 import * as THREE from '../vendor/three/three.module.js';
+import { PictureLoad, readDevice } from '../viewer3d/pictureLoad.js';
 
 const BOX = 13;
 const EDGE = 15;
@@ -287,6 +288,9 @@ function makeCar() {
   return car;
 }
 
+/** How long the house goes on swaying after the last movement. */
+const SWAY_MS = 6000;
+
 const ease = (k) => k * k * (3 - 2 * k);
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
 
@@ -302,6 +306,7 @@ export async function createHouse(host, { goal: first = {}, start = {}, sway = 0
   });
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+  renderer.debug.checkShaderErrors = false; // asking for them makes the page wait for the graphics chip
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 1.12;
   renderer.shadowMap.enabled = true;
@@ -347,20 +352,25 @@ export async function createHouse(host, { goal: first = {}, start = {}, sway = 0
   let seen = true;
   let before = 0;
   let shadowOf = '';
-  let slow = 0;
-  let ratio = Math.min(devicePixelRatio || 1, 1.75);
+  let resting = false;
+  let swing = 1;
+  let awakeUntil = performance.now() + SWAY_MS;
+  const load = new PictureLoad(
+    readDevice(renderer, { width: host.clientWidth, height: host.clientHeight }),
+    () => resize(),
+  );
   const target = new THREE.Vector3();
   const mix = (into, a, b, k) => into.copy(a).lerp(b, k);
 
   function resize() {
     const { clientWidth: w, clientHeight: h } = host;
     if (!w || !h) return;
-    renderer.setPixelRatio(ratio);
+    renderer.setPixelRatio(resting ? load.full : load.ratio);
     renderer.setSize(w, h);
     camera.aspect = w / h;
   }
 
-  function draw(dt) {
+  function draw() {
     fx.uTime.value = now.t;
     fx.uLift.value = now.lift * 5.4;
     fx.uDusk.value = now.dusk;
@@ -396,21 +406,36 @@ export async function createHouse(host, { goal: first = {}, start = {}, sway = 0
       renderer.shadowMap.needsUpdate = true;
     }
     renderer.render(scene, camera);
+  }
 
-    // A phone that cannot keep up gets a slightly softer picture instead of a jerky one.
-    // Longer gaps than a quarter second mean a page in the background, not a slow phone.
-    if (dt < 0.25) slow = dt > 0.034 ? slow + 1 : Math.max(0, slow - 1);
-    if (slow > 30 && ratio > 0.9) {
-      ratio = Math.max(0.9, ratio * 0.8);
-      slow = 0;
-      resize();
-    }
+  /** Still on the way to where it should stand? */
+  const moving = () => held || Math.abs(pull) > 0.004 || Object.keys(goal).some((k) => Math.abs(goal[k] - now[k]) > (k === 't' ? 0.01 : 0.002));
+
+  /** One last picture, as sharp as the screen, and then nothing is drawn until something changes. */
+  function rest() {
+    resting = true;
+    resize();
+    draw();
+    run();
+  }
+
+  function wake() {
+    awakeUntil = performance.now() + SWAY_MS;
+    if (!resting) return;
+    resting = false;
+    before = 0;
+    resize();
+    draw();
+    run();
   }
 
   function frame(ms) {
-    const gone = (ms - before) / 1000 || 0.016;
-    const dt = Math.min(0.1, gone);
+    const gone = before ? ms - before : 16;
     before = ms;
+    if (load.asking) load.hear(gone);
+    else load.measure(gone);
+    if (load.asking) return;
+    const dt = Math.min(0.1, gone / 1000);
     for (const key of Object.keys(goal)) {
       if (key === 't') continue;
       now[key] += (goal[key] - now[key]) * (1 - Math.exp(-dt * 4.2));
@@ -420,20 +445,24 @@ export async function createHouse(host, { goal: first = {}, start = {}, sway = 0
     now.t += pace;
     if (!held) {
       // Swings slowly from side to side, so the front of the house is always in view.
-      clock += dt * 0.24;
-      turn += (Math.sin(clock) * sway * api.sway - turn) * (1 - Math.exp(-dt * 2.4));
+      swing += ((ms < awakeUntil ? 1 : 0) - swing) * (1 - Math.exp(-dt * 1.6));
+      clock += dt * 0.24 * swing;
+      turn += (Math.sin(clock) * sway * api.sway * swing - turn) * (1 - Math.exp(-dt * 2.4));
       pull *= Math.exp(-dt * 0.35);
     }
-    draw(gone);
+    if (moving()) awakeUntil = ms + SWAY_MS;
+    else if (swing < 0.02 && Math.abs(turn) < 0.004) return rest(); // facing the front again
+    return draw();
   }
 
-  const run = () => renderer.setAnimationLoop(seen && !document.hidden && !still ? frame : null);
+  const run = () => renderer.setAnimationLoop(seen && !document.hidden && !still && !resting ? frame : null);
   let held = false;
   if (drag) {
     let from = 0;
     drag.addEventListener('pointerdown', (e) => {
       if (e.button || e.target.closest('a, button, input, label, h1, h2, p')) return;
       held = true;
+      wake();
       from = e.clientX;
       drag.classList.add('is-held');
     });
@@ -441,7 +470,7 @@ export async function createHouse(host, { goal: first = {}, start = {}, sway = 0
       if (!held) return;
       pull -= (e.clientX - from) * 0.006;
       from = e.clientX;
-      if (still) draw(0);
+      if (still) draw();
     });
     for (const end of ['pointerup', 'pointercancel']) {
       addEventListener(end, () => {
@@ -459,7 +488,7 @@ export async function createHouse(host, { goal: first = {}, start = {}, sway = 0
     jump(next) {
       Object.assign(goal, next);
       Object.assign(now, goal);
-      draw(0);
+      draw();
     },
     /** Construction seconds per second, or 0 to follow the goal closely. */
     pace: 0,
@@ -467,13 +496,16 @@ export async function createHouse(host, { goal: first = {}, start = {}, sway = 0
     sway: 1,
     set(next) {
       if (still) this.jump(next);
-      else Object.assign(goal, next);
+      else {
+        Object.assign(goal, next);
+        if (moving()) wake();
+      }
     },
   };
 
   new ResizeObserver(() => {
     resize();
-    if (host.clientWidth) draw(0);
+    if (host.clientWidth) draw();
   }).observe(host);
   new IntersectionObserver(([e]) => {
     seen = e.isIntersecting;
@@ -483,7 +515,8 @@ export async function createHouse(host, { goal: first = {}, start = {}, sway = 0
   resize();
   await renderer.compileAsync(scene, camera);
   if (still) Object.assign(now, goal);
-  draw(0);
+  draw();
+  load.listen();
   run();
   return api;
 }
