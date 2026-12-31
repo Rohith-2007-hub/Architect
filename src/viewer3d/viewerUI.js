@@ -43,6 +43,12 @@ function hasWebGL() {
 
 const whenQuiet = (f) => (window.requestIdleCallback ? window.requestIdleCallback(f, { timeout: 2500 }) : setTimeout(f, 600));
 
+/** Lets the page show what it has and answer a tap before the next piece of work. */
+const breathe = () => new Promise((done) => {
+  const late = setTimeout(done, 80); // a hidden tab gets no frames
+  requestAnimationFrame(() => setTimeout(() => { clearTimeout(late); done(); }));
+});
+
 function isMobileOrTouchDevice() {
   if (typeof window === 'undefined') return false;
   const coarse = window.matchMedia?.('(pointer: coarse)')?.matches;
@@ -212,6 +218,7 @@ export class Viewer3DModal {
     this._onContextRestored = () => {
       this._contextLost = false;
       if (!this.isOpen || !this.renderer || this._disposed) return;
+      this._envDusk = null; // lost with the context
       this._rebuildEnvironment();
       this._applyLook(); // captured reflections were lost with the context
       this._hideStatus();
@@ -564,8 +571,11 @@ export class Viewer3DModal {
       return;
     }
 
+    const left = () => signal.aborted || !this.isOpen || this._disposed;
     let show = null;
     try {
+      await breathe();
+      if (left()) return;
       this.candidate = candidate;
       this.sceneData = adaptFloorPlanTo3D(candidate);
       const check = validate3DSceneData(this.sceneData, candidate);
@@ -587,7 +597,14 @@ export class Viewer3DModal {
 
       this.mode = 'house';
       this._hideStatus();
+      await breathe();
+      if (left()) return;
       this._initRendererAndScene();
+      await breathe();
+      if (left()) return;
+      this._rebuildEnvironment();
+      await breathe();
+      if (left()) return;
       this.gltfLoader = new GltfHouseLoader(this.renderer);
       const houseBox = buildingBoxFor(this.sceneData);
       this._fitSunShadowToBounds(houseBox);
@@ -633,11 +650,14 @@ export class Viewer3DModal {
       this._applyRendering();
       this._populateFloorAndRoomControls();
       this._switchMode('house', { instant: handover !== 'glide', keepView: handover === 'keep' });
-      this._reflections?.warmUp(this.houseScene, this.camCtrl.persp);
       this._hideStatus();
       this._startLoop();
-      const { preview } = this;
-      whenQuiet(() => { if (this.preview === preview && preview.state === 'idle') preview.getReady(); });
+      const { preview, _reflections: reflections } = this;
+      whenQuiet(async () => {
+        const still = () => !left() && this.preview === preview;
+        if (still() && preview.state === 'idle') await preview.getReadySlowly(breathe, () => still() && preview.state === 'idle');
+        if (still() && this._reflections === reflections) await reflections?.warmUp(this.houseScene, this.camCtrl.persp, breathe, () => still() && this._reflections === reflections);
+      });
     } catch (err) {
       if (err?.name === 'AbortError' || signal.aborted) return;
       console.error('3D viewer error:', err);
@@ -718,11 +738,18 @@ export class Viewer3DModal {
         const v = this._houseView();
         return { ...v, polar: Math.atan2(Math.hypot(v.sideFactor, v.frontFactor), v.elevFactor) };
       },
+      // The baked house has its sky and lamps in it, so the extra lights go out with the building site.
+      houseLights: () => {
+        const lit = this._extraLights.map((l) => l.visible);
+        if (this.gltfLoader?.baked) for (const l of this._extraLights) l.visible = false;
+        return () => this._extraLights.forEach((l, i) => { l.visible = lit[i]; });
+      },
       onState: (state) => this._buildPanel.set(state),
     });
     this.handover = null;
     this._showFrame = 0;
     this._showMs = 16;
+    this._quality.listen();
     this.camCtrl.controls.enabled = false;
     this._setSidebarOpen(false);
     this._buildPanel.show();
@@ -753,10 +780,12 @@ export class Viewer3DModal {
   _startLevel() {
     if (!this.renderer) return;
     const size = this.renderer.getSize(new THREE.Vector2());
+    const beat = this._quality?.beat;
     this._quality = new PictureLoad(
       readDevice(this.renderer, { mobile: this._isMobile, noChip: drawsWithoutGraphicsChip(this.renderer), width: size.x, height: size.y }),
       () => this._applyRendering(),
     );
+    if (beat) this._quality.beat = beat;
   }
 
   /** Sharpness, shadow detail and room reflections. */
@@ -1005,6 +1034,12 @@ export class Viewer3DModal {
 
   _rebuildEnvironment(dusk = this.gltfLoader?.baked ? LOOKS[this.timeOfDay].dusk : 0) {
     if (!this.renderer || !this.houseScene) return;
+    if (this._envRT && this._envDusk === dusk && this._envFor === this.renderer) {
+      this.houseScene.environment = this._envRT.texture;
+      return;
+    }
+    this._envDusk = dusk;
+    this._envFor = this.renderer;
     if (this._envRT) {
       this._envRT.dispose();
       this._envRT = null;
@@ -1110,6 +1145,7 @@ export class Viewer3DModal {
     this._isMobile = mobile;
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
+    this.renderer.debug.checkShaderErrors = false; // asking for them makes the page wait for the graphics chip
     this._wakeUntil = 0;
     this._sharpShown = false;
     this.renderer.setSize(w, h);
@@ -1123,13 +1159,13 @@ export class Viewer3DModal {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.98;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.setClearColor(0xffffff, 1);
+    this.renderer.clear(); // white paper until the first picture is ready
     host.appendChild(this.renderer.domElement);
 
     this.houseScene = new THREE.Scene();
     this.houseScene.background = createSkyTexture();
     this.houseScene.fog = new THREE.Fog(0xdfe8ec, 55, 150);
-
-    this._rebuildEnvironment();
 
     // Balanced daylight rig illuminating PBR textures & crisp acne-free shadows
     const hemi = new THREE.HemisphereLight(0xfaf6ee, 0xc4b8a4, 0.66);
@@ -1673,7 +1709,8 @@ export class Viewer3DModal {
     this._adaptQuality(frameMs);
     this._showFrame += 1;
     this._showMs += (Math.min(frameMs, 200) - this._showMs) * 0.08;
-    const shadowEvery = this._showMs < 24 ? 1 : this._showMs < 36 ? 2 : 3;
+    const { beat } = this._quality;
+    const shadowEvery = this._showMs < beat * 1.45 ? 1 : this._showMs < beat * 2.2 ? 2 : 3;
     if (show.shadowsMoving && this._showFrame % shadowEvery === 0) this._requestShadows();
     this.renderer.render(this.houseScene, this.camCtrl.active);
     if (compassEl) compassEl.style.transform = `rotate(${-this.camCtrl.getHeadingDegrees().toFixed(1)}deg)`;
@@ -1708,8 +1745,18 @@ export class Viewer3DModal {
         this.rafId = null;
         return;
       }
+      const quality = this._quality;
+      if (quality.asking || this.show?.preparing) {
+        if (quality.asking) quality.hear(now - this._lastTime);
+        if (quality.asking || this.show?.preparing) {
+          this._lastTime = now;
+          this._prevHouseFrame = now;
+          this.rafId = requestAnimationFrame(tick);
+          return;
+        }
+      }
       if (this.mode !== 'house' || this.show) {
-        this._adaptQuality(now - this._lastTime);
+        if (!this.show) this._adaptQuality(now - this._lastTime);
         if (this._sharpShown) {
           this._sharpShown = false;
           this.renderer.setPixelRatio(this._quality.ratio);

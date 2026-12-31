@@ -1000,6 +1000,8 @@
 @media (max-width: 860px) {
   .v3d-mobile-only {
     display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
   .v3d-topbar {
     padding: 7px 10px;

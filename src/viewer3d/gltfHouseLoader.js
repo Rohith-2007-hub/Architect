@@ -48,9 +48,11 @@ function configurePbrSubtree(root, { castShadow = true, receiveShadow = true, ma
           mat.metalness = 0.1;
           mat.depthWrite = false;
           mat.side = THREE.DoubleSide;
+          mat.forceSinglePass = true; // two passes set the material up again twice for every pane in every picture
           if ('envMapIntensity' in mat) mat.envMapIntensity = 1.35;
         } else if (isFoliage || isCurtain) {
           mat.side = THREE.DoubleSide;
+          mat.forceSinglePass = true;
           if ('envMapIntensity' in mat) mat.envMapIntensity = 0.55;
         } else if ('envMapIntensity' in mat) {
           if (isMetal) mat.envMapIntensity = 1.15;

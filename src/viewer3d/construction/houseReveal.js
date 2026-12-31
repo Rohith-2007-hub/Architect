@@ -6,6 +6,7 @@
  */
 
 import * as THREE from '../../vendor/three/three.module.js';
+import { compileInPieces } from '../inPieces.js';
 
 const OPEN_SHEETS = /foliage|leaf|curtain|mirror|glass/i;
 const UPLOADS_PER_FRAME = 8;
@@ -79,8 +80,9 @@ export class HouseReveal {
   }
 
   /** Compile and upload everything while the construction animation keeps running. */
-  async prepare(renderer, camera, scene, isCancelled) {
-    await renderer.compileAsync(this.root, camera, scene);
+  async prepare(renderer, camera, scene, isCancelled, ownLights = () => () => {}) {
+    const pieces = { rest: nextFrame, wanted: () => !isCancelled() };
+    await compileInPieces(renderer, this.root, camera, scene, { ...pieces, set: ownLights });
     const textures = new Set();
     for (const m of this.materials) for (const k of TEXTURE_KEYS) if (m[k]?.isTexture) textures.add(m[k]);
     for (const t of textures) {
@@ -90,7 +92,7 @@ export class HouseReveal {
     }
     if (isCancelled()) return;
     this._patch();
-    await renderer.compileAsync(this.root, camera, scene);
+    await compileInPieces(renderer, this.root, camera, scene, pieces);
     await this._upload(isCancelled);
   }
 

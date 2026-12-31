@@ -40,7 +40,8 @@ async function rasterise(svg, vbW, vbH, maxSize) {
     g.fillStyle = '#ffffff';
     g.fillRect(0, 0, c.width, c.height);
     g.drawImage(img, 0, 0, c.width, c.height);
-    return c;
+    // Handed over as a finished picture, already the right way up, it reaches the graphics chip much faster.
+    return await createImageBitmap(c, { imageOrientation: 'flipY' }).catch(() => c);
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -185,9 +186,10 @@ export function createPlanSheet({ candidate, sceneData, rooms, fx, unit, maxSize
 
   let disposed = false;
   let texture = null;
-  const ready = rasterise(svg, vbW, vbH, maxSize).then((canvas) => {
+  const ready = rasterise(svg, vbW, vbH, maxSize).then((picture) => {
     if (disposed) return;
-    texture = new THREE.CanvasTexture(canvas);
+    texture = new THREE.CanvasTexture(picture);
+    if (!picture.getContext) texture.flipY = false;
     texture.anisotropy = anisotropy;
     fx.uPlan.value = texture;
   }).catch((err) => {

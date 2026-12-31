@@ -10,6 +10,7 @@
  */
 
 import * as THREE from '../vendor/three/three.module.js';
+import { compileInPieces } from './inPieces.js';
 
 const RANGE = 4.0; // must match light_baker.py
 
@@ -149,19 +150,28 @@ export class RoomReflections {
   }
 
   /** Let the graphics chip prepare what it needs indoors, so that the first step into a room does not stall. */
-  warmUp(scene, camera) {
+  async warmUp(scene, camera, rest, wanted) {
     const r = this.renderer;
-    const before = [r.getRenderTarget(), r.toneMapping, scene.environment];
+    const ready = (change) => compileInPieces(r, scene, camera, scene, {
+      rest,
+      wanted,
+      set: () => {
+        const before = [r.getRenderTarget(), r.toneMapping, scene.environment];
+        change();
+        return () => {
+          r.setRenderTarget(before[0]);
+          [, r.toneMapping, scene.environment] = before;
+        };
+      },
+    });
     const empty = this.pmrem.fromCubemap(this.cube.texture);
-    r.compile(scene, camera);
-    scene.environment = empty.texture; // standing in a room
-    r.compile(scene, camera);
-    scene.environment = this.sky || before[2]; // drawing the room for its own reflections
-    r.toneMapping = THREE.NoToneMapping;
-    r.setRenderTarget(this.cube, 0);
-    r.compile(scene, camera);
-    r.setRenderTarget(before[0]);
-    [, r.toneMapping, scene.environment] = before;
+    await rest();
+    await ready(() => { scene.environment = empty.texture; }); // standing in a room
+    await ready(() => { // drawing the room for its own reflections
+      scene.environment = this.sky || scene.environment;
+      r.toneMapping = THREE.NoToneMapping;
+      r.setRenderTarget(this.cube, 0);
+    });
     empty.dispose();
   }
 

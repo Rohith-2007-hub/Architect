@@ -44,6 +44,7 @@ export class ConstructionShow {
    * @param {string} o.unit
    * @param {boolean} o.still no camera or building motion (reduced motion, very slow device)
    * @param {boolean} o.mobile
+   * @param {() => () => void} o.houseLights sets the lights as the finished house wants them; returns the way back
    * @param {(state: object) => void} o.onState called when the stage, note or paper colour changes
    */
   constructor(o) {
@@ -78,7 +79,7 @@ export class ConstructionShow {
       rooms: this.model.rooms,
       fx: this.fx,
       unit: this.unit,
-      maxSize: this.mobile ? 1536 : 2560,
+      maxSize: this.mobile ? 2048 : 2560,
       anisotropy: Math.min(8, this.renderer.capabilities.getMaxAnisotropy()),
     });
     this.meshes = createConstructionMeshes(this.model, this.fx);
@@ -98,8 +99,17 @@ export class ConstructionShow {
     this._done = new Promise((resolve) => { this._resolveDone = resolve; });
     this._day = 0;
     this._setDaylight(0, new THREE.Color(0xffffff));
-    this.sheet.ready.then(() => { this.started = true; });
     this._frame();
+    // The first picture waits until the graphics chip is ready for it, so the page never does.
+    this.preparing = true;
+    this.sheet.ready.then(() => {
+      if (this.disposed) return undefined;
+      if (this.fx.uPlan.value) this.renderer.initTexture(this.fx.uPlan.value);
+      return this.renderer.compileAsync(this.scene, this.camera.active);
+    }).catch(() => {}).then(() => {
+      this.preparing = false;
+      this.started = true;
+    });
   }
 
   setServerStage(stage, status) {
@@ -114,7 +124,7 @@ export class ConstructionShow {
   async presentHouse(root) {
     this.house = root;
     this.reveal = new HouseReveal(root, this.fx);
-    await this.reveal.prepare(this.renderer, this.camera.active, this.scene, () => this.disposed || this.phase === 'done');
+    await this.reveal.prepare(this.renderer, this.camera.active, this.scene, () => this.disposed || this.phase === 'done', this.houseLights);
     if (this.disposed) return;
     this.setServerStage('ready');
     this.timeline.setHouseReady();
@@ -266,6 +276,7 @@ export class ConstructionShow {
     this.reveal.shown = true;
     this.house.visible = true;
     this.sun.shadow.intensity = 1;
+    this.houseLights?.();
     this._setDaylight(1);
     this._removeModel();
   }

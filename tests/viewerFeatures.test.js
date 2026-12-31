@@ -213,21 +213,57 @@ test('The picture gets lighter on a slow device, finer again on a fast one, and 
 
   const calls = [];
   const load = new PictureLoad(pc, (s, level) => calls.push(level));
-  const draw = (ms, seconds, climb) => { for (let t = 0; t < seconds * 1000; t += ms) load.measure(ms, climb); };
+  // `beat`: how long an empty frame takes, which is what the viewer tries before it lowers anything.
+  const feed = (l, ms, seconds, { climb, beat = 16.7 } = {}) => {
+    for (let t = 0; t < seconds * 1000; t += ms) {
+      if (l.asking) l.hear(beat);
+      else l.measure(ms, climb);
+    }
+  };
+  const draw = (ms, seconds) => feed(load, ms, seconds);
   draw(16.7, 30);
   assert.deepEqual(calls, []);
-  draw(60, 60);
-  assert.equal(load.level, LEVELS.length - 1);
+  // A picture with fewer points is drawn faster, as on a weak graphics chip.
+  const weak = (l, ms, seconds, beat) => { for (let t = 0; t < seconds; t += 0.5) feed(l, ms * [1, 0.7, 0.55, 0.45, 0.3][l.level], 0.5, { beat }); };
+  weak(load, 120, 60);
+  assert.equal(load.level, 3, 'The coarsest picture is only for computers without a graphics chip');
   draw(16.7, 120);
-  assert.equal(load.level, LEVELS.length - 1, 'A level that was too heavy is not tried again');
+  assert.equal(load.level, 3, 'A level that was too heavy is not tried again');
+
+  const jerky = new PictureLoad(pc, () => {});
+  weak(jerky, 70, 60);
+  assert.equal(jerky.level, 2, 'Never coarser than the screen while it still moves');
+
+  // A browser that saves battery shows 30 pictures a second, whatever is drawn.
+  for (const device of [pc, { ...pc, mobile: true, dpr: 3, pixels: 390 * 760 }]) {
+    const saving = new PictureLoad(device, () => assert.fail('the picture must stay sharp'));
+    feed(saving, 33.4, 120, { beat: 33.4 });
+    assert.equal(saving.level, 0);
+    feed(saving, 16.7, 20);
+    assert.ok(saving.beat < 17, 'with the charger back in, the usual pace is expected again');
+  }
+  const both = new PictureLoad(pc, () => {});
+  weak(both, 66.8, 60, 33.4);
+  assert.ok(both.level > 0, 'really slow is still noticed while saving battery');
+  const work = new PictureLoad(pc, () => {});
+  feed(work, 90, 60);
+  assert.equal(work.level, 0, 'a coarser picture that is no faster is taken back');
+  const busy = new PictureLoad(pc, () => {});
+  feed(busy, 48, 60, { beat: 50 });
+  assert.equal(busy.level, 0, 'a page busy with other work is not made blurry');
 
   const crawl = new PictureLoad(pc, () => {});
-  for (let i = 0; i < 60; i++) crawl.measure(500);
-  assert.equal(crawl.level, LEVELS.length - 1, 'Two pictures a second is a slow device, not a pause');
+  weak(crawl, 1200, 90);
+  assert.equal(crawl.level, 3, 'Two pictures a second is a slow device, not a pause');
   const paused = new PictureLoad(pc, () => {});
   for (let i = 0; i < 900; i++) paused.measure(i % 90 === 0 ? 2000 : 16.7);
   assert.equal(paused.level, 0);
   assert.equal(firstLevel({ ...pc, noChip: true }), LEVELS.length - 1);
+
+  const noChip = new PictureLoad({ ...pc, noChip: true }, () => {});
+  assert.equal(noChip.level, LEVELS.length - 1);
+  const phone = new PictureLoad({ ...pc, mobile: true, dpr: 3, pixels: 390 * 760 }, () => {});
+  assert.ok(phone.ratio > 2 && phone.full >= 2.5, 'phones get a finer picture');
 
   const guess = new PictureLoad({ ...pc, memoryGB: 2 }, () => {});
   for (let t = 0; t < 40000; t += 16.7) guess.measure(16.7, false);
