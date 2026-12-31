@@ -70,7 +70,12 @@ function openLeaf(d, cardinals) {
   return { minX: Math.min(x, x2) - 0.02, maxX: Math.max(x, x2) + 0.02, minZ: Math.min(z, z2) - 0.02, maxZ: Math.max(z, z2) + 0.02 };
 }
 
-const gapTo = (r, x, z) => Math.hypot(Math.max(r.minX - x, 0, x - r.maxX), Math.max(r.minZ - z, 0, z - r.maxZ));
+/** Distance to a rectangle, squared. */
+const gapTo2 = (r, x, z) => {
+  const dx = x < r.minX ? r.minX - x : x > r.maxX ? x - r.maxX : 0;
+  const dz = z < r.minZ ? r.minZ - z : z > r.maxZ ? z - r.maxZ : 0;
+  return dx * dx + dz * dz;
+};
 
 class Ground {
   constructor(floor, bounds, cardinals) {
@@ -83,8 +88,14 @@ class Ground {
     this.solid = [...this.walls, ...things, ...floor.doors.map((d) => openLeaf(d, cardinals)).filter(Boolean)];
     this.free = new Float32Array(this.nx * this.nz);
     this.inside = new Uint8Array(this.nx * this.nz);
-    const rooms = floor.rooms.flatMap((r) => r.parts.map((p) => p.bounds));
+    this.rooms = floor.rooms.flatMap((r) => r.parts.map((p) => p.bounds));
+  }
+
+  /** Measures the room around every cell, a few rows at a time. */
+  * survey() {
+    const { rooms } = this;
     for (let i = 0; i < this.free.length; i++) {
+      if (i % (this.nx * 4) === 0) yield;
       const { x, z } = this.at(i);
       this.free[i] = this.clearance(x, z);
       this.inside[i] = rooms.some((b) => x > b.minXM - 0.32 && x < b.maxXM + 0.32 && z > b.minZM - 0.32 && z < b.maxZM + 0.32) ? 1 : 0;
@@ -103,8 +114,11 @@ class Ground {
 
   clearance(x, z) {
     let best = 1;
-    for (const r of this.solid) best = Math.min(best, gapTo(r, x, z));
-    return best;
+    for (const r of this.solid) {
+      const g = gapTo2(r, x, z);
+      if (g < best) best = g;
+    }
+    return Math.sqrt(best);
   }
 
   /** Nothing but air between two points, at eye height (walls only, furniture is lower). */
@@ -221,9 +235,10 @@ function bestOrder(cost) {
 }
 
 /** Round the corners without ever coming closer to a wall or a sofa than the walk itself did. */
-function roundOff(ground, points, body, times) {
+function* roundOff(ground, points, body, times) {
   let now = points;
   for (let k = 0; k < times; k++) {
+    if (k % 8 === 0) yield;
     now = now.map((p, i) => {
       if (i === 0 || i === now.length - 1) return p;
       const x = p.x / 2 + (now[i - 1].x + now[i + 1].x) / 4;
@@ -239,6 +254,15 @@ function roundOff(ground, points, body, times) {
  * `at` is an index into `points`. `reach` is the longest walk, in metres, that fits the time.
  */
 export function planRoute(scene, reach = 20) {
+  const steps = planRouteSteps(scene, reach);
+  for (;;) {
+    const { done, value } = steps.next();
+    if (done) return value;
+  }
+}
+
+/** The same, in small pieces of work, so that a page can go on drawing in between. */
+export function* planRouteSteps(scene, reach = 20) {
   const floor = scene.floors[0];
   const door = scene.mainEntrance;
   const inward = { x: -scene.cardinals[door.side].x, z: -scene.cardinals[door.side].z };
@@ -249,12 +273,14 @@ export function planRoute(scene, reach = 20) {
     minZM: Math.min(env.outerBounds.minZM, wing.minZM), maxZM: Math.max(env.outerBounds.maxZM, wing.maxZM),
   };
   const ground = new Ground(floor, bounds, scene.cardinals);
+  yield* ground.survey();
   const hall = floor.rooms.find((r) => r.type === 'living') || floor.rooms[0];
   let best = null;
   for (const body of BODY_M) {
     const start = ground.stand({ x: door.cxM + inward.x * 0.35, z: door.czM + inward.z * 0.35 }, body);
     if (start < 0) continue;
     const first = ground.spread(start, body);
+    yield;
 
     // The visit ends where there is most air around the camera, in the hall.
     let end = -1;
@@ -293,7 +319,12 @@ export function planRoute(scene, reach = 20) {
     for (const outside of [2.2, 0.4]) {
       const stops = spots(outside).slice(0, 9);
       const all = stops.length;
-      for (const s of stops) if (!ways.has(s.spot)) ways.set(s.spot, ground.spread(s.spot, body));
+      yield;
+      for (const s of stops) {
+        if (ways.has(s.spot)) continue;
+        ways.set(s.spot, ground.spread(s.spot, body));
+        yield;
+      }
       let plan;
       for (;;) {
         const cells = [start, ...stops.map((s) => s.spot), end];
@@ -334,7 +365,7 @@ export function planRoute(scene, reach = 20) {
     at[i - 1] = points.length - 1;
   }
   for (const p of points) p.free = ground.clearance(p.x, p.z);
-  const walked = roundOff(ground, points, body, 160);
+  const walked = yield* roundOff(ground, points, body, 160);
   return {
     door,
     inward,

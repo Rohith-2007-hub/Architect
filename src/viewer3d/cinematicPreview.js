@@ -8,7 +8,7 @@
 
 import * as THREE from '../vendor/three/three.module.js';
 import { fitPoints, houseOutline, houseView } from './cameraController.js';
-import { planRoute } from './tourRoute.js';
+import { planRouteSteps } from './tourRoute.js';
 
 const RAD = Math.PI / 180;
 const RATE = 30; // stored camera positions per second; frames in between are blended
@@ -96,8 +96,26 @@ export class CinematicPreview {
 
   /** Work the walk out ahead of time, so that Play starts at once. */
   prepare() {
-    this.route ??= planRoute(this.scene, LONGEST_WALK_M) || false;
+    while (this.route == null) this._planOn();
     return this.route;
+  }
+
+  /** The next small piece of the plan for the walk. */
+  _planOn() {
+    this._steps ??= planRouteSteps(this.scene, LONGEST_WALK_M);
+    const { done, value } = this._steps.next();
+    if (done) this.route = value || false;
+  }
+
+  /** The same without holding up the page. `rest` waits for the next picture; `wanted` tells whether to go on. */
+  async getReadySlowly(rest, wanted) {
+    while (this.route == null) {
+      const from = performance.now();
+      while (this.route == null && performance.now() - from < 6) this._planOn();
+      await rest();
+      if (!wanted()) return;
+    }
+    this.getReady();
   }
 
   play() {
