@@ -145,3 +145,18 @@ dialog.box p {
     animation: none;
   }
 }
+
+.box-note {
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--sheet);
+}
+
+.share-box a[aria-disabled="true"] {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.share-box a {
+  text-decoration: none;
+}
