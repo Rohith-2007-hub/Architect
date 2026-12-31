@@ -173,7 +173,7 @@ function computeMergedAreaMap(rooms) {
  *
  * @param {object} candidate Validated candidate object from floorPlanEngine
  * @param {number} floorIndex 0 = Ground, 1 = First, 2 = Second
- * @param {object} [opts] { unit, showFurniture, showVastuGrid, showDimensions }
+ * @param {object} [opts] { unit, showFurniture, showVastuGrid, showDimensions, openingMarks }
  */
 export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
   const {
@@ -181,6 +181,7 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
     showFurniture = true,
     showVastuGrid = false,
     showDimensions = true,
+    openingMarks = null,
   } = opts;
 
   const fp = candidate.floors[floorIndex] || candidate.floors[0];
@@ -557,6 +558,17 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
   // 9. Windows & Ventilators (strictly on external walls!)
   for (const win of fp.windows || []) {
     drawWindow(out, win, px, py, vt);
+  }
+
+  // 9a. Marks that tie doors and windows to the builder's list
+  if (openingMarks) {
+    for (const o of [...(fp.connectivity?.doors || []), ...(fp.windows || [])]) {
+      const mark = openingMarks.get(o.id);
+      if (!mark) continue;
+      const vr = wallSegToViewRect(o, vt);
+      const [cx, cy, w] = [px(vr.x + vr.w / 2), py(vr.y + vr.h / 2), mark.length * 6 + 6];
+      out.push(`<rect x="${cx - w / 2}" y="${cy - 6.5}" width="${w}" height="13" rx="3" fill="#ffffff" stroke="#4a423c" stroke-width="0.8"/><text x="${cx}" y="${cy + 3.2}" text-anchor="middle" font-size="9" font-weight="700" fill="#2d2926">${mark}</text>`);
+    }
   }
 
   // 9b. Ground Floor 9"×9" RCC portico columns + clean non-overlapping overhang annotation
