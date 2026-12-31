@@ -1,13 +1,10 @@
 /**
- * The tools shown on the homepage. To add one: build its page, give it a route on the server
- * (with its own access rule in src/server/platform/pages.js) and mark it 'available' here.
+ * The ways to get a plan, in the order of the menu and of the homepage. To add one: build its page,
+ * give it a route with its own access rule in src/server/platform/pages.js and add it here.
  */
 export const FEATURES = Object.freeze([
-  { id: 'home-plan', title: 'Draw 2D Home Plan', status: 'available', route: '/studio', text: 'Enter your plot, compare plans and see your house in 3D.' },
-  { id: 'own-plan', title: 'Design It Yourself', status: 'available', route: '/design', text: 'Start with your empty plot, place the rooms you want and give them any size.' },
-  { id: 'upload-plan', title: 'Upload My Plan', status: 'available', route: '/design?upload=1', text: 'Bring a photo or PDF of a plan you already have and see it as a 3D house, the way it is drawn.' },
-  { id: 'future-1', title: 'Future Feature 1', status: 'soon' },
-  { id: 'future-2', title: 'Future Feature 2', status: 'soon' },
-  { id: 'future-3', title: 'Future Feature 3', status: 'soon' },
-  { id: 'future-4', title: 'Future Feature 4', status: 'soon' },
+  { id: 'home-plan', title: 'Draw 2D Home Plan', route: '/studio', action: 'Draw a plan', text: 'Enter your plot, compare plans and see your house in 3D.' },
+  { id: 'own-plan', title: 'Design It Yourself', route: '/design', action: 'Place my rooms', text: 'Start with your empty plot, place the rooms you want and give them any size.' },
+  { id: 'upload-plan', title: 'Upload My Plan', route: '/design?upload=1', action: 'Choose a file', text: 'Bring a photo or PDF of a plan you already have and see it as a 3D house, the way it is drawn.' },
+  { id: 'ready-plans', title: 'Ready Plans', route: '/plans', action: 'See 9 plans', text: 'Pick a finished plan for a 30×40, 30×50 or 40×60 plot and change what you like.' },
 ]);

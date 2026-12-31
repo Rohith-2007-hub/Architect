@@ -170,7 +170,7 @@ export function createPlatform({ rootDir, env = process.env, jobs, fetchImpl, re
 
       const needsAccounts = isApi || isAuthLink || PAGES[pathname].access !== 'open' || pathname === '/forgot-password';
       if (!config.ready) {
-        if (!needsAccounts) sendPage(res, 200, pages.render(pathname, { member: false }), isHead);
+        if (!needsAccounts) sendPage(res, 200, pages.render(pathname, { member: false, query }), isHead);
         else if (isPage) sendPage(res, 503, pages.message({ title: 'Accounts are not set up yet', text: 'This website still needs its Supabase address and publishable key.', action: { href: '/', text: 'Go to the homepage' } }), isHead);
         else sendJson(res, 503, { ok: false, code: 'NOT_SET_UP', message: 'Accounts are not set up yet.' });
         return { done: true };
@@ -195,7 +195,7 @@ export function createPlatform({ rootDir, env = process.env, jobs, fetchImpl, re
           redirect(res, pathname === '/reset-password' ? '/forgot-password?notice=link-expired' : `/login?${new URLSearchParams({ next: safeNext(q ? `${pathname}?${q}` : pathname, pathname) })}`);
         } else if (access === 'guest' && session) redirect(res, safeNext(query.get('next')));
         else if (pathname === '/reset-password' && !auth.mayReset(session.token)) redirect(res, '/account#password');
-        else sendPage(res, 200, pages.render(pathname, { member: Boolean(session) }), isHead);
+        else sendPage(res, 200, pages.render(pathname, { member: Boolean(session), query }), isHead);
         return { done: true };
       }
 

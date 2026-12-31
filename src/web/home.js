@@ -12,15 +12,20 @@ const phone = matchMedia('(max-width: 860px)');
 const toPricing = () => location.hash === '#pricing' && location.replace('/pricing');
 toPricing();
 addEventListener('hashchange', toPricing);
-const parts = [['/#features', 'features'], ['/#how', 'how'], ['/', 'main']].map(([href, id]) => ({ link: document.querySelector(`#siteNav a[href="${href}"]`), part: document.getElementById(id) }));
+const parts = [['/#how', 'how'], ['/', 'main']]
+  .map(([href, id]) => ({ link: document.querySelector(`#siteNav a[href="${href}"]`), part: document.getElementById(id) }))
+  .filter((p) => p.link); // signed-in people have no "How it works" in their menu
+const tools = document.getElementById('features');
 function markMenu() {
-  const now = parts.find((p) => p.part.getBoundingClientRect().top <= innerHeight * 0.4) || parts.at(-1);
+  // The steps end where the ways to start begin again.
+  const isPast = tools.getBoundingClientRect().top <= innerHeight * 0.4;
+  const now = (!isPast && parts.find((p) => p.part.getBoundingClientRect().top <= innerHeight * 0.4)) || parts.at(-1);
   for (const p of parts) {
     if (p === now) p.link.setAttribute('aria-current', p.part.id === 'main' ? 'page' : 'location');
     else p.link.removeAttribute('aria-current');
   }
 }
-markMenu();
+document.fonts.ready.then(markMenu); // measuring earlier would lay the page out twice
 addEventListener('scroll', markMenu, { passive: true });
 addEventListener('resize', markMenu);
 parts.at(-1).link.addEventListener('click', (e) => {
@@ -87,4 +92,4 @@ try {
 const seen = new IntersectionObserver((list) => {
   for (const e of list) e.target.classList.toggle('is-seen', e.isIntersecting);
 }, { threshold: 0.35 });
-for (const el of document.querySelectorAll('.tile, .plot')) seen.observe(el);
+for (const el of document.querySelectorAll('.tile, .plots li')) seen.observe(el);

@@ -1,4 +1,4 @@
-/** The tools on the homepage, each drawn as a plot at its own stage of building. */
+/** The ways to get a plan, each drawn as a plot at its own stage of building. */
 import { FEATURES } from '../../web/features.js';
 
 const at = (x, y, z = 0) => `${((x - y) * 0.866).toFixed(1)} ${((x + y) * 0.5 - z).toFixed(1)}`;
@@ -12,14 +12,8 @@ function block(x, y, z, w, d, h, cls = '') {
 }
 
 const grow = (i, inner) => `<g class="grow" style="--i:${i}">${inner}</g>`;
-const corners = [[14, 14], [80, 14], [14, 80], [80, 80]];
 
-const pegs = () =>
-  grow(0, [[12, 12], [86, 12], [12, 86], [86, 86]].map(([x, y]) => block(x, y, 0, 3, 3, 15, 'wood')).join('')) +
-  grow(1, `<path class="string" d="M${at(13, 13, 12)}L${at(87, 13, 12)}L${at(87, 87, 12)}L${at(13, 87, 12)}Z"/>`);
 const slab = () => grow(0, block(12, 12, 0, 77, 77, 7));
-const columns = (h) => slab() + corners.map(([x, y], i) => grow(i + 1, block(x, y, 7, 7, 7, h))).join('');
-const walls = (h) => slab() + grow(1, block(14, 14, 7, 72, 6, h)) + grow(2, block(14, 20, 7, 6, 66, h)) + grow(3, block(20, 80, 7, 66, 6, h * 0.55)) + grow(3, block(80, 20, 7, 6, 60, h * 0.55));
 
 function finished() {
   return (
@@ -46,19 +40,19 @@ function paper() {
   );
 }
 
-const STAGES = [finished, rooms, paper, pegs, slab, () => columns(26), () => walls(26)];
-
-const picture = (i) =>
-  `<svg viewBox="-92 -78 184 188" aria-hidden="true"><g class="ground">${block(0, 0, -7, 100, 100, 7, 'land')}</g>${STAGES[i % STAGES.length]()}</svg>`;
-
-/** The open tools as a short list of links, for the first screen and the dashboard. */
-export const startLinks = () =>
-  `<ul class="starts">${FEATURES.map((f, i) => (f.status === 'available' ? `<li><a href="${f.route}">${picture(i)}<span><b>${f.title}</b><small>${f.text}</small></span></a></li>` : '')).join('')}</ul>`;
-
-export function featurePlots() {
-  return `<ul class="plots">${FEATURES.map((f, i) =>
-    f.status === 'available'
-      ? `<li class="plot is-open"><a href="${f.route}">${picture(i)}<div><h3>${f.title}</h3><p>${f.text}</p><span class="btn btn-main">Open</span></div></a></li>`
-      : `<li class="plot">${picture(i)}<div><h3>${f.title}</h3><p class="soon">Coming soon</p></div></li>`
-  ).join('')}</ul>`;
+/** Three finished houses side by side, to choose from. */
+function choice() {
+  const house = (x, y, h, i) => grow(i, block(x, y, 7, 24, 24, h) + block(x - 2, y - 2, 7 + h, 28, 28, 3));
+  return slab() + house(18, 18, 34, 1) + house(56, 18, 20, 2) + house(18, 56, 20, 3) + grow(4, block(56, 56, 7, 24, 24, 12, 'wood') + block(54, 54, 19, 28, 28, 3, 'wood'));
 }
+
+const DRAWN = { 'home-plan': finished, 'own-plan': rooms, 'upload-plan': paper, 'ready-plans': choice };
+const picture = (f) =>
+  `<svg viewBox="-92 -78 184 188" aria-hidden="true"><g class="ground">${block(0, 0, -7, 100, 100, 7, 'land')}</g>${DRAWN[f.id]()}</svg>`;
+
+/** The ways to start as four big buttons, for the first screen and the dashboard. */
+export const startLinks = () =>
+  `<ul class="starts">${FEATURES.map((f) => `<li><a class="key" href="${f.route}"><span class="key-face">${picture(f)}<b>${f.title}</b></span><span class="key-go">${f.action}</span></a></li>`).join('')}</ul>`;
+
+export const featurePlots = () =>
+  `<ul class="plots">${FEATURES.map((f) => `<li><a class="key" href="${f.route}"><span class="key-face">${picture(f)}<h3>${f.title}</h3><span>${f.text}</span></span><span class="key-go">${f.action}</span></a></li>`).join('')}</ul>`;

@@ -7,12 +7,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BRAND } from './config.js';
 import { featurePlots, startLinks } from './featurePlots.js';
+import { FEATURES } from '../../web/features.js';
+import { readyCards } from './readyCards.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 /** access: 'open' for anyone, 'guest' for signed-out visitors only, 'member' for signed-in people. */
 export const PAGES = Object.freeze({
   '/': { file: 'home', layout: 'public', access: 'open', title: 'Draw your house plan and walk through it in 3D', script: 'home' },
+  '/plans': { file: 'plans', layout: 'public', access: 'open', title: 'Ready house plans' },
   '/pricing': { file: 'pricing', layout: 'public', access: 'open', title: 'Pricing' },
   '/about': { file: 'about', layout: 'public', access: 'open', title: 'About' },
   '/contact': { file: 'contact', layout: 'public', access: 'open', title: 'Contact' },
@@ -26,6 +29,8 @@ export const PAGES = Object.freeze({
   '/dashboard': { file: 'dashboard', layout: 'app', access: 'member', title: 'Dashboard', script: 'dashboard' },
   '/projects': { file: 'projects', layout: 'app', access: 'member', title: 'My projects', script: 'projects' },
   '/account': { file: 'account', layout: 'app', access: 'member', title: 'Profile and settings', script: 'account' },
+  // A plan someone shared. The plan itself travels in the part of the address that browsers never send us.
+  '/view': { file: 'view', layout: 'public', access: 'open', title: 'A house plan shared with you', script: 'view', isUnlisted: true },
   '/studio': { whole: 'index.html', access: 'member', title: 'Design studio' },
   '/design': { whole: 'design.html', access: 'member', title: 'Design it yourself' },
 });
@@ -35,37 +40,31 @@ const logo = (href) => `<a class="logo" href="${href}">${MARK}<span>${BRAND}</sp
 
 const link = (href, text, here) => `<a href="${href}"${href === here ? ' aria-current="page"' : ''}>${text}</a>`;
 
-const publicTop = (here, member) => `
-<header class="top"><div class="wrap top-row">
+/** One menu for the whole site. `here` is the address of the page on show. */
+const siteTop = (here, member, kind = '') => `
+<header class="top${kind}"><div class="${kind ? '' : 'wrap '}top-row">
   ${logo('/')}
   <button class="menu-btn" type="button" aria-expanded="false" aria-controls="siteNav"><span class="sr">Menu</span><i></i></button>
   <nav id="siteNav" class="top-nav" aria-label="Main">
-    ${link('/', 'Home', here)}<a href="/#how">How it works</a><a href="/#features">Tools</a>${link('/pricing', 'Pricing', here)}
-    ${member ? '<a href="/projects">My projects</a><a class="btn btn-main" href="/dashboard">Open dashboard</a>' : `${link('/login', 'Log in', here)}<a class="btn btn-main" href="/register">Get started</a>`}
+    ${link('/', 'Home', here)}${FEATURES.map((f) => link(f.route, f.title, here)).join('')}
+    ${member
+      ? `${link('/dashboard', 'Dashboard', here)}${link('/projects', 'My projects', here)}
+    <div class="me">
+      <a class="me-link" href="/account"${here === '/account' ? ' aria-current="page"' : ''}><span class="face" data-face></span><span data-me-name>Profile</span><span class="sr"> profile and settings</span></a>
+      <button class="link-btn" type="button" data-logout>Log out</button>
+    </div>`
+      : `<a href="/#how">How it works</a>${link('/pricing', 'Pricing', here)}${link('/login', 'Log in', here)}<a class="btn btn-main" href="/register">Get started</a>`}
   </nav>
 </div></header>`;
 
 const publicFoot = (contact) => `
 <footer class="foot"><div class="wrap foot-row">
   <div>${logo('/')}<p>House plans and 3D homes for Indian plots.</p></div>
-  <nav aria-label="Footer">${link('/pricing', 'Pricing')}${link('/about', 'About')}${link('/contact', 'Contact')}${link('/support', 'Support')}${link('/privacy', 'Privacy policy')}${link('/terms', 'Terms and conditions')}</nav>
+  <nav aria-label="Footer"><a href="/#how">How it works</a>${link('/pricing', 'Pricing')}${link('/about', 'About')}${link('/contact', 'Contact')}${link('/support', 'Support')}${link('/privacy', 'Privacy policy')}${link('/terms', 'Terms and conditions')}</nav>
   <p class="foot-mail"><a href="mailto:${esc(contact)}">${esc(contact)}</a></p>
 </div></footer>`;
 
-const appTop = (here) => `
-<header class="top top-app"><div class="wrap top-row">
-  ${logo('/')}
-  <button class="menu-btn" type="button" aria-expanded="false" aria-controls="siteNav"><span class="sr">Menu</span><i></i></button>
-  <nav id="siteNav" class="top-nav" aria-label="Main">
-    ${link('/', 'Home', here)}${link('/dashboard', 'Dashboard', here)}${link('/projects', 'My projects', here)}${link('/studio', 'Draw 2D plan', here)}${link('/design', 'Design it yourself', here)}
-    <div class="me">
-      <a class="me-link" href="/account"${here === '/account' ? ' aria-current="page"' : ''}><span class="face" data-face></span><span data-me-name>Profile</span><span class="sr"> profile and settings</span></a>
-      <button class="link-btn" type="button" data-logout>Log out</button>
-    </div>
-  </nav>
-</div></header>`;
-
-function shell({ title, layout, file, script, top, body, foot = '' }) {
+function shell({ title, layout, file, script, top, body, foot = '', isUnlisted = false }) {
   return `<!DOCTYPE html>
 <html lang="en-IN">
 <head>
@@ -73,7 +72,7 @@ function shell({ title, layout, file, script, top, body, foot = '' }) {
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="${layout === 'app' ? '#f1f0ee' : '#2d2926'}">
 <meta name="description" content="Enter your plot size, get Vastu-friendly house plans in seconds, and walk through the finished home in 3D.">
-<title>${esc(title)} | ${BRAND}</title>
+${isUnlisted ? '<meta name="robots" content="noindex">\n' : ''}<title>${esc(title)} | ${BRAND}</title>
 <link rel="preload" href="/assets/site/fonts/Inter.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="/assets/site/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/src/web/site.css">
@@ -94,16 +93,21 @@ ${script ? `<script type="module" src="/src/web/${script}.js"></script>` : ''}
 export function createPages({ rootDir, contactEmail }) {
   const read = (file) => fs.readFileSync(path.join(rootDir, file), 'utf8');
   return {
-    render(route, { member }) {
+    render(route, { member, query = new URLSearchParams() }) {
       const page = PAGES[route];
-      if (page.whole) return read(page.whole);
+      // The drawing pages keep a plain heading of their own for when they run without the website.
+      if (page.whole) {
+        const here = route === '/design' && query.has('upload') ? '/design?upload=1' : route;
+        return read(page.whole).replace(/<!--menu-->[\s\S]*?<!--\/menu-->/, () => siteTop(here, member, ' top-draw'));
+      }
       const body = read(`pages/${page.file}.html`)
         .replaceAll('{{brand}}', BRAND)
         .replaceAll('{{contact}}', esc(contactEmail))
         .replaceAll('{{start}}', member ? '/studio' : '/register')
         .replace('{{features}}', () => featurePlots())
+        .replace('{{ready}}', () => readyCards())
         .replace('{{starts}}', () => startLinks());
-      const top = page.layout === 'app' ? appTop(route) : page.layout === 'auth' ? `<header class="top"><div class="wrap top-row">${logo('/')}<a class="btn btn-quiet btn-small" href="/">Back to home</a></div></header>` : publicTop(route, member);
+      const top = page.layout === 'auth' ? `<header class="top"><div class="wrap top-row">${logo('/')}<a class="btn btn-quiet btn-small" href="/">Back to home</a></div></header>` : siteTop(route, member);
       return shell({ ...page, top, body, foot: page.layout === 'public' ? publicFoot(contactEmail) : '' });
     },
     message({ title, text, action }) {
