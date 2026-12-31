@@ -36,7 +36,13 @@ Files are in two private stores, `avatars` and `project-files`, under a folder n
 
 1. Add its page to `pages.js` in `src/server/platform/` with an access rule.
 2. Add its routes next to `projectRoutes.js`.
-3. Mark it `available` in `src/web/features.js`. The homepage lists every tool in that file, open or coming soon.
+3. Add it to `src/web/features.js`. The menu, the homepage and the dashboard list every tool in that file.
+
+## Ready plans, shared links and the PDF
+
+The nine ready plans are studio answers listed in `src/web/readyPlans.js`. After a change to the engine, draw their pictures again with `node scripts/make-ready-plans.mjs`; a test compares them.
+A shared link (`/view#…`, made in `src/web/shareLink.js`) holds the details a plan is drawn from. Nothing is stored, and the part after `#` never reaches the server.
+`src/ui/builderPdf.js` makes the PDF: the plans first, then lists from `src/engine/schedules.js` and `costEstimator.js`.
 
 ## The live house on the website
 
