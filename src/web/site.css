@@ -124,7 +124,7 @@ button { cursor: pointer; }
 .plots h3 { margin: 10px 0 8px; }
 .plots .key-face > span { display: block; color: #544d47; font-size: 16px; line-height: 1.5; }
 
-.blk .t { fill: #fff; }
+.blk .t { fill: #f0eae2; }
 .blk .l { fill: #d9d2c9; }
 .blk .r { fill: #b7ada2; }
 .land .t, .ground .t { fill: #bdb1a3; }
@@ -135,7 +135,9 @@ button { cursor: pointer; }
 .wood .r { fill: #8f6c4e; }
 .string { fill: none; stroke: #fff; stroke-width: 1.6; }
 .lit { fill: #e9d3b4; }
+.inside { fill: #dcd3c7; }
 .door { fill: #8a5a35; }
+.bar { fill: #7b6a5c; }
 .sheet .t { fill: #fff; }
 .ink { fill: none; stroke: #7b5b45; stroke-width: 2.2; stroke-linejoin: round; }
 
@@ -264,7 +266,7 @@ button { cursor: pointer; }
 @media (max-width: 800px) { .price-card { grid-template-columns: 1fr; border-radius: 28px; } }
 
 /* Reading pages */
-.is-public:not(.is-home, :has(.plans-page, .shared)) main { background: url('/assets/site/plan-lines.svg') calc(50% + 460px) 40px / 860px no-repeat; }
+.is-public:not(.is-home, :has(.plans-page, .shared)) main { background: url('/assets/site/plan-lines.svg?v=2') calc(50% + 460px) 40px / 860px no-repeat; }
 .text-page { padding-block: clamp(36px, 5vw, 72px) 96px; }
 .text-page > * { max-width: 720px; }
 .text-page h1 { margin-bottom: 24px; }
@@ -295,7 +297,7 @@ button { cursor: pointer; }
 @media (max-width: 860px) {
   .is-auth .top { position: static; }
   .is-auth .top .logo { color: inherit; }
-  .gate { display: block; min-height: 0; background: url('/assets/site/plan-lines.svg') 50% calc(100% - 16px) / 340px no-repeat; padding-bottom: 260px; }
+  .gate { display: block; min-height: 0; background: url('/assets/site/plan-lines.svg?v=2') 50% calc(100% - 16px) / 340px no-repeat; padding-bottom: 260px; }
   .gate-side { display: none; }
   .gate-main { padding: 24px 20px 40px; }
 }
@@ -333,7 +335,7 @@ button { cursor: pointer; }
 
 /* Signed-in pages */
 .is-app { background: var(--sheet); }
-.is-app::before { content: ''; position: fixed; right: -160px; bottom: -130px; z-index: -1; width: min(900px, 90vw); aspect-ratio: 192 / 132; background: url('/assets/site/plan-lines.svg') center / contain no-repeat; opacity: 0.22; animation: drift 26s ease-in-out infinite alternate; }
+.is-app::before { content: ''; position: fixed; right: -160px; bottom: -130px; z-index: -1; width: min(900px, 90vw); aspect-ratio: 192 / 132; background: url('/assets/site/plan-lines.svg?v=2') center / contain no-repeat; opacity: 0.22; animation: drift 26s ease-in-out infinite alternate; }
 @keyframes drift { to { transform: translate(-46px, -30px) rotate(-2.5deg); } }
 
 .desk { padding-block: 26px 110px; }
