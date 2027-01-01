@@ -321,6 +321,23 @@ h2 {
   outline-offset: -3px;
 }
 
+.segments label input:disabled,
+.segments label input:disabled + span {
+  cursor: not-allowed;
+}
+
+.segments label input:disabled + span {
+  align-content: center;
+  padding: 3px 8px;
+  background: none;
+  color: var(--muted);
+  line-height: 1.2;
+}
+
+.segments label small {
+  font-size: 11px;
+}
+
 .plot-summary {
   display: grid;
   grid-template-columns: 104px 1fr;

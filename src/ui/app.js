@@ -56,7 +56,7 @@ const els = {
   plotLength: document.getElementById('plotLength'),
   widthHint: document.getElementById('widthHint'),
   lengthHint: document.getElementById('lengthHint'),
-  buildingType: document.getElementById('buildingType'),
+  buildingType: document.getElementById('planForm').elements.buildingType,
   floors: document.getElementById('floorsSelect'),
   bhk: document.getElementById('bhkSelect'),
   parking: document.getElementById('parkingSelect'),
@@ -715,12 +715,6 @@ els.unit.addEventListener('change', () => {
 els.floors.addEventListener('change', () => {
   populateBhkDropdown(els.floors.value, els.bhk.value);
   refreshControls();
-});
-
-els.buildingType.addEventListener('change', () => {
-  if (els.buildingType.value !== 'individual') {
-    runGeneration({ clearAiPrefs: true });
-  }
 });
 
 els.form.addEventListener('submit', (e) => {

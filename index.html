@@ -71,6 +71,15 @@
         <div id="plotArea" aria-live="polite"></div>
       </div>
 
+      <!-- Only individual houses can be drawn today. Enable duplex once the engine can draw one. -->
+      <fieldset class="ask">
+        <legend>House type</legend>
+        <div class="segments">
+          <label><input type="radio" name="buildingType" value="individual" checked /><span>Individual</span></label>
+          <label><input type="radio" name="buildingType" value="duplex" disabled /><span>Duplex <small>Coming soon</small></span></label>
+        </div>
+      </fieldset>
+
       <div class="ask"><span>How many floors?</span>
         <select id="floorsSelect" name="floors" aria-label="How many floors?">
           <option value="G" selected>1 floor</option>
@@ -94,12 +103,6 @@
           <label><input id="hasDrawing" type="checkbox" /><span>Drawing room</span></label>
         </div>
       </fieldset>
-      <!-- Only individual houses can be drawn today, so this is not asked. -->
-      <select id="buildingType" name="buildingType" hidden>
-        <option value="individual" selected>Individual house</option>
-        <option value="duplex">Duplex</option>
-        <option value="rental">Rental building</option>
-      </select>
 
       <div class="draw-bar">
         <button id="btnGenerate" type="submit" class="btn btn-main">Show my plans</button>
