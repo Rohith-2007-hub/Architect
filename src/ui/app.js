@@ -8,6 +8,7 @@ import {
   toFeet,
 } from '../engine/floorPlanEngine.js';
 import { getVastuZoneForPoint } from '../engine/directionMapper.js';
+import { houseShell } from '../engine/houseShell.js';
 import { renderFloorPlanSvg } from '../renderer/svgPlanRenderer.js';
 import { plotFacts, roomSchedule, stairGapFt } from '../engine/schedules.js';
 import { downloadBuilderPdf } from './builderPdf.js';
@@ -296,7 +297,7 @@ function buildCompactPlanContext() {
       rearSetbackFt: c.plotGeom.setbacks.rear,
       sideLeftFt: s.left,
       sideRightFt: s.right,
-      stairGapFt: stairGapFt(c.externalStair, c.plotGeom),
+      stairGapFt: houseShell(c).hasStairs ? stairGapFt(c.externalStair, c.plotGeom) : null,
       mainEntranceSide: me?.side || c.plotGeom.facing,
       hasBackDoor: Boolean(c.floors[0]?.connectivity?.rearDoor),
       hasCornerBath: Boolean(c.rearCornerBath),
@@ -369,7 +370,7 @@ function buildCompactPlanContext() {
       depthFt: cand.rearCornerBath.depthFt,
       areaSqFt: cand.rearCornerBath.areaSqFt,
     } : null,
-    stairInfo: cand.externalStair ? {
+    stairInfo: houseShell(cand).hasStairs && cand.externalStair ? {
       positionLabel: cand.externalStair.positionLabel,
       attachSide: cand.externalStair.attachSide,
       stairWidthFt: cand.externalStair.stairWidthFt,

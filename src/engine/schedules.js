@@ -1,6 +1,7 @@
 /** The lists that go with a drawn plan: its rooms, its doors and windows, and the plot. */
 
 import { getVastuZoneForPoint } from './directionMapper.js';
+import { houseShell } from './houseShell.js';
 import { formatArea, formatCents, formatDims, formatLength } from './config/units.js';
 import { ARCH_CONSTANTS_FT as BUILT } from '../viewer3d/floorPlanDataAdapter.js';
 
@@ -43,7 +44,7 @@ export function roomSchedule(cand, floor, unit) {
     if (b) rows.push(row(null, b.name, b.corner, formatDims(b.widthFt, b.depthFt, unit), b.areaSqFt));
   }
   const s = cand.externalStair;
-  if (s) rows.push(row(null, 'Outside stairs', capital(s.attachSide), formatDims(s.stairWidthFt, s.stairDepthFt, unit), s.areaSqFt));
+  if (s && houseShell(cand).hasStairs) rows.push(row(null, 'Outside stairs', capital(s.attachSide), formatDims(s.stairWidthFt, s.stairDepthFt, unit), s.areaSqFt));
   return rows;
 }
 
@@ -76,7 +77,7 @@ export function plotFacts(cand, unit) {
   const house = houseSize(cand);
   const plotSqFt = geom.plotWidth * geom.plotLength;
   const gap = geom.setbacks.cardinal;
-  const stair = stairGapFt(cand.externalStair, geom);
+  const stair = houseShell(cand).hasStairs ? stairGapFt(cand.externalStair, geom) : null;
   return [
     ['Plot', formatDims(geom.plotWidth, geom.plotLength, unit)],
     ['Land', `${formatCents(plotSqFt)}, ${formatArea(plotSqFt, unit)}`],
