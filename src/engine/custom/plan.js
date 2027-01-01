@@ -341,18 +341,8 @@ export function buildCustomPlan(design, input, { furnish = true } = {}) {
     input: { ...input }, scores: { overall: 100 }, floors, deviations: [],
   };
   if (exact) candidate.isDrawn = true;
-  if (stair) stair.roofGateRect = roofGate(stair, floors[floorCount - 1]);
   problems.push(...findProblems({ design, placed, names, candidate, frame }));
   return { candidate, problems, canBuild: !problems.some((p) => p.stops3d) };
-}
-
-/** Where the last flight steps out onto the roof. */
-function roofGate(stair, top) {
-  const e = stair.stairInfo.upperLandingEdge;
-  const flat = e.orientation === 'h';
-  const near = flat ? { x: e.start, y: e.wallPos - 1.2, w: e.end - e.start, h: 2.4 } : { x: e.wallPos - 1.2, y: e.start, w: 2.4, h: e.end - e.start };
-  if (!top.rooms.some((r) => r.type !== 'open_terrace' && overlapArea(near, r) > 0.5)) return null;
-  return flat ? { x: e.start, y: r3(e.wallPos - 0.4), w: r3(e.end - e.start), h: 0.8 } : { x: r3(e.wallPos - 0.4), y: e.start, w: 0.8, h: r3(e.end - e.start) };
 }
 
 /** Name each window so that it can be moved, and put the moved ones where they were left. */

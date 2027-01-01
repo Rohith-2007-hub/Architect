@@ -255,7 +255,7 @@ test('Blender detection, 3-plan end-to-end generation, caching, security, and Wa
     return;
   }
 
-  assert.equal(MODEL_CACHE_VERSION, 'b53_v29', 'Cache version must match b53_v28');
+  assert.equal(MODEL_CACHE_VERSION, 'b53_v30', 'Cache version must match b53_v30');
 
   // Public status omits local executable path
   const pub = bm.getPublicStatus(info);
@@ -532,33 +532,74 @@ test('Blender detection, 3-plan end-to-end generation, caching, security, and Wa
   }
 });
 
-test('Stairs climb to the roof and the whole roof can be reached from them, for every facing', () => {
-  for (const facing of ['north', 'south', 'east', 'west']) {
-    for (const [floors, bhk] of [['G+1', 3], ['G+2', 5]]) {
-      const res = generateFloorPlans({ unit: 'ft', buildingType: 'individual', plotWidth: 35, plotLength: 55, facing, floors, bhk, parking: 'single_car', hasPooja: true, hasDrawing: false });
-      assert.ok(res.candidates.length > 0, `${facing} ${floors}`);
-      for (const cand of res.candidates) {
-        const sd = adaptFloorPlanTo3D(cand);
-        const label = `${facing} ${floors} ${cand.strategyId}`;
-        assert.equal(sd.externalStair.tiers, sd.floorCount, `${label}: stairs stop below the roof`);
-        assert.ok(sd.externalStair.roofGate?.bounds, `${label}: no opening from the stairs to the roof`);
-        const top = sd.floors[sd.floorCount - 1];
-        const front = sd.envelope.frontCeilingSlab.upperOuterBoundsList || sd.envelope.frontCeilingSlab.outerBoundsList;
-        const slabs = [...front, ...(top.roofBridges || []), ...top.enclosedSlabs];
-        const touch = (a, b) => {
-          const x = Math.min(a.maxXM, b.maxXM) - Math.max(a.minXM, b.minXM);
-          const z = Math.min(a.maxZM, b.maxZM) - Math.max(a.minZM, b.minZM);
-          return x > -0.24 && z > -0.24 && Math.max(x, z) > 0.7;
-        };
-        const reached = new Set(front.keys());
-        for (let grew = true; grew;) {
-          grew = false;
-          slabs.forEach((s, i) => {
-            if (!reached.has(i) && [...reached].some((j) => touch(s, slabs[j]))) { reached.add(i); grew = true; }
-          });
-        }
-        assert.equal(reached.size, slabs.length, `${label}: part of the roof is cut off from the stairs`);
-      }
+/** Whether a person can walk on one level from one spot to another, past everything that stands there. */
+function canWalk(colliders, area, y, from, to) {
+  const near = colliders.filter((c) => c.maxY > y + 0.35 && c.minY < y + 1.6);
+  const [step, body] = [0.06, 0.17];
+  const free = (x, z) => x > area.minXM && x < area.maxXM && z > area.minZM && z < area.maxZM
+    && !near.some((c) => x > c.minX - body && x < c.maxX + body && z > c.minZ - body && z < c.maxZ + body);
+  const key = (i, j) => `${i},${j}`;
+  const queue = [[0, 0]];
+  const seen = new Set([key(0, 0)]);
+  while (queue.length) {
+    const [i, j] = queue.pop();
+    const [x, z] = [from.x + i * step, from.z + j * step];
+    if (Math.hypot(x - to.x, z - to.z) < 0.15) return true;
+    for (const [a, b] of [[i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]]) {
+      if (!seen.has(key(a, b)) && free(from.x + a * step, from.z + b * step)) { seen.add(key(a, b)); queue.push([a, b]); }
     }
   }
-});
+  return false;
+}
+
+for (const facing of ['north', 'south', 'east', 'west']) {
+  test(`Stairs, side passage, roof and steel steps are right for ${facing} facing houses`, () => {
+    for (const [floors, bhk, w, l] of [['G', 2, 35, 50], ['G+1', 3, 30, 50], ['G+1', 4, 40, 60], ['G+2', 5, 35, 55]]) {
+      const res = generateFloorPlans({ unit: 'ft', buildingType: 'individual', plotWidth: w, plotLength: l, facing, floors, bhk, parking: 'single_car', hasPooja: true, hasDrawing: false });
+      for (const cand of res.candidates) {
+        const sd = adaptFloorPlanTo3D(cand);
+        const label = `${facing} ${w}x${l} ${floors} ${cand.strategyId}`;
+        const top = sd.floors[sd.floorCount - 1];
+        const { colliders } = new HouseBuilder(sd).house().manifest;
+        const plot = sd.plot.bounds;
+
+        // One plain roof over the house and the stairs, with one way in from the steel steps.
+        assert.equal(top.roofPlates.length, 1, `${label}: the roof has cuts`);
+        const [roof] = top.roofPlates;
+        const covers = (b) => roof.minXM <= b.minXM + 0.03 && roof.maxXM >= b.maxXM - 0.03 && roof.minZM <= b.minZM + 0.03 && roof.maxZM >= b.maxZM - 0.03;
+        for (const s of top.enclosedSlabs || []) assert.ok(covers(s), `${label}: a room stands outside the roof`);
+        const steps = sd.roofSteps;
+        assert.ok(steps && steps.floorIndex === sd.floorCount - 1 && !steps.inShaft, `${label}: no steel steps`);
+        const mid = (b) => ({ x: (b.minXM + b.maxXM) / 2, z: (b.minZM + b.maxZM) / 2 });
+        const foot = mid(steps.bounds);
+        const away = { north: [0, 1], south: [0, -1], east: [-1, 0], west: [1, 0] }[steps.direction];
+        const along = away[0] ? 'x' : 'z';
+        const half = (away[0] ? steps.bounds.wM : steps.bounds.dM) / 2;
+        foot[along] += (away[0] + away[1]) * (half + 0.25);
+        assert.ok(canWalk(colliders, plot, steps.topM, mid(steps.platform), mid(roof)), `${label}: the steps do not lead onto the roof`);
+
+        if (floors === 'G') {
+          assert.equal(sd.externalStair, null, `${label}: a single floor needs no stairs`);
+          continue;
+        }
+        const es = sd.externalStair;
+        assert.equal(es.flightTiers, sd.floorCount - 1, `${label}: no flight may go on to the roof`);
+        assert.ok(covers(es.outerBounds), `${label}: the stairs are not under the roof`);
+        sd.floors.forEach((f, i) => {
+          const walls = es.towerWalls.filter((t) => t.floorIndex === i);
+          assert.ok(walls.some((t) => t.side === facing), `${label}: floor ${i} stairs are open to the road`);
+          assert.ok(new Set(walls.map((t) => t.side)).size >= 2 && walls.some((t) => t.glass), `${label}: floor ${i} stairs need an outer wall and glass`);
+          if (!i) return;
+          assert.ok(f.passageSlabs.length, `${label}: floor ${i} has no passage`);
+          const edge = (side) => f.upperCompoundWalls.find((q) => q.side === side);
+          const back = { north: 'south', south: 'north', east: 'west', west: 'east' }[facing];
+          const wallsOut = f.upperCompoundWalls.map((q) => q.side);
+          assert.ok(edge(back) && wallsOut.length >= 2, `${label}: floor ${i} needs walls at the side and the back`);
+          const line = { north: ['minZM'], south: ['maxZM'], east: ['maxXM'], west: ['minXM'] }[back][0];
+          assert.ok(Math.abs(edge(back).bounds[line] - plot[line]) < 0.02, `${label}: the back wall is not on the plot line`);
+        });
+        assert.ok(canWalk(colliders, plot, top.baseElevM, mid(es.upperLandingBounds), foot), `${label}: the steel steps cannot be reached from the stairs`);
+      }
+    }
+  });
+}

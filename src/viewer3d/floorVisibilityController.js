@@ -18,19 +18,7 @@ export class FloorVisibilityController {
     this._meshGhostMats = new Map();
     this._meshOrigState = new Map();
     this._explodeDirty = true;
-    this._stairCover = this._findStairCover();
     this._apply();
-  }
-
-  /** The flat roof over the staircase: the parts of it that sit right at its top. */
-  _findStairCover() {
-    const parts = (this.house.root?.getObjectByName('external_staircase')?.children || []).filter((o) => o.isMesh);
-    const span = parts.map((o) => {
-      o.geometry.computeBoundingBox();
-      return o.geometry.boundingBox;
-    });
-    const top = Math.max(...span.map((b) => b.max.y));
-    return parts.filter((_, i) => span[i].min.y > top - 0.5);
   }
 
 
@@ -115,9 +103,6 @@ export class FloorVisibilityController {
   _apply() {
     const isAll = this.selectedFloor === 'all';
     const selIdx = Number(this.selectedFloor);
-
-    // It would hide the rooms below it when the house is open.
-    for (const part of this._stairCover) part.visible = isAll && this.showRoof;
 
     for (const fh of this.house.floorHandles) {
       const isSelected = isAll || fh.floorIndex === selIdx;

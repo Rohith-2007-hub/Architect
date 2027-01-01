@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process';
 import { BlenderExecutableManager } from './blenderExecutableManager.js';
 import { validateSceneInputForBlender, validateExportedBundle } from './modelValidationService.js';
 
-export const MODEL_CACHE_VERSION = 'b53_v29';
+export const MODEL_CACHE_VERSION = 'b53_v30';
 
 const HASH_RE = /^[a-f0-9]{16,64}$/;
 const ALLOWED_REL_EXT = new Set(['.glb', '.json', '.png']);
@@ -87,6 +87,7 @@ export function computeSceneGeometryHash(sceneData, scriptVersion = MODEL_CACHE_
     plot: sceneData.plot,
     envelope: sceneData.envelope,
     externalStair: sceneData.externalStair,
+    roofSteps: sceneData.roofSteps,
     parking: sceneData.parking,
     rearCornerBath: sceneData.rearCornerBath,
     floors: (sceneData.floors || []).map((f) => ({
@@ -98,7 +99,11 @@ export function computeSceneGeometryHash(sceneData, scriptVersion = MODEL_CACHE_
       cornerPillars: f.cornerPillars,
       parapetCornerPillars: f.parapetCornerPillars,
       terraceBridges: f.terraceBridges,
-      roofBridges: f.roofBridges,
+      passageSlabs: f.passageSlabs,
+      passageColumns: f.passageColumns,
+      upperCompoundWalls: f.upperCompoundWalls,
+      roofPlates: f.roofPlates,
+      roofGate: f.roofGate,
       rooms: f.rooms?.map((r) => ({ id: r.id, type: r.type, name: r.name, bbox: r.bbox, furniture: r.furniture })),
     })),
   });
