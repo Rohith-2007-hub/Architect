@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 696 896" width="696" height="896">
+  <title>Ground Floor</title>
+  <rect x="0" y="0" width="696" height="896" fill="#ffffff" />
+  <g id="plot-boundary" data-layer="plot">
+    <rect x="48.0" y="48.0" width="600.0" height="800.0" fill="none" stroke="#0f172a" stroke-width="2" stroke-dasharray="6,4" />
+  </g>
+  <g id="rooms" data-layer="rooms">
+    <rect id="room-living" x="328.0" y="108.0" width="220.0" height="280.0" fill="#f0fdf4" stroke="#94a3b8" stroke-width="1" />
+    <rect id="room-kitchen" x="328.0" y="388.0" width="220.0" height="140.0" fill="#fef3c7" stroke="#94a3b8" stroke-width="1" />
+    <rect id="room-master" x="108.0" y="388.0" width="220.0" height="280.0" fill="#eef2ff" stroke="#94a3b8" stroke-width="1" />
+    <rect id="room-bath1" x="108.0" y="108.0" width="120.0" height="120.0" fill="#e0f2fe" stroke="#94a3b8" stroke-width="1" />
+    <rect id="room-bed2" x="108.0" y="228.0" width="220.0" height="160.0" fill="#eef2ff" stroke="#94a3b8" stroke-width="1" />
+  </g>
+  <g id="walls" data-layer="walls">
+    <rect id="wall-0" x="108.0" y="93.0" width="440.0" height="15.0" fill="#1e293b" />
+    <rect id="wall-1" x="108.0" y="668.0" width="440.0" height="15.0" fill="#1e293b" />
+    <rect id="wall-2" x="93.0" y="108.0" width="15.0" height="560.0" fill="#1e293b" />
+    <rect id="wall-3" x="548.0" y="108.0" width="15.0" height="560.0" fill="#1e293b" />
+    <rect id="wall-4" x="328.0" y="108.0" width="7.5" height="560.0" fill="#1e293b" />
+  </g>
+  <g id="doors" data-layer="doors">
+    <line id="door-0" x1="548.0" y1="208.0" x2="548.0" y2="278.0" stroke="#b45309" stroke-width="4" />
+  </g>
+  <g id="windows" data-layer="windows">
+    <line id="win-1" x1="548.0" y1="428.0" x2="548.0" y2="488.0" stroke="#0284c7" stroke-width="5" />
+  </g>
+  <g id="labels" data-layer="labels">
+    <text x="438.0" y="244.0" text-anchor="middle" font-size="11" font-family="Arial, sans-serif" fill="#0f172a">Living Room</text>
+    <text x="438.0" y="258.0" text-anchor="middle" font-size="9" font-family="Arial, sans-serif" fill="#475569">11.0 × 14.0 ft</text>
+    <text x="438.0" y="454.0" text-anchor="middle" font-size="11" font-family="Arial, sans-serif" fill="#0f172a">Kitchen</text>
+    <text x="438.0" y="468.0" text-anchor="middle" font-size="9" font-family="Arial, sans-serif" fill="#475569">11.0 × 7.0 ft</text>
+    <text x="218.0" y="524.0" text-anchor="middle" font-size="11" font-family="Arial, sans-serif" fill="#0f172a">Master Bedroom</text>
+    <text x="218.0" y="538.0" text-anchor="middle" font-size="9" font-family="Arial, sans-serif" fill="#475569">11.0 × 14.0 ft</text>
+    <text x="168.0" y="164.0" text-anchor="middle" font-size="11" font-family="Arial, sans-serif" fill="#0f172a">Common Bath</text>
+    <text x="168.0" y="178.0" text-anchor="middle" font-size="9" font-family="Arial, sans-serif" fill="#475569">6.0 × 6.0 ft</text>
+    <text x="218.0" y="304.0" text-anchor="middle" font-size="11" font-family="Arial, sans-serif" fill="#0f172a">Bedroom 2</text>
+    <text x="218.0" y="318.0" text-anchor="middle" font-size="9" font-family="Arial, sans-serif" fill="#475569">11.0 × 8.0 ft</text>
+  </g>
+  <g id="dimensions" data-layer="dimensions">
+    <line x1="48.0" y1="26.0" x2="648.0" y2="26.0" stroke="#334155" stroke-width="1" />
+    <text x="348.0" y="21.0" text-anchor="middle" font-size="11" font-family="Arial, sans-serif" fill="#0f172a">30.0 ft</text>
+    <line x1="26.0" y1="48.0" x2="26.0" y2="848.0" stroke="#334155" stroke-width="1" />
+    <text x="20.0" y="448.0" text-anchor="middle" font-size="11" font-family="Arial, sans-serif" fill="#0f172a" transform="rotate(-90 20.0 448.0)">40.0 ft</text>
+  </g>
+</svg>

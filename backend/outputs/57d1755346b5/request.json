@@ -1,0 +1,68 @@
+{
+  "structured": {
+    "plot": {
+      "width": 30.0,
+      "length": 40.0,
+      "unit": "feet",
+      "shape": "rectangular"
+    },
+    "floors": 1,
+    "building_type": "individual",
+    "rooms": {
+      "bedrooms": 2,
+      "bathrooms": 1,
+      "kitchen": 1,
+      "living_room": 1,
+      "dining_room": 0,
+      "pooja_room": 0,
+      "drawing_room": 0,
+      "utility": 0,
+      "dimensions": null
+    },
+    "features": {
+      "parking": true,
+      "parking_type": "single_car",
+      "balcony": false,
+      "staircase": false,
+      "utility_area": false,
+      "lift": false
+    },
+    "preferences": {
+      "vastu": true,
+      "entrance": "east"
+    },
+    "setbacks": {
+      "front": 3.0,
+      "rear": 2.0,
+      "left": 2.0,
+      "right": 2.0
+    },
+    "rental": null,
+    "prompt_text": null,
+    "use_sdxl": false,
+    "export_formats": [
+      "svg",
+      "dxf",
+      "obj",
+      "gltf",
+      "json"
+    ]
+  },
+  "genplan_prompt": "Minimalist 2D architectural floor plan of a 30x40 ft rectangular plot, 1-floor individual residential house, 2 bedrooms, 1 bathrooms, 1 kitchen, living room, single car parking, east-facing entrance, Vastu compliant, clean black walls on pure white background, top-down orthographic view, no text, no labels",
+  "engine_input": {
+    "unit": "ft",
+    "plotWidth": 30.0,
+    "plotLength": 40.0,
+    "facing": "east",
+    "buildingType": "individual",
+    "floors": "G",
+    "bhk": 2,
+    "parking": "single_car",
+    "hasPooja": false,
+    "hasDrawing": false
+  },
+  "sdxl": {
+    "skipped": true,
+    "reason": "Disabled by default (fast deterministic mode)."
+  }
+}
