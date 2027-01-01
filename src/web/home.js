@@ -57,14 +57,16 @@ function position() {
 try {
   const { createHouse } = await import('./house3d.js');
   const place = () => (phone.matches ? { shift: 0, rise: 0.54 } : { shift: 0.46, rise: 0 });
+  // On a phone the first screen also holds the four buttons, so the house stands smaller below them.
+  const first = () => (phone.matches ? { ...VIEWS.hero, dist: 64, shift: 0, rise: 0.72 } : { ...VIEWS.hero, ...place() });
   const house = await createHouse(stage, {
-    goal: { ...VIEWS.hero, ...place() },
+    goal: first(),
     start: { t: 0, el: 1.15, dist: 52, dusk: 0 },
     drag: story,
   });
   stage.classList.add('is-ready');
   const built = house.total;
-  const viewOf = (i) => ({ t: built, ...VIEWS[scenes[i].dataset.scene] });
+  const viewOf = (i) => ({ t: built, ...(i ? { ...VIEWS[scenes[i].dataset.scene], ...place() } : first()) });
   let opening = scrollY < innerHeight * 0.3 && !calm;
   house.pace = opening ? 3.1 : 0;
 
@@ -78,7 +80,7 @@ try {
     view.t = between(a.t, b.t, i === 1 ? k : held);
     house.pace = opening ? 3.1 : 0;
     house.sway = 1 - (i === 0 ? held : i === 1 ? 1 - held : 0);
-    house.set({ ...view, ...place() });
+    house.set(view);
   };
   follow();
   addEventListener('scroll', follow, { passive: true });

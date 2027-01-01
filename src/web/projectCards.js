@@ -42,7 +42,7 @@ export function drawFailed(el, err, retry) {
 }
 
 export function drawEmpty(el) {
-  el.innerHTML = '<div class="empty"><img src="/assets/site/plan-lines.svg" alt=""><h3>No projects yet</h3><p>Draw your first plan and it will be saved here by itself.</p><a class="btn btn-main" href="/studio">Draw my first plan</a></div>';
+  el.innerHTML = '<div class="empty"><img src="/assets/site/plan-lines.svg?v=2" alt=""><h3>No projects yet</h3><p>Draw your first plan and it will be saved here by itself.</p><a class="btn btn-main" href="/studio">Draw my first plan</a></div>';
 }
 
 export function drawCards(el, list) {

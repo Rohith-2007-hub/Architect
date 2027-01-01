@@ -438,6 +438,9 @@ export class WalkthroughController {
           return fl.baseElevM;
         }
       }
+      for (const b of fl.passageSlabs || []) {
+        if (x >= b.minXM - 0.25 && x <= b.maxXM + 0.25 && z >= b.minZM - 0.25 && z <= b.maxZM + 0.25) return fl.baseElevM;
+      }
       for (const ob of this._upperFrontSlabs()) {
         if (x >= ob.minXM - 0.25 && x <= ob.maxXM + 0.25 && z >= ob.minZM - 0.25 && z <= ob.maxZM + 0.25) {
           return fl.baseElevM;
@@ -449,12 +452,7 @@ export class WalkthroughController {
     const nFloors = this.sceneData.floorCount;
     const roofElevM = this.sceneData.envelope.plinthHeightM + nFloors * (f0?.floorToFloorM || 3.048);
     if (Math.abs(roofElevM - curFootY) <= 0.9) {
-      const env = this.sceneData.envelope;
-      const roofRects = (nFloors === 1
-        ? [...(env.footprintBounds || [env.outerBounds]), env.frontWingOuterBounds, ...(env.frontCeilingSlab?.outerBoundsList || [])]
-        : [...(this.sceneData.floors[nFloors - 1].enclosedSlabs || []), ...(this.sceneData.floors[nFloors - 1].roofBridges || []), ...this._upperFrontSlabs()]
-      ).filter(Boolean);
-      for (const rb of roofRects) {
+      for (const rb of this.sceneData.floors[nFloors - 1].roofPlates || []) {
         if (x >= rb.minXM - 0.25 && x <= rb.maxXM + 0.25 && z >= rb.minZM - 0.25 && z <= rb.maxZM + 0.25) {
           return roofElevM;
         }

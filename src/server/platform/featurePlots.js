@@ -15,13 +15,29 @@ const grow = (i, inner) => `<g class="grow" style="--i:${i}">${inner}</g>`;
 
 const slab = () => grow(0, block(12, 12, 0, 77, 77, 7));
 
+/** A window or door on a wall that faces the road (front) or the side. */
+const front = (y, x0, x1, z0, z1, cls = 'lit') => face([[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]], cls);
+const side = (x, y0, y1, z0, z1) => face([[x, y0, z0], [x, y1, z0], [x, y1, z1], [x, y0, z1]], 'lit');
+
+/** One plain roof with a low wall round its edge; what shows inside is the floor and the two far walls. */
+function roof(x, y, z, w, d, h = 9, t = 3, cls = '') {
+  const [x0, y0, x1, y1] = [x + t, y + t, x + w - t, y + d - t];
+  const [top, low, deep] = [z + h, z + 3, h - 3];
+  return `<g class="blk ${cls}">${block(x, y, z, w, d, h, cls)}${face([[x0, y0, top], [x1, y0, top], [x1, y1, top], [x0, y1, top]], 'inside')}${face(
+    [[x0, y0, top], [x1, y0, top], [x1 - deep, y0, low], [x0, y0, low]], 'l')}${face([[x0, y0, top], [x0, y1, top], [x0, y1 - deep, low], [x0, y0, low]], 'r')}</g>`;
+}
+
+/** The house as we build it: a closed stair tower with glass, walls round the upper floor and one plain roof. */
 function finished() {
   return (
-    slab() + grow(1, block(16, 16, 7, 68, 68, 30)) +
-    grow(2, `<path class="lit" d="M${at(28, 84, 14)}L${at(48, 84, 14)}L${at(48, 84, 30)}L${at(28, 84, 30)}Z"/><path class="lit" d="M${at(84, 60, 14)}L${at(84, 34, 14)}L${at(84, 34, 30)}L${at(84, 60, 30)}Z"/><path class="door" d="M${at(58, 84, 7)}L${at(70, 84, 7)}L${at(70, 84, 29)}L${at(58, 84, 29)}Z"/>`) +
-    grow(3, block(12, 12, 37, 76, 76, 4)) + grow(4, block(16, 16, 41, 44, 68, 26)) +
-    grow(5, `<path class="lit" d="M${at(24, 84, 47)}L${at(50, 84, 47)}L${at(50, 84, 60)}L${at(24, 84, 60)}Z"/>`) +
-    grow(5, block(12, 12, 67, 52, 76, 4))
+    slab() +
+    grow(1, block(16, 14, 7, 64, 42, 27) + front(56, 44, 54, 7, 27, 'door') + front(56, 60, 74, 14, 27) + side(80, 24, 34, 14, 27) + side(80, 40, 50, 14, 27)) +
+    grow(2, block(12, 12, 34, 76, 44, 4)) +
+    grow(3, block(16, 14, 38, 64, 42, 25) + front(56, 44, 54, 38, 58, 'door') + front(56, 60, 74, 44, 57) + side(80, 24, 34, 47, 58) + side(80, 40, 50, 47, 58) + block(85, 12, 38, 3, 44, 9)) +
+    grow(2, block(80, 78, 7, 5, 5, 27) + block(38, 56, 34, 50, 30, 4)) +
+    grow(3, block(80, 78, 38, 5, 5, 25) + block(85, 56, 38, 3, 30, 9) + block(38, 83, 38, 50, 3, 9)) +
+    grow(4, block(14, 60, 7, 24, 28, 56) + front(88, 21, 31, 13, 57) + [24, 35, 46].map((z) => front(88, 21, 31, z, z + 1.6, 'bar')).join('')) +
+    grow(5, roof(12, 12, 63, 76, 78))
   );
 }
 
@@ -42,8 +58,8 @@ function paper() {
 
 /** Three finished houses side by side, to choose from. */
 function choice() {
-  const house = (x, y, h, i) => grow(i, block(x, y, 7, 24, 24, h) + block(x - 2, y - 2, 7 + h, 28, 28, 3));
-  return slab() + house(18, 18, 34, 1) + house(56, 18, 20, 2) + house(18, 56, 20, 3) + grow(4, block(56, 56, 7, 24, 24, 12, 'wood') + block(54, 54, 19, 28, 28, 3, 'wood'));
+  const house = (x, y, h, i, cls) => grow(i, block(x, y, 7, 24, 24, h, cls) + front(y + 24, x + 3, x + 8, 10, 4 + h) + front(y + 24, x + 13, x + 20, 7, 7 + Math.min(13, h - 3), 'door') + roof(x - 2, y - 2, 7 + h, 28, 28, 5, 2, cls));
+  return slab() + house(18, 18, 34, 1) + house(56, 18, 20, 2) + house(18, 56, 20, 3) + house(56, 56, 14, 4, 'wood');
 }
 
 /** One building, ready on the left and still open to choose on the right. */

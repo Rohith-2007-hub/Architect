@@ -944,39 +944,194 @@ def _add_rail_bar(name, p0_b, p1_b, radius, mat, col, parent):
     obj.rotation_quaternion = Vector((0, 0, 1)).rotation_difference(diff.normalized())
 
 
+def _build_tower_wall(w, mats, col, colliders, parent):
+    """One storey of a closed side of the stair tower: solid wall, tall glass for daylight, way in at the bottom."""
+    b = w["bounds"]
+    is_h = w["orientation"] == "h"
+    length = b["wM"] if is_h else b["dM"]
+    thick = b["dM"] if is_h else b["wM"]
+    start = b["minXM"] if is_h else b["minZM"]
+    line = b["czM"] if is_h else b["cxM"]
+    wid = w["id"]
+    y0, y1 = float(w["y0M"]), float(w["y1M"])
+    door, glass = w.get("door"), w.get("glass")
+
+    def put(tag, u0, u1, v0, v1, t, mat, uv=1.0, bevel=0.0, off=0.0):
+        if u1 - u0 < 0.004 or v1 - v0 < 0.004:
+            return
+        mid, y = start + (u0 + u1) / 2, (v0 + v1) / 2
+        if is_h:
+            make_uv_box(f"{wid}_{tag}", u1 - u0, v1 - v0, t, mid, y, line + off, mat, col, uv, parent, bevel=bevel)
+        else:
+            make_uv_box(f"{wid}_{tag}", t, v1 - v0, u1 - u0, line + off, y, mid, mat, col, uv, parent, bevel=bevel)
+
+    holes = sorted([h for h in (door, glass) if h], key=lambda h: h["localStartM"])
+    at = 0.0
+    for i, h in enumerate(holes):
+        u0, u1 = float(h["localStartM"]), float(h["localEndM"])
+        put(f"w{i}", at, u0, y0, y1, thick, mats["wall_exterior"], 2.6)
+        put(f"b{i}", u0, u1, y0, float(h["y0M"]), thick, mats["wall_exterior"], 2.6)
+        put(f"t{i}", u0, u1, float(h["y1M"]), y1, thick, mats["wall_exterior"], 2.6)
+        at = u1
+    put("wz", at, length, y0, y1, thick, mats["wall_exterior"], 2.6)
+
+    if glass:
+        u0, u1, v0, v1 = (float(glass[k]) for k in ("localStartM", "localEndM", "y0M", "y1M"))
+        f, d = 0.05, thick + 0.03
+        put("fl", u0, u0 + f, v0, v1, d, mats["window_frame"])
+        put("fr", u1 - f, u1, v0, v1, d, mats["window_frame"])
+        rows = max(2, int(round((v1 - v0) / 1.05)))
+        cols = max(1, int(round((u1 - u0) / 0.62)))
+        for r in range(rows + 1):
+            y = min(max(v0 + (v1 - v0) * r / rows, v0 + f / 2), v1 - f / 2)
+            put(f"fh{r}", u0 + f, u1 - f, y - f / 2, y + f / 2, d - 0.012, mats["window_frame"])
+        for c in range(1, cols):
+            u = u0 + (u1 - u0) * c / cols
+            put(f"fv{c}", u - 0.018, u + 0.018, v0 + f, v1 - f, d - 0.024, mats["window_frame"])
+        put("glass", u0 + f, u1 - f, v0 + f, v1 - f, 0.012, mats["balcony_glass"])
+    if door:
+        u0, u1, v1 = float(door["localStartM"]), float(door["localEndM"]), float(door["y1M"])
+        put("dl", u0 - 0.07, u0, 0.0, v1 + 0.07, thick + 0.04, mats["stone_clad"], 1.5)
+        put("dr", u1, min(length, u1 + 0.07), 0.0, v1 + 0.07, thick + 0.04, mats["stone_clad"], 1.5)
+        put("dt", u0, u1, v1, v1 + 0.07, thick + 0.04, mats["stone_clad"], 1.5)
+
+    spans = [(0.0, length)] if not door else [(0.0, float(door["localStartM"])), (float(door["localEndM"]), length)]
+    for u0, u1 in spans:
+        if u1 - u0 > 0.05:
+            lo, hi = start + u0, start + u1
+            colliders.append({
+                "minX": round(lo if is_h else b["minXM"], 4), "maxX": round(hi if is_h else b["maxXM"], 4),
+                "minZ": round(b["minZM"] if is_h else lo, 4), "maxZ": round(b["maxZM"] if is_h else hi, 4),
+                "minY": round(y0, 4), "maxY": round(y1, 4), "floorIndex": int(w["floorIndex"]),
+            })
+
+
+def _build_steel_steps(rs, mats, col, parent, colliders, stair_walk_zones):
+    """Plain painted steel steps up to the roof: open treads between two side plates, with handrails."""
+    b = rs["bounds"]
+    direction = rs["direction"]
+    is_z = direction in ("north", "south")
+    up = 1.0 if direction in ("south", "east") else -1.0
+    y0, y1 = float(rs["baseM"]), float(rs["topM"])
+    n = int(rs["treads"])
+    lo, hi = (b["minZM"], b["maxZM"]) if is_z else (b["minXM"], b["maxXM"])
+    first, last = (lo, hi) if up > 0 else (hi, lo)
+    line = b["cxM"] if is_z else b["czM"]
+    wide = b["wM"] if is_z else b["dM"]
+    steel, rail = mats["gate_metal"], mats["railing"]
+
+    def spot(u, v, y):
+        return (v, y, u) if is_z else (u, y, v)
+
+    def plate(tag, u0, u1, v0, v1, ya, yb, mat=steel, bevel=0.0):
+        x, y, z = spot((u0 + u1) / 2, (v0 + v1) / 2, (ya + yb) / 2)
+        su, sv = abs(u1 - u0), abs(v1 - v0)
+        make_uv_box(f"roof_steps_{tag}", sv if is_z else su, yb - ya, su if is_z else sv, x, y, z, mat, col, 1.0, parent, bevel=bevel)
+
+    def rod(tag, p, q, r):
+        _add_rail_bar(f"roof_steps_{tag}", g2b(*p), g2b(*q), r, rail, col, parent)
+
+    going = (hi - lo) / n
+    rise = (y1 - y0) / n
+    edges = (line - wide / 2 + 0.02, line + wide / 2 - 0.02)
+    for si in range(n):
+        u = first + up * (si + 0.5) * going
+        top = y0 + (si + 1) * rise
+        plate(f"tr{si}", u - 0.12, u + 0.12, line - wide / 2 + 0.03, line + wide / 2 - 0.03, top - 0.028, top, steel, 0.004)
+    for k, v in enumerate(edges):
+        make_inclined_slab(f"roof_steps_side{k}", spot(first, v, y0 + 0.02), spot(last, v, y1 - 0.06), 0.022, 0.17, is_z, steel, col, 1.0, parent)
+        for h, r, tag in ((0.92, 0.019, "hr"), (0.48, 0.010, "mr")):
+            rod(f"{tag}{k}", spot(first, v, y0 + rise + h), spot(last, v, y1 + h), r)
+        for p_i in range(4):
+            t = p_i / 3.0
+            u, y = first + (last - first) * t, y0 + rise + (y1 - y0 - rise) * t
+            rod(f"ps{k}{p_i}", spot(u, v, y - 0.05), spot(u, v, y + 0.92), 0.014)
+    zone = {"minX": round(b["minXM"], 4), "maxX": round(b["maxXM"], 4), "minZ": round(b["minZM"], 4), "maxZ": round(b["maxZM"], 4)}
+    stair_walk_zones.append({**zone, "yStart": round(y0, 4), "yEnd": round(y1, 4), "direction": direction})
+
+    pf = rs.get("platform")
+    if pf:
+        p0, p1 = (pf["minZM"], pf["maxZM"]) if is_z else (pf["minXM"], pf["maxXM"])
+        v0, v1 = (pf["minXM"], pf["maxXM"]) if is_z else (pf["minZM"], pf["maxZM"])
+        plate("deck", p0, p1, v0 + 0.004, v1, y1 - 0.045, y1 - 0.002, steel, 0.004)
+        # The roof lies on the side of the platform that the steps stand away from.
+        roof_v = v0 if rs.get("roofSide") in ("north", "west") else v1
+        far_v = v1 if roof_v == v0 else v0
+        end_u = p1 if up > 0 else p0
+        inset = 0.03 if far_v > roof_v else -0.03
+        for k, u in enumerate((p0 + 0.04, p1 - 0.04)):
+            rod(f"leg{k}", spot(u, far_v - inset, y0), spot(u, far_v - inset, y1 + 0.92), 0.022)
+        rod("leg2", spot(end_u - up * 0.04, roof_v + inset * 2, y1 - 0.05), spot(end_u - up * 0.04, roof_v + inset * 2, y1 + 0.92), 0.016)
+        for h, r, tag in ((0.92, 0.019, "ph"), (0.48, 0.010, "pm")):
+            rod(f"{tag}a", spot(p0 + 0.04, far_v - inset, y1 + h), spot(p1 - 0.04, far_v - inset, y1 + h), r)
+            rod(f"{tag}b", spot(end_u - up * 0.04, far_v - inset, y1 + h), spot(end_u - up * 0.04, roof_v + inset * 2, y1 + h), r)
+        zone = {"minX": round(pf["minXM"], 4), "maxX": round(pf["maxXM"], 4), "minZ": round(pf["minZM"], 4), "maxZ": round(pf["maxZM"], 4)}
+        stair_walk_zones.append({**zone, "yStart": round(y1, 4), "yEnd": round(y1, 4), "direction": "flat"})
+
+
 def _build_external_staircase(es, floor_to_floor_m, mats, col, colliders, stair_walk_zones):
     if not es:
         return
     stair_root = make_empty_group("external_staircase", (0, 0, 0), col)
     ob = es["outerBounds"]
     wt = max(0.18, float(es.get("wallThicknessM") or 0.18))
-    tiers = max(1, int(es.get("tiers") or (es["floorCount"] - 1 if es.get("floorCount", 1) > 1 else 1)))
+    n_floors = max(1, int(es.get("floorCount") or 1))
+    tiers = max(1, int(es.get("flightTiers") or 1))  # the top floor has no flight above it
     base_y = float(es["baseElevM"])
+    tower = es.get("towerWalls") or []
 
-    # Four sturdy corner RCC structural columns with plinth pads rising cleanly to headroom canopy
-    col_h = tiers * floor_to_floor_m + 2.48
-    for cx_m, cz_m, tag in [
-        (ob["minXM"] + wt / 2, ob["minZM"] + wt / 2, "nw"),
-        (ob["maxXM"] - wt / 2, ob["minZM"] + wt / 2, "ne"),
-        (ob["minXM"] + wt / 2, ob["maxZM"] - wt / 2, "sw"),
-        (ob["maxXM"] - wt / 2, ob["maxZM"] - wt / 2, "se"),
-    ]:
-        make_uv_box(f"stair_pad_{tag}", wt + 0.07, 0.22, wt + 0.07, cx_m, 0.11, cz_m, mats["plinth"], col, 1.0, stair_root)
-        make_uv_box(f"stair_col_{tag}", wt, col_h - 0.222, wt, cx_m, 0.222 + (col_h - 0.222) * 0.5, cz_m, mats["wall_exterior"], col, 1.8, stair_root)
-
-    # Overhead protective stair headroom canopy slab with clean dark perimeter coping fascia
-    hw_slab = ob["wM"] + 0.24
-    hd_slab = ob["dM"] + 0.24
-    make_uv_box("stair_headroom_slab", hw_slab, 0.15, hd_slab, ob["cxM"], col_h + 0.077, ob["czM"], mats["roof"], col, 1.6, stair_root)
-    make_uv_box("stair_headroom_fascia", hw_slab + 0.04, 0.075, hd_slab + 0.04, ob["cxM"], col_h + 0.193, ob["czM"], mats["compound_cap"], col, 1.0, stair_root, bevel=0.006)
-
-    for ti in range(tiers):
+    for ti in range(max(tiers, n_floors)):
         tg = make_empty_group(f"ext_stair_tier_{ti}", (0, 0, 0), col, stair_root)
         y0 = base_y + ti * floor_to_floor_m
         y_mid = y0 + floor_to_floor_m * 0.5
         y_top = y0 + floor_to_floor_m
+
+        walls = [w for w in tower if int(w["floorIndex"]) == ti]
+        for w in walls:
+            _build_tower_wall(w, mats, col, colliders, tg)
+        # Concrete columns in the corners that no wall stands in, up to the underside of the roof.
+        c_bot = 0.222 if ti == 0 else y0
+        c_top = y_top - (0.1524 if ti == n_floors - 1 else 0.0)
+        for cx_m, cz_m, tag in [
+            (ob["minXM"] + wt / 2, ob["minZM"] + wt / 2, "nw"),
+            (ob["maxXM"] - wt / 2, ob["minZM"] + wt / 2, "ne"),
+            (ob["minXM"] + wt / 2, ob["maxZM"] - wt / 2, "sw"),
+            (ob["maxXM"] - wt / 2, ob["maxZM"] - wt / 2, "se"),
+        ]:
+            if any(w["bounds"]["minXM"] - 0.03 < cx_m < w["bounds"]["maxXM"] + 0.03 and w["bounds"]["minZM"] - 0.03 < cz_m < w["bounds"]["maxZM"] + 0.03 for w in walls):
+                continue
+            if ti == 0:
+                make_uv_box(f"stair_pad_{tag}", wt + 0.07, 0.22, wt + 0.07, cx_m, 0.11, cz_m, mats["plinth"], col, 1.0, tg)
+            make_uv_box(f"stair_col_{ti}_{tag}", wt, c_top - c_bot, wt, cx_m, (c_bot + c_top) * 0.5, cz_m, mats["wall_exterior"], col, 1.8, tg)
+
         flights = es.get("flights", []) if ti == 0 else (es.get("upperFlights") or es.get("flights", []))
         landings = es.get("landings", []) if ti == 0 else (es.get("upperLandings") or es.get("landings", []))
+        ul = es.get("upperLandingBounds")
+        if ti >= tiers:
+            # Railing where the steps would go on up: here the well is open to the floor below.
+            f0 = flights[0] if flights else None
+            if ti == tiers and ul and f0:
+                fb, d = f0["bounds"], f0["direction"]
+                if d in ("north", "south"):
+                    edge = fb["minZM"] if d == "south" else fb["maxZM"]
+                    near = min(abs(edge - ul["minZM"]), abs(edge - ul["maxZM"])) < 0.12
+                    p, q = (fb["minXM"] + 0.03, y0, edge), (fb["maxXM"] - 0.03, y0, edge)
+                else:
+                    edge = fb["minXM"] if d == "east" else fb["maxXM"]
+                    near = min(abs(edge - ul["minXM"]), abs(edge - ul["maxXM"])) < 0.12
+                    p, q = (edge, y0, fb["minZM"] + 0.03), (edge, y0, fb["maxZM"] - 0.03)
+                if near and not es.get("stepsInWell"):
+                    for h_off, rad, tag in ((0.92, 0.023, "h"), (0.50, 0.012, "m"), (0.17, 0.012, "b")):
+                        _add_rail_bar(f"well_{tag}", g2b(p[0], y0 + h_off, p[2]), g2b(q[0], y0 + h_off, q[2]), rad, mats["railing"], col, tg)
+                    for p_i in range(5):
+                        t = p_i / 4.0
+                        make_cylinder(f"well_p{p_i}", 0.016, 0.94, g2b(p[0] + (q[0] - p[0]) * t, y0 + 0.45, p[2] + (q[2] - p[2]) * t), mats["railing"], col, 8, parent=tg)
+                    colliders.append({
+                        "minX": round(min(p[0], q[0]) - 0.03, 4), "maxX": round(max(p[0], q[0]) + 0.03, 4),
+                        "minZ": round(min(p[2], q[2]) - 0.03, 4), "maxZ": round(max(p[2], q[2]) + 0.03, 4),
+                        "minY": round(y0 + 0.1, 4), "maxY": round(y0 + 0.95, 4), "floorIndex": ti,
+                    })
+            continue
 
         for fi, fl in enumerate(flights):
             fb = fl["bounds"]
@@ -1078,7 +1233,6 @@ def _build_external_staircase(es, floor_to_floor_m, mats, col, colliders, stair_
             })
 
         # Upper arrival landing slab
-        ul = es.get("upperLandingBounds")
         if ul:
             make_uv_box(f"st_ul_{ti}", ul["wM"], 0.18, ul["dM"], ul["cxM"], y_top - 0.092, ul["czM"], mats["wall_exterior"], col, 1.4, tg)
             make_uv_box(f"st_ul_cap_{ti}", ul["wM"] + 0.02, 0.028, ul["dM"] + 0.02, ul["cxM"], y_top - 0.014, ul["czM"], mats["stair_tread"], col, 1.0, tg, bevel=0.004)
@@ -1108,6 +1262,8 @@ def _build_floor_tiles(floor_data, y_top, mats, col, parent):
             "minZM": b["minZM"], "maxZM": b["maxZM"],
             "type": "open_terrace", "mg": None,
         })
+    for b in floor_data.get("passageDecks") or []:
+        candidates.append({"minXM": b["minXM"], "maxXM": b["maxXM"], "minZM": b["minZM"], "maxZM": b["maxZM"], "type": "open_terrace", "mg": None})
     open_plan = {"living", "dining", "family_lounge", "passage"}
 
     seam_fills = []
@@ -1426,7 +1582,7 @@ def _front_slab_plates(env, level):
     return fcs.get("upperOuterBoundsList") or fcs.get("outerBoundsList") or []
 
 
-def _add_upper_slab_supports(fl, prev_fl, slab_in, slab_bot, pb, env, mats, fl_col, parent, colliders, vehicles):
+def _add_upper_slab_supports(fl, prev_fl, slab_in, slab_bot, pb, env, mats, fl_col, parent, colliders, resting=(), vehicles=()):
     """Emit structural perimeter drop-beams & columns under any upper slab overhang >= 0.90m past `prev_fl`'s enclosed footprint."""
     fi = fl["floorIndex"]
     prev_fi = prev_fl["floorIndex"]
@@ -1438,6 +1594,7 @@ def _add_upper_slab_supports(fl, prev_fl, slab_in, slab_bot, pb, env, mats, fl_c
     sup_in = [_clamp_plate(p["bounds"], 0.25, pb) for p in prev_fl.get("parts", []) if p["type"] != "open_terrace"]
     # The front slab stands on the porch columns, which repeat on every floor.
     sup_in.extend(_front_slab_plates(env, fi))
+    sup_in.extend(resting)
     sup_rects = disjoint_union_rects(sup_in)
 
     xs = _unique_coords([v for p in curr_rects + sup_rects for v in (p["minXM"], p["maxXM"])])
@@ -1555,11 +1712,15 @@ def _add_upper_slab_supports(fl, prev_fl, slab_in, slab_bot, pb, env, mats, fl_c
     prev_terraces = [p["bounds"] for p in prev_fl.get("parts", []) if p["type"] == "open_terrace"]
     prev_enclosed = [p["bounds"] for p in prev_fl.get("parts", []) if p["type"] != "open_terrace"]
     prev_walls = prev_fl.get("walls") or []
+    decks = prev_fl.get("passageDecks") or []
 
     placed = []
     for raw_x, raw_z, is_h, beam_u0, beam_u1 in col_pts:
         # Skip if already sitting on/adjacent to prev_fl enclosed bearing wall
         if any(r["minXM"] - 0.30 <= raw_x <= r["maxXM"] + 0.30 and r["minZM"] - 0.30 <= raw_z <= r["maxZM"] + 0.30 for r in prev_enclosed):
+            continue
+        # No column at the mouth of the side passage: the house wall beside it carries the beam there
+        if any(d["minXM"] - 0.12 <= raw_x <= d["maxXM"] + 0.12 and d["minZM"] - 0.12 <= raw_z <= d["maxZM"] + 0.12 for d in decks) and any(r["minXM"] - 0.95 <= raw_x <= r["maxXM"] + 0.95 and r["minZM"] - 0.95 <= raw_z <= r["maxZM"] + 0.95 for r in prev_enclosed):
             continue
         cx_c, cz_c = raw_x, raw_z
         # Nudge slightly along beam axis if colliding with a thin terrace divider wall/stub
@@ -1607,6 +1768,25 @@ def _add_upper_slab_supports(fl, prev_fl, slab_in, slab_bot, pb, env, mats, fl_c
             "minY": round(base_y, 4), "maxY": round(slab_bot, 4),
             "floorIndex": prev_fi,
         })
+
+
+def _build_passage(fl, prev_fl, y_top, slab_bot, mats, col, slab_parent, wall_parent, colliders):
+    """Solid wall on the outer edge of the open passage, in line with the compound wall below, and its columns."""
+    fi = fl["floorIndex"]
+    cap_oh = 0.026
+    for w in fl.get("upperCompoundWalls") or []:
+        b, h = w["bounds"], float(w["heightM"])
+        is_h = w["orientation"] == "h"
+        y = y_top - 0.002
+        make_uv_box(f"pw_f{fi}_{w['id']}", b["wM"], h, b["dM"], b["cxM"], y + h / 2, b["czM"], mats["compound_wall"], col, 2.8, wall_parent)
+        make_uv_box(f"pw_f{fi}_{w['id']}_cap", b["wM"] + (0.0 if is_h else 2 * cap_oh), 0.068, b["dM"] + (2 * cap_oh if is_h else 0.0), b["cxM"], y + h + 0.036, b["czM"], mats["compound_cap"], col, 1.0, wall_parent, bevel=0.006)
+        colliders.append({"minX": round(b["minXM"], 4), "maxX": round(b["maxXM"], 4), "minZ": round(b["minZM"], 4), "maxZ": round(b["maxZM"], 4), "minY": round(y_top, 4), "maxY": round(y_top + h, 4), "floorIndex": fi})
+    below = float(prev_fl["baseElevM"])
+    for ci, c in enumerate(fl.get("passageColumns") or []):
+        on_deck = bool(prev_fl.get("passageSlabs"))
+        base = below + TILE_TOP_OFFSET + 0.001 if on_deck else 0.002
+        _build_column_and_cap(f"pwcol_f{fi}_{ci}", c["cxM"], c["czM"], base, slab_bot - 0.024, mats, col, slab_parent, col_w=c["wM"])
+        colliders.append({"minX": round(c["minXM"], 4), "maxX": round(c["maxXM"], 4), "minZ": round(c["minZM"], 4), "maxZ": round(c["maxZM"], 4), "minY": round(base, 4), "maxY": round(slab_bot, 4), "floorIndex": prev_fl["floorIndex"]})
 
 
 def _prepare_furniture_item(item: dict, room: dict, walls: list) -> dict:
@@ -1856,6 +2036,9 @@ def build_house_scene(scene_data: dict, mats: dict) -> dict:
             return bx and bx["minXM"] - pad <= cx_p <= bx["maxXM"] + pad and bx["minZM"] - pad <= cz_p <= bx["maxZM"] + pad
         if hits_box(pk_box, 0.9) or hits_box(rb_box, 0.8) or hits_box(ob_env, 0.55):
             continue
+        # Nothing grows under the passage of the floor above, or where the steel steps stand.
+        if any(hits_box(sl, 0.3) for fl in scene_data["floors"] for sl in fl.get("passageSlabs") or []) or hits_box((scene_data.get("roofSteps") or {}).get("bounds"), 0.6):
+            continue
         build_shrub_planter(f"shrub_{ci}", cx_p, cz_p, mats, site_col, dark=(ci % 2 == 0))
         planters.append({"minXM": cx_p - 0.4, "maxXM": cx_p + 0.4, "minZM": cz_p - 0.4, "maxZM": cz_p + 0.4})
 
@@ -1926,11 +2109,13 @@ def build_house_scene(scene_data: dict, mats: dict) -> dict:
             s_h = max(0.05, slab_t - 0.004)
             s_cy = y_top - 0.002 - s_h * 0.5
             slab_bot = y_top - 0.002 - s_h
-            for ui, u in enumerate(disjoint_union_rects(slab_in)):
+            around = [_clamp_plate(r, 0.125, pb) for r in fl.get("passageSlabs") or []]
+            for ui, u in enumerate(disjoint_union_rects(slab_in + around)):
                 make_uv_box(f"slab_f{fi}_{ui}", u["wM"], s_h, u["dM"], u["cxM"], s_cy, u["czM"], mats["slab"], fl_col, 2.2, slab_grp)
             if fi >= 1:
                 _add_upper_slab_supports(fl, scene_data["floors"][fi - 1], slab_in, slab_bot, pb, env, mats, fl_col, slab_grp, colliders,
-                                         ((scene_data.get("parking") or {}).get("vehicles") or []) if fi == 1 else [])
+                                         vehicles=((scene_data.get("parking") or {}).get("vehicles") or []) if fi == 1 else [])
+                _build_passage(fl, scene_data["floors"][fi - 1], y_top, slab_bot, mats, fl_col, slab_grp, walls_grp, colliders)
         else:
             s_h = 0.028
             s_cy = y_top - 0.002 - s_h * 0.5
@@ -2018,14 +2203,11 @@ def build_house_scene(scene_data: dict, mats: dict) -> dict:
 
         # Ceiling planes & top-floor roof slab + continuous union parapet (water tank strictly OPT-IN!)
         ceil_in = [_clamp_plate(p["bounds"], 0.12 if p.get("mergeGroup") else 0.11, pb) for p in fl.get("parts", []) if p["type"] != "open_terrace"]
-        # 0.232 m reaches just past the wall face, so the house roof and the front slab meet with no slit.
-        roof_in = [_clamp_plate(p["bounds"], 0.232, pb) for p in fl.get("parts", []) if p["type"] != "open_terrace"] if is_top else []
-        # A set-back top floor is joined to the front slab by a roof walkway (computed in the adapter).
-        roof_bridges = (fl.get("roofBridges") or []) if is_top else []
-        for ob_f in front_outers + roof_bridges:
-            ceil_in.append(ob_f)
-            if is_top:
-                roof_in.append(ob_f)
+        # One plain roof over the whole house, its front balcony and the stairs (computed in the adapter).
+        roof_in = [_clamp_plate(r, 0.003, pb) for r in fl.get("roofPlates") or []] if is_top else []
+        ceil_in.extend(roof_in if is_top else front_outers)
+        if not is_top:
+            ceil_in.extend(scene_data["floors"][fi + 1].get("passageSlabs") or [])
         for ui, u in enumerate(disjoint_union_rects(ceil_in)):
             make_uv_box(f"ceil_f{fi}_{ui}", u["wM"], 0.022, u["dM"], u["cxM"], y_ceil - 0.013, u["czM"], mats["ceiling"], fl_col, 2.2, ceil_grp)
         if is_top:
@@ -2036,22 +2218,23 @@ def build_house_scene(scene_data: dict, mats: dict) -> dict:
                 make_uv_box(f"roof_f{fi}_{ui}", u["wM"], roof_h - 0.012, u["dM"], u["cxM"], roof_cy - 0.006, u["czM"], mats["wall_trim"], fl_col, 2.2, roof_grp)
             for ui, u in enumerate(disjoint_union_rects(roof_in)):
                 make_uv_box(f"roof_tile_f{fi}_{ui}", u["wM"], 0.012, u["dM"], u["cxM"], roof_cy + roof_h * 0.5 - 0.006, u["czM"], mats["roof"], fl_col, 2.2, roof_grp)
-            if fl.get("enclosedSlabs"):
-                if fi == 0 and front_outers:
-                    p_plates = plinth_plates + front_outers
-                else:
-                    p_plates = [_clamp_plate(s, 0.232, pb) for s in fl["enclosedSlabs"]] + front_outers + roof_bridges
-                # Only the gate at the top of the stairs is open; the rest of the edge keeps its guard wall.
-                cutouts = [es["roofGate"]["bounds"]] if es and (es.get("roofGate") or {}).get("bounds") else []
-                _build_union_roof_parapets(p_plates, 0.85, 0.15, y_ceil + slab_t, cutouts, mats, fl_col, colliders, fi, roof_grp)
+            if roof_in:
+                # Where no wall stands under the roof edge, a beam on columns carries it.
+                _add_upper_slab_supports({"floorIndex": fi + 1}, fl, roof_in, y_ceil - 0.024, pb, env, mats, fl_col, walls_grp, colliders, [es["outerBounds"]] if es else [])
+                # Only the way in from the steps is open; the rest of the edge has a low wall.
+                _build_union_roof_parapets(roof_in, 0.85, 0.15, y_ceil + slab_t, [fl["roofGate"]] if fl.get("roofGate") else [], mats, fl_col, colliders, fi, roof_grp)
                 # Overhead water tank ONLY when explicitly requested via scene_data["includeWaterTank"]!
-                if include_water_tank:
+                if include_water_tank and fl.get("enclosedSlabs"):
                     tslab = sorted(fl["enclosedSlabs"], key=lambda s: (s["minZM"], s["minXM"]))[0]
                     tk_x, tk_z, tk_y = tslab["minXM"] + 0.85, tslab["minZM"] + 0.85, y_ceil + slab_t + 0.002
                     make_cylinder(f"water_tank_f{fi}", 0.54, 1.02, g2b(tk_x, tk_y + 0.51, tk_z), mats["water_tank"], fl_col, 24, parent=roof_grp)
                     for rb_h in (0.28, 0.58, 0.86):
                         make_cylinder(f"water_tank_rib_f{fi}_{rb_h:.2f}", 0.565, 0.045, g2b(tk_x, tk_y + rb_h, tk_z), mats["water_tank"], fl_col, 24, parent=roof_grp)
                     make_cylinder(f"water_tank_lid_f{fi}", 0.24, 0.08, g2b(tk_x, tk_y + 1.06, tk_z), mats["compound_cap"], fl_col, 16, parent=roof_grp)
+
+        steps = scene_data.get("roofSteps")
+        if steps and int(steps["floorIndex"]) == fi:
+            _build_steel_steps(steps, mats, fl_col, walls_grp, colliders, stair_walk_zones)
 
     # 5. LIGHTING (Daylight vertical sky gradient + balanced cross-lit sun)
     _setup_sky_and_lighting(facing, env, pb, light_col)

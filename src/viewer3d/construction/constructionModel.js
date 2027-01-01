@@ -17,6 +17,7 @@ export const MOTION = Object.freeze({
 export const TONE = Object.freeze({ PLASTER: 0, CONCRETE: 1, FRAME: 2, TIMBER: 3, GLASS: 4, SET_OUT: 5 });
 
 const EPS = 0.004;
+const RAIL_BASE_M = 0.4; // as RAIL_BASE_H in the house builder
 
 function uniqueSorted(values) {
   const out = [];
@@ -267,6 +268,7 @@ function buildFloorSlab(b, sd, floor, start) {
     ...floor.parts.filter((p) => !p.isFrontSlabTerrace).map((p) => rectOf(p.bounds, 0.125, sd.plot.bounds)),
     ...front.map((r) => rectOf(r)),
     ...floor.terraceBridges.map((t) => rectOf(t.bounds, 0.02)),
+    ...(floor.passageSlabs || []).map((r) => rectOf(r, 0.125, sd.plot.bounds)),
   ];
   const y1 = floor.baseElevM - 0.002;
   const pieces = disjointRects(rects).map((r, i, all) => b.box(r, y1 - floor.slabThicknessM, y1, TONE.CONCRETE, {
@@ -309,13 +311,27 @@ function buildWalls(b, sd, floor, start, len, angleOf) {
     const [u0, u1] = alongX ? [r.x0, r.x1] : [r.z0, r.z1];
     const piece = (a, c, ya, yb) => b.box(alongX ? { ...r, x0: a, x1: c } : { ...r, z0: a, z1: c }, ya, yb, TONE.PLASTER, time);
     const owner = { ...r, ...time, motion: MOTION.RISE };
+    // Balcony edges of upper floors: a low wall, then glass under a hand rail, as in the finished house.
+    const isRailed = w.isParapet && floor.floorIndex > 0 && w.heightM > 0.75;
+    const line = alongX ? (r.z0 + r.z1) / 2 : (r.x0 + r.x1) / 2;
+    const thin = (a, c, ya, yb, half, tone) => {
+      const box = b.box(alongX ? { x0: a, x1: c, z0: line - half, z1: line + half } : { x0: line - half, x1: line + half, z0: a, z1: c }, ya, yb, tone, time);
+      if (box) box.isRailing = true;
+    };
+    const full = (a, c) => {
+      if (!isRailed || c - a < 0.05) return piece(a, c, y0, top);
+      piece(a, c, y0, y0 + RAIL_BASE_M);
+      thin(a + 0.03, c - 0.03, y0 + RAIL_BASE_M, top - 0.05, 0.008, TONE.GLASS);
+      thin(a, c, top - 0.05, top, 0.03, TONE.FRAME);
+      return null;
+    };
     let at = u0;
     const holes = w.openings
       .filter((o) => o.localEndM - o.localStartM > 0.05)
       .map((o) => ({ a: Math.max(u0, u0 + o.localStartM), c: Math.min(u1, u0 + o.localEndM), lo: y0 + o.sillM, hi: Math.min(top, y0 + o.sillM + o.heightM) }))
       .sort((p, q) => p.a - q.a);
     for (const o of holes) {
-      piece(at, o.a, y0, top);
+      full(at, o.a);
       piece(o.a, o.c, y0, o.lo);
       piece(o.a, o.c, o.hi, top);
       at = Math.max(at, o.c);
@@ -327,7 +343,7 @@ function buildWalls(b, sd, floor, start, len, angleOf) {
         if (o.hi < top - 0.01) b.edge(p(o.a, o.hi), p(o.c, o.hi), owner);
       }
     }
-    piece(at, u1, y0, top);
+    full(at, u1);
     (w.isParapet ? low : tall).push(owner);
   }
   for (const r of [...junctionGaps(floor), ...floor.cornerPillars.map((p) => rectOf(p))]) {
@@ -338,6 +354,9 @@ function buildWalls(b, sd, floor, start, len, angleOf) {
     const box = b.box(rectOf(p), y0, y0 + floor.parapetHeightM, TONE.PLASTER, nearestTime(rectOf(p)));
     if (box) low.push(box);
   }
+  // The solid wall round the open passage, last of this floor.
+  const around = (floor.upperCompoundWalls || []).map((w) => b.box(rectOf(w.bounds), y0, y0 + w.heightM + 0.07, TONE.PLASTER, { start: start + len - 1.7, dur: 1.4 })).filter(Boolean);
+  if (around.length) b.outline(around, y0, around[0].y1);
   b.outline(tall, y0, full);
   b.outline(low, y0, y0 + floor.parapetHeightM);
 
@@ -345,6 +364,11 @@ function buildWalls(b, sd, floor, start, len, angleOf) {
   (sd.envelope.frontCeilingSlab?.columns || []).forEach((c, i) => {
     const pad = floor.floorIndex > 0 ? 0.006 : 0;
     const box = b.box(rectOf(c.bounds, pad), floor.floorIndex > 0 ? y0 : 0.22, full, TONE.PLASTER, { start: start + lead + 0.3 + i * 0.25, dur: 1.6 });
+    if (box) b.boxEdges(box);
+  });
+  // Columns under the passage of the floor above.
+  (sd.floors[floor.floorIndex + 1]?.passageColumns || []).forEach((c, i) => {
+    const box = b.box(rectOf(c), floor.floorIndex > 0 ? y0 : 0, full, TONE.PLASTER, { start: start + lead + 0.5 + i * 0.1, dur: 1.6 });
     if (box) b.boxEdges(box);
   });
 }
@@ -380,31 +404,76 @@ function buildStairTier(b, stair, tier, storey, start, len) {
   if (stair.upperLandingBounds) slab(stair.upperLandingBounds, y0 + storey, start + len - 0.9);
 }
 
-function buildStairFrame(b, stair, tiers, storey, w) {
+/** The closed sides of the stair tower with their glass, and columns in the corners without a wall. */
+function buildStairTower(b, stair, floors, storey, w) {
   const o = stair.outerBounds;
   const t = Math.max(0.18, stair.wallThicknessM || 0.18);
-  const top = tiers * storey + 2.48;
   const corners = [[o.minXM, o.minZM], [o.maxXM - t, o.minZM], [o.minXM, o.maxZM - t], [o.maxXM - t, o.maxZM - t]];
-  corners.forEach(([x, z], i) => {
-    const r = { x0: x, x1: x + t, z0: z, z1: z + t };
-    // The columns climb with the house, one storey at a time, and finish under the stair cover.
-    const cuts = [0];
-    for (let k = 1; k <= tiers; k++) cuts.push(Math.min(top, stair.baseElevM + k * storey));
-    cuts.push(top);
+  floors.forEach((floor, k) => {
+    const start = w.walls.start + k * w.wallsPerFloor + 0.6;
+    const walls = (stair.towerWalls || []).filter((q) => q.floorIndex === k);
     const owners = [];
-    for (let k = 0; k + 1 < cuts.length; k++) {
-      const wallFloor = w.walls.start + k * w.wallsPerFloor;
-      const start = wallFloor < w.walls.end - 0.1 ? wallFloor + 0.6 + i * 0.2 : w.roof.start + 0.5 + i * 0.1 + (k === tiers ? 0.6 : 0);
-      const box = b.box(r, cuts[k], cuts[k + 1], TONE.PLASTER, { start, dur: k === tiers ? 1 : 1.7 });
-      if (box) owners.push(box);
-    }
-    owners.forEach((box, k) => {
-      for (const [ex, ez] of [[r.x0, r.z0], [r.x1, r.z0], [r.x0, r.z1], [r.x1, r.z1]]) b.edge([ex, box.y0, ez], [ex, box.y1, ez], box);
-      if (k === owners.length - 1) b.outline([box], box.y1 - 0.01, box.y1);
+    walls.forEach((q, i) => {
+      const r = rectOf(q.bounds);
+      const alongX = q.orientation === 'h';
+      const from = alongX ? r.x0 : r.z0;
+      const time = { start: start + i * 0.5, dur: 1.8, base: q.y0M, height: q.y1M - q.y0M };
+      const piece = (a, c, ya, yb, tone = TONE.PLASTER, more = time) => b.box(alongX ? { ...r, x0: from + a, x1: from + c } : { ...r, z0: from + a, z1: from + c }, ya, yb, tone, more);
+      const holes = [q.door, q.glass].filter(Boolean).sort((p, n) => p.localStartM - n.localStartM);
+      let at = 0;
+      for (const h of holes) {
+        piece(at, h.localStartM, q.y0M, q.y1M);
+        piece(h.localStartM, h.localEndM, q.y0M, h.y0M);
+        piece(h.localStartM, h.localEndM, h.y1M, q.y1M);
+        at = h.localEndM;
+      }
+      piece(at, alongX ? r.x1 - r.x0 : r.z1 - r.z0, q.y0M, q.y1M);
+      owners.push({ ...r, ...time, motion: MOTION.RISE });
+      const g = q.glass;
+      if (!g) return;
+      const late = { start: w.openings.start + 0.6 + k * 0.5 + i * 0.3, dur: 0.9 };
+      const mid = alongX ? (r.z0 + r.z1) / 2 : (r.x0 + r.x1) / 2;
+      const thin = (a, c, ya, yb, half, tone) => b.box(alongX ? { x0: from + a, x1: from + c, z0: mid - half, z1: mid + half } : { x0: mid - half, x1: mid + half, z0: from + a, z1: from + c }, ya, yb, tone, late);
+      thin(g.localStartM, g.localStartM + 0.05, g.y0M, g.y1M, 0.08, TONE.FRAME);
+      thin(g.localEndM - 0.05, g.localEndM, g.y0M, g.y1M, 0.08, TONE.FRAME);
+      const rows = Math.max(2, Math.round((g.y1M - g.y0M) / 1.05));
+      for (let n = 0; n <= rows; n++) {
+        const y = Math.min(Math.max(g.y0M + ((g.y1M - g.y0M) * n) / rows, g.y0M + 0.025), g.y1M - 0.025);
+        thin(g.localStartM + 0.05, g.localEndM - 0.05, y - 0.025, y + 0.025, 0.07, TONE.FRAME);
+      }
+      thin(g.localStartM + 0.05, g.localEndM - 0.05, g.y0M + 0.05, g.y1M - 0.05, 0.007, TONE.GLASS);
+    });
+    b.outline(owners, owners[0]?.base, owners[0] ? owners[0].base + owners[0].height : 0);
+    const y0 = k ? stair.baseElevM + k * storey : 0;
+    const y1 = stair.baseElevM + (k + 1) * storey - (k === floors.length - 1 ? 0.1524 : 0);
+    corners.forEach(([x, z], i) => {
+      const r = { x0: x, x1: x + t, z0: z, z1: z + t };
+      const mx = x + t / 2;
+      const mz = z + t / 2;
+      if (walls.some(({ bounds: q }) => q.minXM - 0.03 < mx && mx < q.maxXM + 0.03 && q.minZM - 0.03 < mz && mz < q.maxZM + 0.03)) return;
+      const box = b.box(r, y0, y1, TONE.PLASTER, { start: start + i * 0.2, dur: 1.7 });
+      if (box) for (const [ex, ez] of [[r.x0, r.z0], [r.x1, r.z0], [r.x0, r.z1], [r.x1, r.z1]]) b.edge([ex, y0, ez], [ex, y1, ez], box);
     });
   });
-  const cover = b.box(rectOf(o, 0.12), top + 0.002, top + 0.23, TONE.CONCRETE, { start: w.roof.end - 1.9, dur: 1.5, motion: MOTION.SETTLE });
-  if (cover) b.boxEdges(cover);
+}
+
+/** Steel steps from the top floor up to the roof. */
+function buildRoofSteps(b, s, w) {
+  const r = rectOf(s.bounds);
+  const alongZ = s.direction === 'north' || s.direction === 'south';
+  const forward = s.direction === 'south' || s.direction === 'east';
+  const [u0, u1] = alongZ ? [r.z0, r.z1] : [r.x0, r.x1];
+  const run = (u1 - u0) / s.treads;
+  const start = w.roof.end - 2.6;
+  for (let i = 0; i < s.treads; i++) {
+    const a = forward ? u0 + i * run : u1 - (i + 1) * run;
+    const top = s.baseM + ((i + 1) * (s.topM - s.baseM)) / s.treads;
+    const box = b.box(alongZ ? { ...r, z0: a, z1: a + run } : { ...r, x0: a, x1: a + run }, top - 0.03, top, TONE.FRAME, { start: start + (i / s.treads) * 1.2, dur: 0.5 });
+    if (box) b.boxEdges(box);
+  }
+  if (!s.platform) return;
+  const deck = b.box(rectOf(s.platform), s.topM - 0.045, s.topM - 0.002, TONE.FRAME, { start: start + 1.3, dur: 0.8, motion: MOTION.SETTLE });
+  if (deck) b.boxEdges(deck);
 }
 
 function buildOpenings(b, floor, start, end, angleOf) {
@@ -476,28 +545,21 @@ function buildOpenings(b, floor, start, end, angleOf) {
 }
 
 function buildRoof(b, sd, w, angleOf) {
-  const env = sd.envelope;
   const top = sd.floors[sd.floors.length - 1];
-  const single = sd.floors.length === 1;
-  const fcs = env.frontCeilingSlab || {};
-  const front = ((single || !fcs.upperOuterBoundsList?.length) ? fcs.outerBoundsList : fcs.upperOuterBoundsList) || [];
-  const extra = [...front, ...(top.roofBridges || [])].map((r) => rectOf(r));
+  const house = (top.roofPlates || []).map((r) => rectOf(r));
   const y0 = top.baseElevM + top.clearWallHeightM + 0.002;
   const y1 = y0 + top.slabThicknessM - 0.002;
-  const house = top.enclosedSlabs.map((r) => rectOf(r, 0.232, sd.plot.bounds));
   if (!house.length) return;
-  const plates = disjointRects([...house, ...extra]).sort((p, q) => angleOf((p.x0 + p.x1) / 2, (p.z0 + p.z1) / 2) - angleOf((q.x0 + q.x1) / 2, (q.z0 + q.z1) / 2));
+  const plates = disjointRects(house).sort((p, q) => angleOf((p.x0 + p.x1) / 2, (p.z0 + p.z1) / 2) - angleOf((q.x0 + q.x1) / 2, (q.z0 + q.z1) / 2));
   const spread = Math.min(1, plates.length * 0.2);
   const pieces = plates.map((r, i) => b.box(r, y0, y1, TONE.CONCRETE, {
     start: w.roof.start + 0.1 + (i / plates.length) * spread, dur: 1.5, motion: MOTION.SETTLE,
   })).filter(Boolean);
   b.outline(pieces, y0, y1, true);
 
-  // Guard wall round the roof edge, open only where the stairs arrive.
-  const rim = single && front.length
-    ? [env.outerBounds, env.frontWingOuterBounds].filter(Boolean).map((r) => rectOf(r)).concat(extra)
-    : [...house, ...extra];
-  const gate = sd.externalStair?.roofGate?.bounds;
+  // Guard wall round the roof edge, open only where the steps arrive.
+  const rim = house;
+  const gate = top.roofGate;
   const t = 0.15;
   const owners = [];
   const bands = [];
@@ -606,13 +668,8 @@ export function buildConstructionModel(sceneData, windows) {
 
   const stair = sceneData.externalStair;
   if (stair) {
-    const tiers = Math.max(1, Number(stair.tiers) || 1);
-    buildStairFrame(b, stair, tiers, storey, windows);
-    for (let t = 0; t < tiers; t++) {
-      // The last flight climbs to the roof, so it may belong to the roof stage.
-      const inWalls = t < sceneData.floors.length;
-      buildStairTier(b, stair, t, storey, inWalls ? windows.walls.start + t * per + 1.2 : windows.roof.start, inWalls ? per - 1.3 : 3);
-    }
+    buildStairTower(b, stair, sceneData.floors, storey, windows);
+    for (let t = 0; t < stair.flightTiers; t++) buildStairTier(b, stair, t, storey, windows.walls.start + t * per + 1.2, per - 1.3);
   }
 
   const oLen = windows.openings.end - windows.openings.start;
@@ -621,6 +678,7 @@ export function buildConstructionModel(sceneData, windows) {
     buildOpenings(b, floor, start, start + oLen * (all.length > 1 ? 0.55 : 1), angleOf);
   });
   buildRoof(b, sceneData, windows, angleOf);
+  if (sceneData.roofSteps) buildRoofSteps(b, sceneData.roofSteps, windows);
   buildSite(b, sceneData, windows, angleOf);
   return { boxes: b.boxes, edges: b.edges, rooms: roomLoops(sceneData.floors[0]) };
 }

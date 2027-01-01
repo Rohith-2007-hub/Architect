@@ -8,6 +8,7 @@
 
 import { formatLength, formatDims, formatArea, formatCents, roundFt } from '../engine/config/units.js';
 import { getVastuZoneForPoint } from '../engine/directionMapper.js';
+import { houseShell } from '../engine/houseShell.js';
 
 export const ROOM_FILLS = Object.freeze({
   living:         '#f9f8f7',
@@ -187,6 +188,10 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
   const fp = candidate.floors[floorIndex] || candidate.floors[0];
   const geom = candidate.plotGeom;
   const isGround = fp.floorIndex === 0;
+  const shell = houseShell(candidate);
+  const stair = shell.hasStairs ? candidate.externalStair : null;
+  const passage = isGround ? null : shell.passage;
+  const stepsHere = shell.steps?.floorIndex === fp.floorIndex && !shell.steps.inShaft ? shell.steps : null;
 
   const vt = createViewTransform(geom.facing, geom.plotW, geom.plotH);
 
@@ -346,7 +351,7 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
 
   // 3c. Ground Floor Extended Ceiling / Portico Slab projection (to 1 ft back of front compound wall)
   if (isGround && geom.frontCeilingSlab?.outerRects?.length) {
-    drawGroundCeilingSlabProjection(out, geom, candidate.externalStair, px, py, ps, vt);
+    drawGroundCeilingSlabProjection(out, geom, stair, px, py, ps, vt);
   }
 
   // 4. Outer building shell (dark 9" external wall fill — seamless L-shape when Option 3 adds frontWingRect!
@@ -376,6 +381,7 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
     ? { ...geom.frontCeilingSlab, outerRects: upperMeta.upperFrontSlabOuterRects, clearTerraceRects: upperMeta.upperFrontSlabClearRects }
     : (geom.frontCeilingSlab || null);
 
+  if (passage) drawPassage(out, passage, px, py, ps, vt);
   if (fp.shell) {
     drawHandDrawnShell(out, fp, px, py, ps, vt);
   } else if (terraceRooms.length > 0) {
@@ -384,9 +390,10 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
       frontCeilingSlab: frontSlabForFloor,
       vOuter,
       vWingOuter,
-      vExtStair: candidate.externalStair?.rect ? vt.toViewRect(candidate.externalStair.rect) : null,
+      vExtStair: stair?.rect ? vt.toViewRect(stair.rect) : null,
       internalWalls: fp.connectivity?.internalWalls || [],
       upperStairDoor: fp.connectivity?.upperStairDoor || null,
+      vPassage: (passage?.slabs || []).map((r) => vt.toViewRect(r)),
     });
   } else {
     out.push(`<rect x="${px(vOuter.x)}" y="${py(vOuter.y)}" width="${ps(vOuter.w)}" height="${ps(vOuter.h)}" fill="#312c28"/>`);
@@ -406,10 +413,10 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
 
   // 4b. External attached staircase (shown identically on Ground, First, and Second floors,
   //     with an explicit flat concrete upper-floor landing slab on First & Second floors!)
-  if (candidate.externalStair) {
+  if (stair) {
     drawExternalStaircase(
       out,
-      candidate.externalStair,
+      stair,
       fp.floorIndex,
       candidate.floors.length,
       px,
@@ -419,7 +426,9 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
       vt,
       fp.connectivity?.upperStairDoor || null
     );
+    drawStairGlass(out, shell.stairWalls[fp.floorIndex] || [], px, py, ps, vt);
   }
+  if (stepsHere) drawRoofSteps(out, stepsHere, px, py, ps, vt);
 
   // 5. Rooms (clear internal rectangles painted over wall base -> exact walls!)
   for (const room of fp.rooms) {
@@ -768,7 +777,15 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
     const sideAbbr = (s) => s[0].toUpperCase();
 
     if (sb[topSide] >= 1.8) {
-      out.push(`<text x="${padLeft + plotPxW / 2}" y="${padTop + ps(sb[topSide] / 2) + 3}" text-anchor="middle" font-size="8" font-weight="700" fill="#3c4c28">${sideAbbr(topSide)} Rear Setback: ${formatLength(sb[topSide], unit)}</text>`);
+      const label = `${sideAbbr(topSide)} Rear Setback: ${formatLength(sb[topSide], unit)}`;
+      const half = label.length * 2.25 + 4;
+      // The steel steps may stand in the middle of this strip; the text then moves beside them.
+      const at = stepsHere ? [stepsHere.flight, stepsHere.platform].map((r) => vt.toViewRect(r)) : [];
+      const [from, to] = at.length ? [px(Math.min(...at.map((r) => r.x))), px(Math.max(...at.map((r) => r.x + r.w)))] : [0, 0];
+      const mid = padLeft + plotPxW / 2;
+      const clear = !at.length || mid + half < from || mid - half > to;
+      const labelX = clear ? mid : from - padLeft > padLeft + plotPxW - to ? Math.max(padLeft + half, from - half) : Math.min(padLeft + plotPxW - half, to + half);
+      out.push(`<text x="${labelX}" y="${padTop + ps(sb[topSide] / 2) + 3}" text-anchor="middle" font-size="8" font-weight="700" fill="#3c4c28">${label}</text>`);
     }
     if (sb[botSide] >= 1.8) {
       const sbText = `${sideAbbr(botSide)} Setback: ${formatLength(sb[botSide], unit)}`;
@@ -790,8 +807,8 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
           frontObstaclesPx.push({ x: px(vv.x) - 2, y: py(vv.y) - 2, w: ps(vv.w) + 4, h: ps(vv.h) + 4 });
         }
       }
-      if (candidate.externalStair?.rect) {
-        const vs = vt.toViewRect(candidate.externalStair.rect);
+      if (stair?.rect) {
+        const vs = vt.toViewRect(stair.rect);
         frontObstaclesPx.push({ x: px(vs.x) - 2, y: py(vs.y) - 2, w: ps(vs.w) + 4, h: ps(vs.h) + 26 });
       }
       if (vWingOuter) {
@@ -807,7 +824,7 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
       // Candidate X positions: gaps between front obstacles, open sides, and plot center
       const obstacles = [];
       if (isGround && candidate.parking?.bayRect) obstacles.push(vt.toViewRect(candidate.parking.bayRect));
-      if (candidate.externalStair?.rect) obstacles.push(vt.toViewRect(candidate.externalStair.rect));
+      if (stair?.rect) obstacles.push(vt.toViewRect(stair.rect));
       if (vWingOuter) obstacles.push(vWingOuter);
       const obsSorted = obstacles.filter((o) => o.y + o.h >= vt.viewH - sb[botSide] - 0.5).sort((a, b) => a.x - b.x);
       const fXCands = [];
@@ -882,7 +899,7 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
       out,
       geom,
       candidate.parking,
-      candidate.externalStair,
+      stair,
       fp.connectivity?.mainEntrance || null,
       [frontSetbackObstacle, parkingPillObstacle, ...doorBadges].filter(Boolean),
       padLeft,
@@ -897,8 +914,8 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
   }
 
   // 11b. Explicit stair-to-compound-wall gap dimension line & badge (always rendered above hatch/border!)
-  if (candidate.externalStair && !candidate.externalStair.isHandPlaced) {
-    drawStairCompoundGap(out, candidate.externalStair, padTop, plotPxH, px, py, ps, unit, vt);
+  if (stair && !stair.isHandPlaced) {
+    drawStairCompoundGap(out, stair, padTop, plotPxH, px, py, ps, unit, vt);
   }
 
   // 12. Cardinal Direction Badges + Rotated True-North Arrow
@@ -944,6 +961,48 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
 
   out.push(`</svg>`);
   return out.join('\n');
+}
+
+/** The open way beside and behind an upper floor, with the solid wall that stands over the compound wall. */
+function drawPassage(out, passage, px, py, ps, vt) {
+  out.push('<g class="open-passage">');
+  for (const r of passage.slabs) {
+    const v = vt.toViewRect(r);
+    const at = `x="${px(v.x)}" y="${py(v.y)}" width="${ps(v.w)}" height="${ps(v.h)}"`;
+    out.push(`<rect ${at} fill="${ROOM_FILLS.open_terrace}"/><rect ${at} fill="url(#hatchTerrace)" opacity="0.85"/>`);
+  }
+  for (const w of passage.walls) {
+    const v = vt.toViewRect(w.rect);
+    out.push(`<rect class="passage-wall" x="${px(v.x)}" y="${py(v.y)}" width="${ps(v.w)}" height="${ps(v.h)}" fill="#8f8983" stroke="#5d5853" stroke-width="0.8"/>`);
+  }
+  out.push('</g>');
+}
+
+/** Where the walls of the stair tower have their tall glass. */
+function drawStairGlass(out, walls, px, py, ps, vt) {
+  for (const w of walls) {
+    if (!w.glass) continue;
+    const [a, b] = w.glass;
+    const v = vt.toViewRect(w.orientation === 'h' ? { ...w.rect, x: a, w: b - a } : { ...w.rect, y: a, h: b - a });
+    out.push(`<rect class="stair-glass" x="${px(v.x)}" y="${py(v.y)}" width="${ps(v.w)}" height="${ps(v.h)}" fill="#dcebf2" stroke="#3a596a" stroke-width="0.9"/>`);
+  }
+}
+
+/** Steel steps to the roof, in the open strip behind the house. */
+function drawRoofSteps(out, steps, px, py, ps, vt) {
+  const f = vt.toViewRect(steps.flight);
+  const p = vt.toViewRect(steps.platform);
+  const [x, y, w, h] = [px(f.x), py(f.y), ps(f.w), ps(f.h)];
+  const toRight = p.x > f.x; // the road is always below, so the steps always run left or right
+  out.push(`<g class="roof-steps"><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#f6f5f4" stroke="#49443f" stroke-width="1"/>`);
+  for (let i = 1; i < steps.treads; i++) out.push(`<line x1="${roundFt(x + (w * i) / steps.treads, 2)}" y1="${y}" x2="${roundFt(x + (w * i) / steps.treads, 2)}" y2="${y + h}" stroke="#aba6a1" stroke-width="0.7"/>`);
+  out.push(`<rect x="${px(p.x)}" y="${py(p.y)}" width="${ps(p.w)}" height="${ps(p.h)}" fill="#e2dfdc" stroke="#49443f" stroke-width="1"/>`);
+  const label = 'STEEL STEPS TO ROOF';
+  const lw = Math.min(w - 4, 82);
+  const mid = y + h / 2;
+  out.push(`<rect x="${x + (w - lw) / 2}" y="${mid - 5.5}" width="${lw}" height="11" rx="2.5" fill="rgba(255,255,255,0.96)" stroke="#49443f" stroke-width="0.6"/>
+    <text x="${x + w / 2}" y="${mid + 2.2}" text-anchor="middle" font-size="6" font-weight="800" fill="#211c18">${label}</text>
+    <text x="${px(p.x) + ps(p.w) / 2}" y="${py(p.y) + ps(p.h) / 2 + 2.2}" text-anchor="middle" font-size="6.4" font-weight="800" fill="#211c18">${toRight ? 'UP \u25b6' : '\u25c0 UP'}</text></g>`);
 }
 
 function drawHandDrawnShell(out, fp, px, py, ps, vt) {
@@ -1035,7 +1094,7 @@ function drawExternalStaircase(out, ext, floorIndex, totalFloors, px, py, ps, un
     : floorIndex === 0
       ? `${ext.isDrawn ? 'STAIRS' : 'EXT. STAIR'} · UP ${ascTxt}`
       : isTop
-        ? `${ext.isDrawn ? 'STAIRS' : 'EXT. STAIR'} · UP TO ROOF`
+        ? `${ext.isDrawn ? 'STAIRS' : 'EXT. STAIR'} · DOWN`
         : `${ext.isDrawn ? 'STAIRS' : 'EXT. STAIR'} · UP/DN`;
   const dims = totalFloors === 1
     ? `TO TERRACE · ${formatLength(ext.stairWidthFt, unit)} × ${formatLength(ext.stairDepthFt, unit)}`
@@ -1060,7 +1119,7 @@ function drawExternalStaircase(out, ext, floorIndex, totalFloors, px, py, ps, un
       </g>`);
     } else {
       // Compact 3-line horizontal pill sized to fit strictly INSIDE narrow E/W G+1 or N/S upperLandingView!
-      const subTag = isTop ? 'DN · LANDING' : 'UP/DN · LANDING';
+      const subTag = isTop ? 'DOWN' : 'UP / DOWN';
       const dimShort = `${formatLength(ext.stairWidthFt, unit)} × ${formatLength(ext.stairDepthFt, unit)}`;
       const pillW = Math.max(30, ulW - 4);
       const pillH = Math.min(ulH - 4, 29);
@@ -1068,7 +1127,7 @@ function drawExternalStaircase(out, ext, floorIndex, totalFloors, px, py, ps, un
       const fs2 = pillW < 36 ? 4.0 : 4.5;
       out.push(`
         <rect x="${cx - pillW / 2}" y="${cy - pillH / 2}" width="${pillW}" height="${pillH}" rx="2.5" fill="rgba(255,255,255,0.96)" stroke="#49443f" stroke-width="0.7"/>
-        <text x="${cx}" y="${cy - 5.2}" text-anchor="middle" font-size="${fs1}" font-weight="800" fill="#211c18">${esc(tag)}</text>
+        <text x="${cx}" y="${cy - 5.2}" text-anchor="middle" font-size="${fs1}" font-weight="800" fill="#211c18">STAIRS</text>
         <text x="${cx}" y="${cy + 2.0}" text-anchor="middle" font-size="${fs2}" font-weight="700" fill="#444c64">${esc(subTag)}</text>
         <text x="${cx}" y="${cy + 9.0}" text-anchor="middle" font-size="${fs2}" font-weight="600" fill="#5d5853">${esc(dimShort)}</text>
       </g>`);
@@ -1538,22 +1597,23 @@ function drawUpperFloorTerraceAndShell(out, enclosedRooms, terraceRooms, vInner,
   const drawParapet = (x, y, w, h) => {
     out.push(`<rect class="terrace-parapet" x="${px(x)}" y="${py(y)}" width="${Math.max(2.5, ps(w))}" height="${Math.max(2.5, ps(h))}" fill="#d9d6d3" stroke="#7d7772" stroke-width="0.9"/>`);
   };
-  const vFrontBlockers = [ctx.vOuter, ctx.vWingOuter, ctx.vExtStair].filter(Boolean);
+  const passage = ctx.vPassage || [];
+  const vFrontBlockers = [ctx.vOuter, ctx.vWingOuter, ctx.vExtStair, ...passage].filter(Boolean);
   for (const td of terDeck) {
     if (td.outerT) {
-      const cov = [...encShells, ...vFrontOuters].filter((s) => Math.abs(s.y - td.y) < 0.2 || Math.abs((s.y + s.h) - td.y) < 0.2).map((s) => [s.x, s.x + s.w]);
+      const cov = [...encShells, ...vFrontOuters, ...passage].filter((s) => Math.abs(s.y - td.y) < 0.2 || Math.abs((s.y + s.h) - td.y) < 0.2).map((s) => [s.x, s.x + s.w]);
       for (const [x0, x1] of subtractIntervals(td.x, td.x + td.w, cov)) drawParapet(x0, td.y, x1 - x0, parapetFt);
     }
     if (td.outerB) {
-      const cov = [...encShells, ...vFrontOuters].filter((s) => Math.abs((s.y + s.h) - (td.y + td.h)) < 0.2 || Math.abs(s.y - (td.y + td.h)) < 0.2).map((s) => [s.x, s.x + s.w]);
+      const cov = [...encShells, ...vFrontOuters, ...passage].filter((s) => Math.abs((s.y + s.h) - (td.y + td.h)) < 0.2 || Math.abs(s.y - (td.y + td.h)) < 0.2).map((s) => [s.x, s.x + s.w]);
       for (const [x0, x1] of subtractIntervals(td.x, td.x + td.w, cov)) drawParapet(x0, td.y + td.h - parapetFt, x1 - x0, parapetFt);
     }
     if (td.outerL) {
-      const cov = [...encShells, ...vFrontOuters].filter((s) => Math.abs(s.x - td.x) < 0.2 || Math.abs((s.x + s.w) - td.x) < 0.2).map((s) => [s.y, s.y + s.h]);
+      const cov = [...encShells, ...vFrontOuters, ...passage].filter((s) => Math.abs(s.x - td.x) < 0.2 || Math.abs((s.x + s.w) - td.x) < 0.2).map((s) => [s.y, s.y + s.h]);
       for (const [y0, y1] of subtractIntervals(td.y, td.y + td.h, cov)) drawParapet(td.x, y0, parapetFt, y1 - y0);
     }
     if (td.outerR) {
-      const cov = [...encShells, ...vFrontOuters].filter((s) => Math.abs((s.x + s.w) - (td.x + td.w)) < 0.2 || Math.abs(s.x - (td.x + td.w)) < 0.2).map((s) => [s.y, s.y + s.h]);
+      const cov = [...encShells, ...vFrontOuters, ...passage].filter((s) => Math.abs((s.x + s.w) - (td.x + td.w)) < 0.2 || Math.abs(s.x - (td.x + td.w)) < 0.2).map((s) => [s.y, s.y + s.h]);
       for (const [y0, y1] of subtractIntervals(td.y, td.y + td.h, cov)) drawParapet(td.x + td.w - parapetFt, y0, parapetFt, y1 - y0);
     }
   }

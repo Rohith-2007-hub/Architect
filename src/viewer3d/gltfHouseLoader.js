@@ -180,7 +180,7 @@ export function buildingBoxFor(sceneData, manifest = null) {
   return ensureBox3(
     { minXM, maxXM, minZM, maxZM },
     0,
-    Math.max(3.6, Number(manifest?.totalHeightM || sceneData.envelope?.totalHeightM || 4.0) + 1.9) // top of the stair cover
+    Math.max(3.6, Number(manifest?.totalHeightM || sceneData.envelope?.totalHeightM || 4.0) + 0.6)
   );
 }
 

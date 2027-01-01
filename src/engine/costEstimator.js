@@ -7,6 +7,8 @@
  * per sq ft result lands inside what builders quote (`quote`, published 2026 ranges per built-up sq ft).
  */
 
+import { houseShell } from './houseShell.js';
+
 export const RATE_YEAR = 2026;
 
 /** Finish levels: `structure` and `labour` scale the rates, `finish` scales tiles, fittings, doors, paint. */
@@ -77,19 +79,21 @@ function unionArea(rects, pad) {
 export function measurePlan(candidate) {
   const g = candidate.plotGeom;
   const wall = g.extWallThickness || 0.75;
+  const shell = houseShell(candidate);
+  const passageSqFt = sum(shell.passage?.decks || [], (r) => r.w * r.h);
   const floors = candidate.floors.map((fl) => {
     const enclosed = fl.rooms.filter((r) => r.type !== 'open_terrace');
     const terraces = fl.rooms.filter((r) => r.type === 'open_terrace' && !r.isFrontSlabTerrace);
     return {
       floor: fl.floorIndex,
       enclosedSqFt: round(unionArea(enclosed, wall)),
-      openTerraceSqFt: round(sum(terraces, (r) => r.w * r.h)),
+      openTerraceSqFt: round(sum(terraces, (r) => r.w * r.h) + (fl.floorIndex ? passageSqFt : 0)),
     };
   });
   const corner = candidate.rearCornerBath;
   if (corner) floors[0].enclosedSqFt += round(corner.areaSqFt || 0);
   const realDoors = candidate.floors.flatMap((f) => f.connectivity?.doors || []).filter((d) => d.kind !== 'open_arch');
-  const stair = candidate.externalStair?.rect;
+  const stair = shell.hasStairs ? candidate.externalStair?.rect : null;
   return {
     floors,
     frontSlabSqFt: round(sum(g.frontCeilingSlab?.outerRects || [], (r) => r.w * r.h)),
