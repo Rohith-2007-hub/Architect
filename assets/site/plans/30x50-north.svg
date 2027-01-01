@@ -83,6 +83,8 @@
     <text x="400.75" y="722" text-anchor="middle" font-size="6.4" font-weight="800" fill="#211c18">EXT. STAIR · UP WEST</text>
     <text x="400.75" y="730.7" text-anchor="middle" font-size="5.5" font-weight="700" fill="#5d5853">12' × 7'-6&quot;</text>
   </g>
+<rect class="stair-glass" x="415.49" y="769" width="53.41" height="7" fill="#dcebf2" stroke="#3a596a" stroke-width="0.9"/>
+<rect class="stair-glass" x="497" y="699.7" width="7" height="40.6" fill="#dcebf2" stroke="#3a596a" stroke-width="0.9"/>
 <rect x="346.5" y="469.75" width="147" height="190.75" fill="#f3f5f2"/>
 <rect x="395.5" y="394.5" width="98" height="70" fill="#edf2f3"/>
 <rect x="346.5" y="380.5" width="43.75" height="84" fill="#f9f8f7"/>

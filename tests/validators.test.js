@@ -203,7 +203,7 @@ test('SVG renderer draws explicit stair-to-compound gap callout and seamless L-s
   const frontWingInnerRect = { x: 12.75, y: 20.75, w: frontStepFt, h: 16.5 };
   const lGeom = { ...geom, frontStepFt, frontWingUv: wingUv, frontWingRect, frontWingInnerRect };
   const cand = {
-    input: { plotWidth: 40, plotLength: 65, facing: 'west', floors: 'G', bhk: 2, unit: 'ft' },
+    input: { plotWidth: 40, plotLength: 65, facing: 'west', floors: 'G+1', bhk: 2, unit: 'ft' },
     strategyId: 'W_SPINE_VASTU',
     strategyLabel: 'West Spine L-Shape',
     scores: { overall: 92 },
@@ -233,7 +233,7 @@ test('SVG renderer draws explicit stair-to-compound gap callout and seamless L-s
       ],
       connectivity: { internalWalls: [], doors: [] },
       windows: [],
-    }],
+    }, { floorIndex: 1, floorName: 'First Floor', rooms: [], connectivity: { internalWalls: [], doors: [] }, windows: [] }],
   };
   const svg = renderFloorPlanSvg(cand, 0, { unit: 'ft' });
   assert.ok(svg.includes('stair-compound-gap') && svg.includes(`Gap: ${formatLength(3, 'ft')}`), 'SVG must render explicit Gap: 3\' callout');
