@@ -10,10 +10,10 @@ import { PictureLoad, readDevice } from '../viewer3d/pictureLoad.js';
 
 const BOX = 13;
 const EDGE = 15;
-const [GLASS, SET_OUT, INK, FLOOR] = [4, 5, 6, 7];
+const [GLASS, RAIL_GLASS] = [4, 13];
 const COLOURS = [
   0xf4f2ec, 0xd3ccc2, 0x4f4339, 0x8a5f40, 0xa9b4b6, 0xe6e2dc, 0x4a3b30,
-  0xe3cba6, 0x8e5a34, 0x8c7f74, 0xfdfdfb, 0xa49b91, 0x8a9078,
+  0xe3cba6, 0x8e5a34, 0x8c7f74, 0xfdfdfb, 0xa49b91, 0x8a9078, 0xb9c4c6,
 ];
 
 const GROW = `
@@ -62,9 +62,12 @@ const BOX_MOVE = `
   vAbove = whole.y - iGrow.x;
   vSeed = fract(sin(dot(iCentre.xz, vec2(12.9898, 78.233)) + iCentre.y) * 43758.5453);`;
 
+/** Glass is drawn last, so that what stands behind it shows through. */
+const isClear = (tone) => tone === GLASS || tone === RAIL_GLASS;
+
 function boxGeometry(data) {
   const n = data.length / BOX;
-  const order = [...Array(n).keys()].sort((a, b) => (data[a * BOX + 10] === GLASS) - (data[b * BOX + 10] === GLASS));
+  const order = [...Array(n).keys()].sort((a, b) => isClear(data[a * BOX + 10]) - isClear(data[b * BOX + 10]));
   const unit = new THREE.BoxGeometry(1, 1, 1);
   const geo = new THREE.InstancedBufferGeometry();
   geo.index = unit.index;
@@ -145,14 +148,15 @@ function makeParts(house, fx) {
         varying float vUp;`)
       .replace('#include <color_fragment>', `
         bool glass = vTone > 3.5 && vTone < 4.5;
-        diffuseColor = vec4(vTint, glass ? mix(0.55, 0.94, uDusk) : 1.0);
+        bool railGlass = vTone > 12.5;
+        diffuseColor = vec4(vTint, glass ? mix(0.55, 0.94, uDusk) : railGlass ? 0.4 : 1.0);
         if (vTone < 0.5) diffuseColor.rgb *= mix(0.84, 1.0, smoothstep(0.0, 1.2, vAbove));`)
       .replace('#include <emissivemap_fragment>', `
         if (glass) totalEmissiveRadiance += vec3(1.0, 0.56, 0.17) * 2.1 * smoothstep(vSeed * 0.6, vSeed * 0.6 + 0.35, uDusk);
         else if (vTone > 5.5 && vTone < 6.5) {
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.07, 0.045, 0.03), smoothstep(0.0, 0.3, vUp));
         }
-        else if (vTone > 6.5) totalEmissiveRadiance += vTint * vec3(1.0, 0.7, 0.4) * 0.35 * uDusk;`);
+        else if (vTone > 6.5 && !railGlass) totalEmissiveRadiance += vTint * vec3(1.0, 0.7, 0.4) * 0.35 * uDusk;`);
   };
   const depth = new THREE.MeshDepthMaterial();
   depth.onBeforeCompile = move;
@@ -300,7 +304,7 @@ const clamp01 = (v) => Math.min(1, Math.max(0, v));
  * floors are pulled apart (lift, 0 to 1), how dark it is (dusk, 0 to 1), and where the camera stands.
  */
 export async function createHouse(host, { goal: first = {}, start = {}, sway = 0.5, drag = null } = {}) {
-  const house = await fetch('/assets/site/house.json').then((r) => {
+  const house = await fetch('/assets/site/house.json', { cache: 'no-cache' }).then((r) => {
     if (!r.ok) throw new Error('The model did not load.');
     return r.json();
   });

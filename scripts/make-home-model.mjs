@@ -10,7 +10,7 @@ import { MOTION, buildConstructionModel } from '../src/viewer3d/construction/con
 import { createWindows } from '../src/viewer3d/construction/constructionTimeline.js';
 
 /** Tones after the studio's own (0 plaster to 5 set-out slab). */
-const TONE = { INK: 6, FLOOR: 7, WOOD: 8, CLOTH: 9, WHITE: 10, METAL: 11, LEAF: 12 };
+const TONE = { INK: 6, FLOOR: 7, WOOD: 8, CLOTH: 9, WHITE: 10, METAL: 11, LEAF: 12, RAIL_GLASS: 13 };
 
 const plan = generateFloorPlans({
   unit: 'ft', plotWidth: 40, plotLength: 60, facing: 'east', buildingType: 'individual',
@@ -25,7 +25,13 @@ const roofFrom = slabTop(1) + 2.8;
 /** Which layer of the pulled-apart house a part belongs to: 0 ground, 1 first floor, 2 roof. */
 const levelOf = (y) => (y >= roofFrom ? 2 : y >= slabTop(1) - 0.2 ? 1 : 0);
 
-const boxes = model.boxes.map((b) => ({ ...b, level: levelOf(b.y0) }));
+/** The steel steps stay with the floor that they start from. */
+const isOnSteps = ({ x0, x1, z0, z1 }) => [scene.roofSteps?.bounds, scene.roofSteps?.platform].some((r) => r && x0 > r.minXM - 0.02 && x1 < r.maxXM + 0.02 && z0 > r.minZM - 0.02 && z1 < r.maxZM + 0.02);
+const boxes = model.boxes.map((b) => ({
+  ...b,
+  tone: b.isRailing && b.tone === 4 ? TONE.RAIL_GLASS : b.tone,
+  level: isOnSteps(b) && b.y0 < roofFrom + 0.7 ? 1 : levelOf(b.y0),
+}));
 const edges = model.edges.map((e) => ({ ...e, level: levelOf(Math.min(e.a[1], e.b[1])) }));
 
 const add = (x0, x1, y0, y1, z0, z1, tone, start, dur, level, motion = MOTION.RISE) =>
