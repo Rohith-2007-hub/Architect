@@ -657,8 +657,9 @@ export function createAppServer({
         }
         const ext = path.extname(filePath).toLowerCase();
         const file = packStatic(filePath, data, ext, req.headers['accept-encoding']);
-        // Pictures and models hardly ever change; pages and code are always checked, so an update is seen at once.
-        const caching = relPath.startsWith('/assets/') ? 'public, max-age=3600, stale-while-revalidate=604800' : 'no-cache';
+        // Textures and models hardly ever change. Pages, code and the site's own house are always checked, so an update is seen at once.
+        const isKept = relPath.startsWith('/assets/') && (!relPath.startsWith('/assets/site/') || relPath.startsWith('/assets/site/fonts/'));
+        const caching = isKept ? 'public, max-age=3600, stale-while-revalidate=604800' : 'no-cache';
         if (req.headers['if-none-match'] === file.tag) {
           res.writeHead(304, { ETag: file.tag, 'Cache-Control': caching, Vary: 'Accept-Encoding' });
           res.end();
