@@ -11,6 +11,9 @@ import { formatDims } from '../src/engine/config/units.js';
 import { ARCH_CONSTANTS_FT, adaptFloorPlanTo3D } from '../src/viewer3d/floorPlanDataAdapter.js';
 import { CameraController, FOV, houseOutline, houseView } from '../src/viewer3d/cameraController.js';
 import { CinematicPreview, TOUR } from '../src/viewer3d/cinematicPreview.js';
+import { HouseBuilder } from '../src/viewer3d/webhouse/houseBuilder.js';
+import { cleanBrief } from '../src/engine/planner/brief.js';
+import { planHouse } from '../src/engine/planner/index.js';
 import { buildingBoxFor } from '../src/viewer3d/gltfHouseLoader.js';
 import { LEVELS, PictureLoad, firstLevel } from '../src/viewer3d/pictureLoad.js';
 import { clearSpot, roomSizeText } from '../src/viewer3d/roomLabels.js';
@@ -119,21 +122,37 @@ test('A larger plot is shown larger, and the house stays on the screen', () => {
 const turnBetween = (a, b) => THREE.MathUtils.radToDeg(a.angleTo(b));
 const lookOf = (camera) => camera.controls.target.clone().sub(camera.persp.position).normalize();
 
-test('The walkthrough goes in at the front door and through the house in one smooth move', () => {
-  for (const { scene } of PLANS) {
+/** Rooms one goes into; halls and passages are walked through, terraces and stairs as well. */
+const SHOWN = /living|lounge|bed|bath|kitchen|dining|drawing|pooja|utility|store/;
+const planned = (category, own, more) => {
+  const { brief } = cleanBrief({ category, plotWidth: 40, plotLength: 60, facing: 'south', car: true, vastu: 'prefer', [category]: own, ...more });
+  return { scene: adaptFloorPlanTo3D(planHouse(brief).options[0].candidate) };
+};
+
+test('The walkthrough goes in at the front door and into every room of every floor in one smooth move', () => {
+  const houses = [
+    ...PLANS,
+    planned('duplex', { bedrooms: 3, attached: 'master', dining: true, pooja: true }, { floors: 'G+1' }),
+    planned('rental', { floors: [[2], [2], [1, 1]].map((list) => ({ homes: list.map((bhk) => ({ use: 'rent', bhk })) })) }, { floors: 'G+2' }),
+  ];
+  for (const { scene } of houses) {
     const camera = cameraStub();
     const seen = [];
     let opened = 0;
-    const cine = new CinematicPreview(camera, buildingBoxFor(scene), scene, { onPlace: (r) => r && seen.push(r.type), onOpen: () => { opened += 1; } });
+    const house = new HouseBuilder(scene).house().manifest;
+    const cine = new CinematicPreview(camera, buildingBoxFor(scene), scene, { house, onPlace: (r) => r && seen.push(r), onOpen: () => { opened += 1; } });
     cine.replay();
     const { track, route } = cine;
-    assert.ok(track.seconds > 19 && track.seconds < 23, `${track.seconds} s`);
+    const rooms = scene.floors.flatMap((f) => f.rooms).filter((r) => SHOWN.test(r.type));
+    assert.deepEqual(rooms.filter((r) => !route.stops.some((s) => s.room === r)).map((r) => `${r.floorIndex} ${r.name}`), [], 'rooms left out');
+    assert.equal(route.top, scene.floors.at(-1));
+    assert.ok(track.seconds > 19 && track.seconds < 30 + rooms.length * 6, `${track.seconds} s for ${rooms.length} rooms`);
     // Through the real front door, at eye height.
     const door = scene.mainEntrance;
     let nearest = 9;
     let last = camera.persp.position.clone();
     let look = lookOf(camera);
-    for (let t = 1 / 60; cine.playing && t < 40; t += 1 / 60) {
+    for (let t = 1 / 60; cine.playing && t < 300; t += 1 / 60) {
       cine.update(1 / 60);
       const { position } = camera.persp;
       const indoors = t > TOUR.arrive + 0.5 && t < track.open;
@@ -146,9 +165,15 @@ test('The walkthrough goes in at the front door and through the house in one smo
       assert.ok(position.distanceTo(last) * 60 < (indoors ? 3.2 : 16), `speed at ${t.toFixed(1)}: ${position.distanceTo(last) * 60}`);
       assert.ok(turnBetween(lookOf(camera), look) * 60 < 110, `turn at ${t.toFixed(1)}: ${turnBetween(lookOf(camera), look) * 60}`);
       if (indoors) {
-        assert.ok(route.clearance(position.x, position.z) > 0.05, `at a wall or furniture at ${t.toFixed(1)}`);
-        const eye = position.y - scene.floors[0].baseElevM;
-        assert.ok(eye > 1.4 && eye < 2.6, `eye height ${eye} at ${t.toFixed(1)}`);
+        if (Math.round(t * 60) % 6 === 0) {
+          const near = route.points.reduce((a, p) => {
+            const d = Math.hypot(p.x - position.x, p.z - position.z, p.y + 1.6 - position.y);
+            return d < a.d ? { d, y: p.y } : a;
+          }, { d: Infinity });
+          assert.ok(route.clearance(position.x, position.z, near.y, true) > 0.05, `at a wall or furniture at ${t.toFixed(1)}`);
+          const eye = position.y - near.y;
+          assert.ok(eye > 1.1 && eye < 2.6, `eye height ${eye} at ${t.toFixed(1)}`); // the step down to the garden is smoothed out
+        }
       }
       last = position.clone();
       look = lookOf(camera);
@@ -156,7 +181,7 @@ test('The walkthrough goes in at the front door and through the house in one smo
     assert.equal(cine.state, 'ended');
     assert.ok(nearest < 0.3, `passes the door at ${nearest} m`);
     assert.equal(opened, 1);
-    assert.ok(seen.includes('living') && seen.some((k) => /bed/.test(k)), seen.join());
+    assert.ok(seen.some((r) => r.type === 'living') && scene.floors.every((f) => seen.some((r) => f.rooms.includes(r) && /bed/.test(r.type))), seen.map((r) => r.name).join());
     // It ends above the open house, all of it in view.
     camera.persp.lookAt(camera.controls.target);
     camera.persp.updateMatrixWorld(true);

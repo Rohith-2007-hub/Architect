@@ -1,6 +1,7 @@
 /**
- * The 20-second walkthrough of the house on screen: down from above the road, in at the main door,
- * through the hall and passages into the rooms, and up over the open house at the end.
+ * The walkthrough of the whole house on screen: down from above the road, in at the main door, into every
+ * room of every floor, up the stairs in between, and up over the open house at the end. It takes as long
+ * as the house is large.
  * One unbroken camera move, worked out once from the plan (tourRoute.js) and then only read back,
  * so a frame costs next to nothing. It owns no camera, scene or render loop: the viewer calls
  * `update` from its own loop, and whatever is on screen when it stops is the user's again.
@@ -13,12 +14,14 @@ import { planRouteSteps } from './tourRoute.js';
 const RAD = Math.PI / 180;
 const RATE = 30; // stored camera positions per second; frames in between are blended
 export const TOUR = Object.freeze({
-  arrive: 4.6, inside: 10.8, rise: 4.6, // seconds, 20 in all
+  arrive: 4.6, inside: 10.8, rise: 4.6, // seconds; `inside` is the least, for the smallest house
+  walk: 1.9, // metres a second between two rooms
+  look: 1.6, // least seconds from one room to the next
   eye: 1.55, raised: 1.95, // metres above the floor: walking, and looking over a room
 });
 const FADE_SECONDS = 0.35;
-const LONGEST_WALK_M = 20;
-const TURN = Object.freeze({ most: 95 * RAD, apart: 1.35 }); // fastest turn a second; seconds between two things to look at
+const CLIMB = 2; // a metre up takes as long as this many along
+const TURN_MOST = 95 * RAD; // fastest turn a second
 const OPEN_ROOMS = new Set(['living', 'dining', 'kitchen', 'lounge']); // parts of the hall, without a door
 
 const clamp = THREE.MathUtils.clamp;
@@ -30,7 +33,7 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 function calmTurns(yaw) {
   for (let seconds = 0.45; ; seconds *= 1.2) {
     const row = soften(yaw, seconds);
-    if (seconds > 1.7 || row.every((v, i) => i === 0 || Math.abs(v - row[i - 1]) * RATE < TURN.most)) return row;
+    if (seconds > 1.7 || row.every((v, i) => i === 0 || Math.abs(v - row[i - 1]) * RATE < TURN_MOST)) return row;
   }
 }
 
@@ -54,15 +57,17 @@ function soften(row, seconds) {
 
 export class CinematicPreview {
   /**
-   * `camera`: the viewer's CameraController. `house`: { box, floors, doors } of the model.
+   * `camera`: the viewer's CameraController. `house`: { colliders, stairWalkZones } of the 3D model, which
+   * tell where one can walk and climb; without them only the ground floor is shown.
    * `onState`: told 'idle' | 'playing' | 'paused' | 'ended'. `onPlace`: told the room now shown, or null.
-   * `onOpen`: everything above the ground floor can be taken off unseen now.
+   * `onOpen`: the roof can be taken off unseen now.
    */
-  constructor(camera, box, sceneData, { doors = [], onState, onPlace, onOpen } = {}) {
+  constructor(camera, box, sceneData, { doors = [], house = null, onState, onPlace, onOpen } = {}) {
     this.camera = camera;
     this.scene = sceneData;
     this.box = box;
-    this.doors = doors.filter((d) => d.floorIndex === 0);
+    this.doors = doors;
+    this.house = house;
     Object.assign(this, { onState, onPlace, onOpen });
     this.state = 'idle';
     this.time = 0;
@@ -85,8 +90,8 @@ export class CinematicPreview {
 
   get progress() { return clamp(this.time / this.duration, 0, 1); }
 
-  /** Inside, under a roof: a paused visitor looks around from the spot instead of turning the house. */
-  get standing() { return this.indoors > 0.5 && !this.opened; }
+  /** In the house or on its stairs: a paused visitor looks around from the spot instead of turning the house. */
+  get standing() { return this.state !== 'idle' && Boolean(this.track) && this.time > this.track.inside - 0.25 && !this.opened; }
 
   /** Share of the sun that is on: it fades out and in again around the moment the roof comes off. */
   get sunlight() {
@@ -102,7 +107,7 @@ export class CinematicPreview {
 
   /** The next small piece of the plan for the walk. */
   _planOn() {
-    this._steps ??= planRouteSteps(this.scene, LONGEST_WALK_M);
+    this._steps ??= planRouteSteps(this.scene, this.house);
     const { done, value } = this._steps.next();
     if (done) this.route = value || false;
   }
@@ -217,42 +222,56 @@ export class CinematicPreview {
     const { cardinals, envelope } = scene;
     const floor = scene.floors[0];
     const ground = floor.baseElevM;
-    const ceiling = ground + floor.clearWallHeightM;
     const door = scene.mainEntrance;
     const n = { x: -cardinals[door.side].x, z: -cardinals[door.side].z };
     this.inward = n;
     this._middle = this.box.getCenter(new THREE.Vector3());
-    const route = this.prepare() || { points: [{ x: door.cxM, z: door.czM }, { x: door.cxM + n.x, z: door.czM + n.z }], stops: [] };
+    const route = this.prepare() || { points: [{ x: door.cxM, z: door.czM, y: ground }, { x: door.cxM + n.x, z: door.czM + n.z, y: ground }], stops: [], top: floor };
     const home = Math.atan2(n.x, n.z);
     const X = []; const Y = []; const Z = []; const YAW = []; const PITCH = [];
     const rooms = [];
+    const under = []; // 1 under a roof, 0 in the open: terraces and outside stairs
     const aim = (x, y, z, tx, ty, tz) => [Math.atan2(tx - x, tz - z), Math.atan2(ty - y, Math.hypot(tx - x, tz - z))];
-    const put = (x, y, z, yaw, pitch, room = null) => {
-      X.push(x); Y.push(y); Z.push(z); PITCH.push(pitch); rooms.push(room);
+    const put = (x, y, z, yaw, pitch, room = null, roof = 0) => {
+      X.push(x); Y.push(y); Z.push(z); PITCH.push(pitch); rooms.push(room); under.push(roof);
       YAW.push(YAW.length ? YAW.at(-1) + wrap(yaw - YAW.at(-1)) : yaw);
     };
 
     // 1. Inside: a steady walk that slows where there is something to see.
     const pts = route.points;
     const run = [0];
-    for (let i = 1; i < pts.length; i++) run.push(run[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z));
-    // What to look at, best first, with time in between to turn towards it. Open rooms are seen on the way anyway.
-    const pace = run.at(-1) / TOUR.inside;
-    const stops = [];
-    for (const o of route.stops.map((s) => ({ ...s, s: run[s.at] })).sort((a, b) => OPEN_ROOMS.has(a.room.type) - OPEN_ROOMS.has(b.room.type) || b.worth - a.worth)) {
-      if (stops.every((k) => Math.abs(k.s - o.s) > pace * TURN.apart)) stops.push(o);
-    }
-    const slow = (s) => 1 - 0.55 * Math.max(0, ...stops.map((o) => Math.exp(-(((s - o.s) / 0.5) ** 2))));
+    for (let i = 1; i < pts.length; i++) run.push(run[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z, CLIMB * (pts[i].y - pts[i - 1].y)));
+    const stops = route.stops.map((o) => ({ ...o, s: run[o.at] }));
+    const slow = (s) => 1 - 0.45 * Math.max(0, ...stops.map((o) => (Math.abs(o.s - s) < 2 ? Math.exp(-(((s - o.s) / 0.5) ** 2)) : 0)));
+    // The moment the camera is at each point. It waits where two rooms are seen from almost the same place.
     const clock = [0];
-    for (let i = 1; i < pts.length; i++) clock.push(clock[i - 1] + (run[i] - run[i - 1]) / slow(run[i]));
-    const total = clock.at(-1) || 1;
-    const speedIn = total / TOUR.inside;
+    const waits = new Map(stops.map((o) => [o.at, 0]));
+    let before = -Infinity;
+    for (let i = 1; i < pts.length; i++) {
+      clock.push(clock[i - 1] + (run[i] - run[i - 1]) / slow(run[i]) / TOUR.walk + (waits.get(i - 1) || 0));
+      if (!waits.has(i)) continue;
+      const many = stops.filter((o) => o.at === i).length - 1;
+      waits.set(i, Math.max(0, before + TOUR.look - clock[i]) + many * TOUR.look);
+      before = clock[i] + waits.get(i);
+    }
+    const seen = new Map();
+    for (const o of stops) {
+      const k = seen.get(o.at) || 0;
+      seen.set(o.at, k + 1);
+      const many = stops.filter((q) => q.at === o.at).length;
+      o.t = clock[o.at] + waits.get(o.at) - (many - 1 - k) * TOUR.look;
+    }
+    const last0 = clock.at(-1) + (waits.get(pts.length - 1) || 0);
+    const inside = Math.max(TOUR.inside, last0);
+    const pace = last0 / inside; // below 1 only in a house so small that the camera takes its time
+    for (const o of stops) o.t /= pace;
     const walk = [];
-    for (let k = 1, i = 1; k <= TOUR.inside * RATE; k++) {
-      const c = (k / (TOUR.inside * RATE)) * total;
+    for (let k = 1, i = 1; k <= Math.round(inside * RATE); k++) {
+      const c = (k / RATE) * pace;
       while (i < pts.length - 1 && clock[i] < c) i += 1;
-      const u = clamp((c - clock[i - 1]) / Math.max(1e-6, clock[i] - clock[i - 1]), 0, 1);
-      walk.push({ x: lerp(pts[i - 1].x, pts[i].x, u), z: lerp(pts[i - 1].z, pts[i].z, u), s: lerp(run[i - 1], run[i], u) });
+      const from = clock[i - 1] + (waits.get(i - 1) || 0);
+      const u = clamp((c - from) / Math.max(1e-6, clock[i] - from), 0, 1);
+      walk.push({ x: lerp(pts[i - 1].x, pts[i].x, u), z: lerp(pts[i - 1].z, pts[i].z, u), y: lerp(pts[i - 1].y, pts[i].y, u), t: k / RATE });
     }
 
     // 2. Arriving: from above the road, over the gate and under the porch, to the door.
@@ -272,7 +291,7 @@ export class CinematicPreview {
     ], false, 'centripetal');
     curve.arcLengthDivisions = 160;
     const length = curve.getLength();
-    const end = clamp((speedIn * slow(0) * TOUR.arrive) / length, 0.05, 1);
+    const end = clamp((TOUR.walk * pace * slow(0) * TOUR.arrive) / length, 0.05, 1);
     for (let k = 0; k < TOUR.arrive * RATE; k++) {
       const t = k / (TOUR.arrive * RATE);
       const p = curve.getPointAt(clamp((3 - end) * t * t + (end - 2) * t * t * t, 0, 1));
@@ -283,21 +302,25 @@ export class CinematicPreview {
     }
 
     // Look along the way, and into each room from its doorway until the way out is reached.
-    const partOf = (p) => floor.rooms.find((r) => r.parts.some(({ bounds: b }) => p.x > b.minXM && p.x < b.maxXM && p.z > b.minZM && p.z < b.maxZM));
+    const partOf = (p) => scene.floors.find((f) => Math.abs(f.baseElevM - p.y) < 0.3)
+      ?.rooms.find((r) => r.parts.some(({ bounds: b }) => p.x > b.minXM && p.x < b.maxXM && p.z > b.minZM && p.z < b.maxZM));
+    const roofed = (p, room) => (room ? room.type !== 'open_terrace' : scene.floors.some((f) => Math.abs(f.baseElevM - p.y) < 0.3
+      && f.rooms.some((r) => r.type !== 'open_terrace' && r.parts.some(({ bounds: b }) => p.x > b.minXM - 0.3 && p.x < b.maxXM + 0.3 && p.z > b.minZM - 0.3 && p.z < b.maxZM + 0.3))));
     const gaze = route.clearance ? this._gaze(walk, stops, route.clearance, home) : walk.map(() => home);
-    let here = null;
     for (const [k, p] of walk.entries()) {
-      const stop = stops.reduce((a, o) => (!a || Math.abs(o.s - p.s) < Math.abs(a.s - p.s) ? o : a), null);
-      const off = stop ? p.s - stop.s : 9;
-      const looking = off > -1.15 && off < 0.42;
-      const raise = stop ? Math.exp(-((off / 0.75) ** 2)) : 0;
-      const y = ground + lerp(TOUR.eye, TOUR.raised, raise);
-      const pitch = looking ? aim(p.x, y, p.z, stop.focus.x, ground + 0.75, stop.focus.z)[1] : -5 * RAD;
-      here = looking ? stop.room : partOf(p) || here;
-      put(p.x, y, p.z, gaze[k], clamp(pitch, -24 * RAD, -3 * RAD), here);
+      const stop = stops.reduce((a, o) => (!a || Math.abs(o.t - p.t) < Math.abs(a.t - p.t) ? o : a), null);
+      const off = stop ? p.t - stop.t : 9;
+      const looking = off > -0.95 && off < 0.4;
+      const raise = stop ? Math.exp(-((off / 0.6) ** 2)) : 0;
+      const y = p.y + lerp(TOUR.eye, TOUR.raised, raise);
+      const pitch = looking ? aim(p.x, y, p.z, stop.focus.x, p.y + 0.75, stop.focus.z)[1] : -5 * RAD;
+      const room = partOf(p);
+      put(p.x, y, p.z, gaze[k], clamp(pitch, -24 * RAD, -3 * RAD), looking ? stop.room : room || null, roofed(p, room) ? 1 : 0);
     }
 
-    // 3. Up over the open ground floor.
+    // 3. Up over the house, open at the top floor, where the walk ended.
+    const upper = route.top.baseElevM;
+    const ceiling = upper + route.top.clearWallHeightM;
     const e = envelope.outerBounds;
     const w = envelope.frontWingOuterBounds || e;
     const all = [e, w].flatMap((b) => [b.minXM, b.maxXM].flatMap((x) => [b.minZM, b.maxZM].flatMap((z) => [ground, ceiling].map((y) => new THREE.Vector3(x, y, z)))));
@@ -308,11 +331,11 @@ export class CinematicPreview {
     const dive = -62 * RAD;
     const top = Y.length;
     const TIP = 1.25; // seconds to look down, before the roof goes
-    const y0 = ground + TOUR.eye;
+    const y0 = upper + TOUR.eye;
     for (let k = 1; k <= seconds * RATE; k++) {
       const t = k / RATE;
       const up = (t - TIP * 0.8) / (seconds - TIP * 0.8);
-      const y = lerp(lerp(y0, ground + 2.15, ease(t / TIP)), last.pos.y, ease(up));
+      const y = lerp(lerp(y0, upper + 2.15, ease(t / TIP)), last.pos.y, ease(up));
       const back = ease((up - 0.22) / 0.78);
       const turn = lerp(YAW[top - 1], YAW[top - 1] + wrap(home - YAW[top - 1]), ease(t / (TIP * 1.7)));
       put(lerp(p0.x, last.pos.x, back), y, lerp(p0.z, last.pos.z, back), turn, lerp(lerp(-5 * RAD, dive, ease(t / TIP)), endPitch, ease((up - 0.15) / 0.85)));
@@ -320,7 +343,7 @@ export class CinematicPreview {
 
     const track = {
       x: soften(X, 0.2), y: soften(Y, 0.24), z: soften(Z, 0.2), yaw: calmTurns(YAW), pitch: soften(PITCH, 0.3),
-      rooms: this._names(rooms), last: X.length - 1, seconds: (X.length - 1) / RATE, end: last.pos.distanceTo(last.middle),
+      under: soften(under, 0.3), rooms: this._names(rooms), last: X.length - 1, seconds: (X.length - 1) / RATE, end: last.pos.distanceTo(last.middle),
     };
     // The roof goes at the first moment when nothing above the camera is on the screen.
     const half = (this.camera.persp.fov / 2 + 2) * RAD;
@@ -332,7 +355,7 @@ export class CinematicPreview {
     track.doors = this.doors.map((d) => {
       let when = Infinity;
       for (let i = 0; i < top; i++) {
-        if (Math.hypot(d.worldCenter.x - track.x[i], d.worldCenter.z - track.z[i]) < 1.15) { when = i / RATE; break; }
+        if (Math.abs(d.worldCenter.y - track.y[i]) < 1.5 && Math.hypot(d.worldCenter.x - track.x[i], d.worldCenter.z - track.z[i]) < 1.15) { when = i / RATE; break; }
       }
       return { door: d, when: when - 1.25 };
     });
@@ -348,10 +371,10 @@ export class CinematicPreview {
     const EVERY = 5; // stored positions between two decisions
     const WAYS = 40;
     const step = (2 * Math.PI) / WAYS;
-    const see = (x, z, a) => {
+    const see = (x, z, y, a) => {
       let d = 0.15;
       while (d < 6) {
-        const free = clearance(x + Math.sin(a) * d, z + Math.cos(a) * d);
+        const free = clearance(x + Math.sin(a) * d, z + Math.cos(a) * d, y);
         if (free < 0.06) break;
         d += Math.max(0.08, free * 0.9);
       }
@@ -363,7 +386,7 @@ export class CinematicPreview {
       const ahead = walk[Math.min(walk.length - 1, k + Math.round(RATE * 0.9))];
       const moving = Math.hypot(ahead.x - p.x, ahead.z - p.z) > 0.2;
       const along = moving ? Math.atan2(ahead.x - p.x, ahead.z - p.z) : null;
-      const depth = Array.from({ length: WAYS }, (_, i) => see(p.x, p.z, i * step));
+      const depth = Array.from({ length: WAYS }, (_, i) => see(p.x, p.z, p.y, i * step));
       nodes.push(Array.from({ length: WAYS }, (_, i) => {
         const a = i * step;
         let open = 0;
@@ -376,10 +399,10 @@ export class CinematicPreview {
         let good = open * 1.3 - close * 1.6;
         if (along !== null) good += 0.45 * Math.cos(a - along) - (Math.cos(a - along) < -0.2 ? 0.5 : 0);
         for (const o of stops) {
-          const off = o.s - p.s;
-          if (off < -0.6 || off > 1.6) continue;
+          const off = o.t - p.t;
+          if (off < -0.5 || off > 1.35) continue;
           const at = Math.atan2(o.focus.x - p.x, o.focus.z - p.z);
-          good += (OPEN_ROOMS.has(o.room.type) ? 1.6 : 6) * Math.exp(-((wrap(a - at) / 0.45) ** 2)) * (off < 0 ? 1 + off / 0.6 : 1 - off / 1.6);
+          good += (OPEN_ROOMS.has(o.room.type) ? 1.6 : 6) * Math.exp(-((wrap(a - at) / 0.45) ** 2)) * (off < 0 ? 1 + off / 0.5 : 1 - off / 1.35);
         }
         return good;
       }));
@@ -476,7 +499,8 @@ export class CinematicPreview {
       d.door.isOpen = true;
       d.door.targetAngle = d.door.openAngle;
     }
-    this.indoors = ease((time - track.inside + 0.9) / 1.3) * (1 - ease((time - track.open) / 1.2));
+    const roof = time < track.inside + 0.6 || time >= track.open ? 1 : track.under[Math.round(clamp(time * RATE, 0, track.last))];
+    this.indoors = ease((time - track.inside + 0.9) / 1.3) * (1 - ease((time - track.open) / 1.2)) * roof;
     if (time >= track.open) {
       if (!this.opened) {
         this.opened = true;

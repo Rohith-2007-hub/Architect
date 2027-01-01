@@ -28,13 +28,14 @@ const beyond = (e) => {
   const at = e.side === 'south' || e.side === 'east' ? e.wallPos - REACH : e.wallPos;
   return e.orientation === 'h' ? { x: e.start, y: at, w: e.end - e.start, h: REACH } : { x: at, y: e.start, w: REACH, h: e.end - e.start };
 };
-/** How many feet of this side stand against one of `rects`. */
-const touch = (e, rects) => {
+/** The stretches of this side, as [from, to], where none of `rects` stands. */
+const bareParts = (e, rects) => {
   const b = beyond(e);
   const [k, size, across, deep] = e.orientation === 'h' ? ['x', 'w', 'y', 'h'] : ['y', 'h', 'x', 'w'];
-  return e.end - e.start - without(e.start, e.end, rects.filter((r) => Math.min(b[across] + b[deep], r[across] + r[deep]) - Math.max(b[across], r[across]) > 0.05).map((r) => [r[k], r[k] + r[size]]))
-    .reduce((s, [p, q]) => s + q - p, 0);
+  return without(e.start, e.end, rects.filter((r) => Math.min(b[across] + b[deep], r[across] + r[deep]) - Math.max(b[across], r[across]) > 0.05).map((r) => [r[k], r[k] + r[size]]));
 };
+/** How many feet of this side stand against one of `rects`. */
+const touch = (e, rects) => e.end - e.start - bareParts(e, rects).reduce((s, [p, q]) => s + q - p, 0);
 
 /** The free shaft: the drawn stairs without the part that the walls around them need. */
 export function stairShaft(drawn, rooms) {
@@ -110,20 +111,20 @@ export function buildDrawnStair(core, floors, ground, upper, place = null) {
   };
 }
 
-/** Outer walls for the sides of an inside staircase where no room stands. */
+/** Outer walls for the sides of an inside staircase, only along the part where no room stands: a room has its own wall, with the way to the stairs in it. */
 export function shaftWalls(stair, parts) {
   if (!stair?.isInside) return [];
   const core = stair.innerRect;
   const rooms = parts.filter((p) => p.type !== 'open_terrace');
   const isBare = new Map(edgesOf(core, core).map((e) => [e.side, touch(e, rooms) < (e.end - e.start) * 0.35]));
-  return edgesOf(core, core).filter((e) => isBare.get(e.side)).map((e) => {
+  return edgesOf(core, core).filter((e) => isBare.get(e.side)).flatMap((e) => bareParts(e, rooms).filter(([p, q]) => q - p > 0.3).map(([p, q]) => {
     // The wall looks away from the shaft; it runs on around a corner where the next side is bare too.
     const side = { north: 'south', south: 'north', east: 'west', west: 'east' }[e.side];
     const more = (next) => (e.orientation === 'h' && isBare.get(next) ? THICK : 0);
-    const [a, b] = [r3(e.start - more('east')), r3(e.end + more('west'))];
+    const [a, b] = [r3(p - (p < e.start + 0.01 ? more('east') : 0)), r3(q + (q > e.end - 0.01 ? more('west') : 0))];
     return {
       kind: 'external', orientation: e.orientation, side, roomId: 'stairs', length: r3(b - a), thickness: THICK, isShaft: true,
       ...(e.orientation === 'h' ? { x0: a, x1: b, y0: e.wallPos, y1: e.wallPos } : { x0: e.wallPos, x1: e.wallPos, y0: a, y1: b }),
     };
-  });
+  }));
 }

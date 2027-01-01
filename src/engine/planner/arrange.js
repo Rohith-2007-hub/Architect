@@ -11,6 +11,7 @@ import { SIZES } from './rooms.js';
 
 const PASSAGE = 3.5;
 const STAIR = { long: 10.5, deep: 7 };
+const BY_BATH = 45; // what a pooja against the wall of a bathroom costs
 const WAY = 2.9; // this much shared wall is enough for a door
 const COMMON = new Set(['living', 'lounge', 'dining', 'passage']);
 const isBed = (r) => r.type === 'master_bedroom' || r.type === 'other_bedroom';
@@ -45,7 +46,10 @@ function groupsOf(rooms, isPaired) {
   }
   for (const r of by('common_bath')) groups.push({ kind: 'bath', rows: [[r]] });
   for (const r of [...by('study'), ...by('drawing')]) groups.push({ kind: 'room', rows: [[r]] });
-  const small = [...by('pooja'), ...by('store')];
+  // The pooja never goes beside a bathroom; it shares a row with the store or stands alone.
+  const [pooja, ...stores] = [...by('pooja'), ...by('store')];
+  const small = pooja?.type === 'pooja' ? stores : [pooja, ...stores].filter(Boolean);
+  if (pooja?.type === 'pooja') groups.push({ kind: 'pooja', rows: [[pooja]] });
   return { groups, small };
 }
 
@@ -222,6 +226,8 @@ function strain(cells) {
   const [kitchen, dining, bath, hall] = ['kitchen', 'dining', 'common_bath'].map(find).concat(cells.find((c) => /living|lounge/.test(c.room.type)));
   if (kitchen && dining && meet(kitchen, dining) < WAY) bad += 14;
   if (bath && hall && kitchen && meet(bath, kitchen) > 1) bad += 2;
+  const pooja = find('pooja');
+  if (pooja && cells.some((c) => /_bath$/.test(c.room.type) && meet(c, pooja) > 0.5)) bad += BY_BATH;
   return bad;
 }
 

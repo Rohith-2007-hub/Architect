@@ -5,6 +5,7 @@
 
 import { getVastuZoneForPoint } from '../directionMapper.js';
 import { toView } from './frame.js';
+import { poojaByBath } from './poojaPlace.js';
 import { FLOOR_NAMES, ROOM_KINDS, isBath, isBedroom, isHouse } from './roomKinds.js';
 import { boxOf, outlineRects, overlapArea } from './shapes.js';
 
@@ -128,6 +129,12 @@ export function findProblems({ design, placed, names, candidate, frame }) {
       if (p.isExtension || p.isSpace || !VASTU[p.type]) continue;
       const zone = getVastuZoneForPoint(p.x + p.w / 2, p.y + p.h / 2, box);
       if (VASTU[p.type].bad.includes(zone)) say('vastu', [p.room], `Vastu: ${p.name} is in the ${ZONE_NAMES[zone]}. The ${VASTU[p.type].good} is better.`, { kind: 'vastu', floor: fp.floorIndex });
+    }
+  }
+  for (const fp of candidate.floors) {
+    for (const { pooja, bath, how } of poojaByBath(fp)) {
+      const text = how === 'front' ? `Vastu: ${pooja.name} is in front of the door of ${bath.name}. Move one of the two.` : `Vastu: ${pooja.name} shares a wall with ${bath.name}. Keep another room between them.`;
+      say(how === 'front' ? 'poojafront' : 'poojawall', [pooja.room, bath.room], text, { kind: 'vastu', floor: fp.floorIndex });
     }
   }
   if (stair && candidate.externalStair && !candidate.plotGeom.isEmpty) {

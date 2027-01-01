@@ -468,6 +468,11 @@ export class WalkthroughController {
     return (onMain || onWing) ? this.sceneData.envelope.plinthHeightM : 0.04;
   }
 
+  /** Height of the floor or stair underfoot at (x, z), for someone who stands at `footY` now. */
+  supportAt(x, z, footY) {
+    return this._sampleSupportY(x, z, footY);
+  }
+
   _upperFrontSlabs() {
     const fcs = this.sceneData.envelope?.frontCeilingSlab;
     return fcs?.upperOuterBoundsList?.length ? fcs.upperOuterBoundsList : (fcs?.outerBoundsList || []);

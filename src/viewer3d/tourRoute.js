@@ -1,20 +1,28 @@
 /**
- * The way a visitor would walk through this exact house: in at the main door, along the hall and
- * passages, a few steps into each room through its own doorway, and back to the middle of the hall.
- * Worked out once from the plan data (walls, door openings, furniture), so it fits every layout.
+ * The way a visitor would walk through this exact house: in at the main door, into every room of the
+ * ground floor, up the stairs, into every room of the next floor, and so on to the top. The homes of a
+ * rented house are entered one after another through their own doors.
+ * Worked out once from the plan and the walking space of the 3D house, with the same rules for walls,
+ * stairs and furniture as the walk a visitor steers (walkthroughController.js), so it fits every layout.
  * Plain numbers only; the camera that follows it is in cinematicPreview.js.
  */
 
-const CELL_M = 0.11;
+import { WalkthroughController } from './walkthroughController.js';
+
+const CELL_M = 0.13;
 const STEP_M = 0.05;
-const BODY_M = [0.24, 0.17, 0.12]; // room left on each side of the camera; less only if there is no way
+const LEVEL_M = 0.6; // two places above each other are this far apart
+const CLIMB_M = 0.45; // more than this in one step is no way
+const BODY_M = 0.12; // least room on each side of the camera; the way keeps further off where it can
+const EASY_M = 0.24;
 const LOOK_FROM_M = 2.1;
 const FLAT_RE = /rug|carpet|mat$|fan|curtain|art|mirror|lamp|clock|shower/i;
+const MOST_EXACT = 9; // more rooms than this on a floor are put in order step by step
 
-/** What a visitor wants to see most. When a house has too many rooms for the time, the last go first. */
+/** What a visitor wants to see most; rooms that are not here are only passed. */
 const WORTH = {
   living: 9, kitchen: 8, master_bedroom: 7, drawing: 6, other_bedroom: 6, dining: 5, family_lounge: 5,
-  pooja: 4, attached_bath: 2, common_bath: 3, utility: 1,
+  pooja: 4, attached_bath: 2, common_bath: 3, utility: 1, store: 1,
 };
 
 const largest = (parts) => parts.reduce((a, p) => (p.bounds.wM * p.bounds.dM > a.wM * a.dM ? p.bounds : a), parts[0].bounds);
@@ -77,44 +85,44 @@ const gapTo2 = (r, x, z) => {
   return dx * dx + dz * dz;
 };
 
+const NEAR = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+const EYE_M = 1.62;
+const WAIST_M = 0.55;
+const isIn = (b, x, z, pad = 0) => x > b.minXM - pad && x < b.maxXM + pad && z > b.minZM - pad && z < b.maxZM + pad;
+
+/** Every place of the house where one can stand, on all floors and on the stairs, and how they join. */
 class Ground {
-  constructor(floor, bounds, cardinals) {
-    this.minX = bounds.minXM - 0.2;
-    this.minZ = bounds.minZM - 0.2;
-    this.nx = Math.ceil((bounds.maxXM + 0.2 - this.minX) / CELL_M);
-    this.nz = Math.ceil((bounds.maxZM + 0.2 - this.minZ) / CELL_M);
-    this.walls = solidWalls(floor);
-    const things = floor.rooms.flatMap((r) => r.furniture || []).filter((f) => f.bounds && !FLAT_RE.test(f.kind)).map((f) => rect(f.bounds));
-    this.solid = [...this.walls, ...things, ...floor.doors.map((d) => openLeaf(d, cardinals)).filter(Boolean)];
-    this.free = new Float32Array(this.nx * this.nz);
-    this.inside = new Uint8Array(this.nx * this.nz);
-    this.rooms = floor.rooms.flatMap((r) => r.parts.map((p) => p.bounds));
-  }
-
-  /** Measures the room around every cell, a few rows at a time. */
-  * survey() {
-    const { rooms } = this;
-    for (let i = 0; i < this.free.length; i++) {
-      if (i % (this.nx * 4) === 0) yield;
-      const { x, z } = this.at(i);
-      this.free[i] = this.clearance(x, z);
-      this.inside[i] = rooms.some((b) => x > b.minXM - 0.32 && x < b.maxXM + 0.32 && z > b.minZM - 0.32 && z < b.maxZM + 0.32) ? 1 : 0;
+  /** `house`: { colliders, stairWalkZones } of the 3D model. Without it there are no stairs, only the ground floor. */
+  constructor(scene, house) {
+    this.scene = scene;
+    this.walker = new WalkthroughController(null, null, scene, { stairWalkZones: house?.stairWalkZones || [] });
+    const walls = house?.colliders?.length ? house.colliders : scene.floors.flatMap((fl) => solidWalls(fl)
+      .map((r) => ({ ...r, minY: fl.baseElevM, maxY: fl.baseElevM + fl.clearWallHeightM })));
+    const leaves = scene.floors.flatMap((fl) => fl.doors.map((d) => openLeaf(d, scene.cardinals)).filter(Boolean)
+      .map((r) => ({ ...r, minY: fl.baseElevM, maxY: fl.baseElevM + 2, isLeaf: true })));
+    this.bins = new Map(); // what stands within a metre of each square metre
+    for (const r of [...walls.map((w) => ({ ...w, isWall: true })), ...this.walker._furnitureColliders, ...leaves]) {
+      for (let i = Math.floor(r.minX - 1); i <= Math.floor(r.maxX + 1); i++) {
+        for (let j = Math.floor(r.minZ - 1); j <= Math.floor(r.maxZ + 1); j++) {
+          const k = i * 4096 + j;
+          if (!this.bins.has(k)) this.bins.set(k, []);
+          this.bins.get(k).push(r);
+        }
+      }
     }
+    this.top = Math.max(...(house?.stairWalkZones?.length ? scene.floors : scene.floors.slice(0, 1)).map((fl) => fl.baseElevM)) + CLIMB_M;
+    this.spots = []; // { x, z, y, free, next: [indexes] }
   }
 
-  at(i) {
-    return { x: this.minX + ((i % this.nx) + 0.5) * CELL_M, z: this.minZ + (Math.floor(i / this.nx) + 0.5) * CELL_M };
+  _around(x, z) {
+    return this.bins.get(Math.floor(x) * 4096 + Math.floor(z)) || [];
   }
 
-  cell(x, z) {
-    const i = Math.floor((x - this.minX) / CELL_M);
-    const j = Math.floor((z - this.minZ) / CELL_M);
-    return i < 0 || j < 0 || i >= this.nx || j >= this.nz ? -1 : j * this.nx + i;
-  }
-
-  clearance(x, z) {
+  /** Room to the nearest thing, up to a metre. Open doors count, unless `noLeaves`. */
+  clearance(x, z, y, noLeaves = false) {
     let best = 1;
-    for (const r of this.solid) {
+    for (const r of this._around(x, z)) {
+      if (r.maxY < y + WAIST_M || r.minY > y + EYE_M || (noLeaves && r.isLeaf)) continue;
       const g = gapTo2(r, x, z);
       if (g < best) best = g;
     }
@@ -122,33 +130,57 @@ class Ground {
   }
 
   /** Nothing but air between two points, at eye height (walls only, furniture is lower). */
-  sees(a, b) {
+  sees(a, b, y) {
     const n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.08);
     for (let k = 1; k < n; k++) {
       const x = a.x + ((b.x - a.x) * k) / n;
       const z = a.z + ((b.z - a.z) * k) / n;
-      if (this.walls.some((r) => x > r.minX && x < r.maxX && z > r.minZ && z < r.maxZ)) return false;
+      if (this._around(x, z).some((r) => r.isWall && r.maxY > y + 1.2 && r.minY < y + EYE_M && x > r.minX && x < r.maxX && z > r.minZ && z < r.maxZ)) return false;
     }
     return true;
   }
 
-  /** Nearest cell with room to stand. */
-  stand(p, body) {
-    let best = -1;
-    let near = Infinity;
-    for (let i = 0; i < this.free.length; i++) {
-      if (this.free[i] < body || !this.inside[i]) continue;
-      const c = this.at(i);
-      const d = (c.x - p.x) ** 2 + (c.z - p.z) ** 2;
-      if (d < near) [near, best] = [d, i];
+  /** Walks out from just behind the main door to everywhere, a few steps at a time. */
+  * survey(door, inward) {
+    const { spots, scene } = this;
+    const plot = scene.plot.bounds;
+    const seen = new Map();
+    const visit = (i, j, from) => {
+      const [x, z] = [this.x0 + i * CELL_M, this.z0 + j * CELL_M];
+      if (!isIn(plot, x, z, 0.4)) return -1;
+      const y = this.walker.supportAt(x, z, from);
+      if (Math.abs(y - from) > CLIMB_M || y > this.top) return -1;
+      const key = (i + 2000) * 4000000 + (j + 2000) * 100 + Math.round(y / LEVEL_M);
+      const old = seen.get(key);
+      if (old !== undefined) return old;
+      const hard = this.clearance(x, z, y, true);
+      const at = hard < BODY_M ? -1 : spots.push({ x, z, y, i, j, free: Math.min(hard, Math.max(0.03, this.clearance(x, z, y))), next: [] }) - 1;
+      seen.set(key, at);
+      return at;
+    };
+    const base = scene.floors[0].baseElevM;
+    for (const into of [0.35, 0.55, 0.8, 1.1, 1.5]) {
+      this.x0 = door.cxM + inward.x * into;
+      this.z0 = door.czM + inward.z * into;
+      if (visit(0, 0, base) >= 0) break;
+      seen.clear();
     }
-    return best;
+    for (let k = 0; k < spots.length; k++) {
+      if (k % 250 === 0) yield;
+      const s = spots[k];
+      for (const [i, j] of NEAR) {
+        const to = visit(s.i + i, s.j + j, s.y);
+        if (to >= 0) s.next.push(to);
+      }
+    }
   }
 
-  /** Shortest comfortable way from one cell to everywhere, keeping to the middle of passages. */
-  spread(from, body) {
-    const dist = new Float64Array(this.free.length).fill(Infinity);
-    const prev = new Int32Array(this.free.length).fill(-1);
+  /** Shortest comfortable way from one place to all of `goals`, keeping to the middle of passages. */
+  spread(from, goals) {
+    const { spots } = this;
+    const dist = new Float64Array(spots.length).fill(Infinity);
+    const prev = new Int32Array(spots.length).fill(-1);
+    const left = goals && new Set(goals);
     const heap = [[0, from]];
     dist[from] = 0;
     const push = (e) => {
@@ -180,18 +212,15 @@ class Ground {
     while (heap.length) {
       const [d, i] = pop();
       if (d > dist[i]) continue;
-      const cx = i % this.nx;
-      for (let dz = -1; dz <= 1; dz++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          if ((!dx && !dz) || cx + dx < 0 || cx + dx >= this.nx) continue;
-          const j = i + dz * this.nx + dx;
-          if (j < 0 || j >= dist.length || this.free[j] < body || !this.inside[j]) continue;
-          const nd = d + Math.hypot(dx, dz) * CELL_M * (1 + 2 * Math.max(0, 0.55 - this.free[j]));
-          if (nd < dist[j]) {
-            dist[j] = nd;
-            prev[j] = i;
-            push([nd, j]);
-          }
+      if (left?.delete(i) && !left.size) break;
+      const a = spots[i];
+      for (const j of a.next) {
+        const b = spots[j];
+        const nd = d + Math.hypot(b.x - a.x, b.z - a.z, b.y - a.y) * (1 + 2 * Math.max(0, 0.55 - b.free) + 25 * Math.max(0, EASY_M - b.free) + (b.free < BODY_M ? 12 : 0));
+        if (nd < dist[j]) {
+          dist[j] = nd;
+          prev[j] = i;
+          push([nd, j]);
         }
       }
     }
@@ -199,11 +228,38 @@ class Ground {
   }
 }
 
+/** A good order for many stops: always the nearest next, then pieces turned round while that is shorter. */
+function goodOrder(cost) {
+  const n = cost.length;
+  const order = [0];
+  const left = new Set(Array.from({ length: n - 2 }, (_, i) => i + 1));
+  while (left.size) {
+    const at = order.at(-1);
+    const next = [...left].reduce((a, b) => (cost[at][b] < cost[at][a] ? b : a));
+    left.delete(next);
+    order.push(next);
+  }
+  order.push(n - 1);
+  for (let better = true; better;) {
+    better = false;
+    for (let i = 1; i < n - 2; i++) {
+      for (let j = i + 1; j < n - 1; j++) {
+        const [a, b, c, d] = [order[i - 1], order[i], order[j], order[j + 1]];
+        if (cost[a][c] + cost[b][d] < cost[a][b] + cost[c][d] - 0.01) {
+          order.splice(i, j - i + 1, ...order.slice(i, j + 1).reverse());
+          better = true;
+        }
+      }
+    }
+  }
+  return order;
+}
+
 /** Best order to visit the stops, starting at 0 and finishing at the last one. */
 function bestOrder(cost) {
   const n = cost.length;
   const mid = n - 2;
-  if (mid <= 0) return { order: [0, n - 1], total: cost[0][n - 1] };
+  if (mid <= 0) return [0, n - 1];
   const full = 1 << mid;
   const best = Array.from({ length: full }, () => new Float64Array(mid).fill(Infinity));
   const from = Array.from({ length: full }, () => new Int8Array(mid).fill(-1));
@@ -223,7 +279,6 @@ function bestOrder(cost) {
   }
   let end = 0;
   for (let i = 1; i < mid; i++) if (best[full - 1][i] + cost[i + 1][n - 1] < best[full - 1][end] + cost[end + 1][n - 1]) end = i;
-  const total = best[full - 1][end] + cost[end + 1][n - 1];
   const order = [n - 1];
   for (let set = full - 1, i = end; i >= 0;) {
     order.push(i + 1);
@@ -231,147 +286,144 @@ function bestOrder(cost) {
     set ^= 1 << i;
     i = p;
   }
-  return { order: [...order, 0].reverse(), total };
+  return [...order, 0].reverse();
 }
 
 /** Round the corners without ever coming closer to a wall or a sofa than the walk itself did. */
-function* roundOff(ground, points, body, times) {
+function* roundOff(ground, points, times) {
   let now = points;
   for (let k = 0; k < times; k++) {
-    if (k % 8 === 0) yield;
+    if (k % 2 === 0) yield;
     now = now.map((p, i) => {
       if (i === 0 || i === now.length - 1) return p;
-      const x = p.x / 2 + (now[i - 1].x + now[i + 1].x) / 4;
-      const z = p.z / 2 + (now[i - 1].z + now[i + 1].z) / 4;
-      return p.free > body + 0.06 || ground.clearance(x, z) >= Math.min(body, p.free) ? { ...p, x, z, free: k % 4 ? p.free - 0.003 : ground.clearance(x, z) } : p;
+      const [a, b] = [now[i - 1], now[i + 1]];
+      const x = p.x / 2 + (a.x + b.x) / 4;
+      const z = p.z / 2 + (a.z + b.z) / 4;
+      const y = p.y / 2 + (a.y + b.y) / 4;
+      if (p.free > BODY_M + 0.06 && k % 4) return { x, z, y, free: p.free - 0.003 };
+      const free = ground.clearance(x, z, y);
+      return free >= Math.min(EASY_M, p.free) ? { x, z, y, free } : { ...p, y };
     });
   }
   return now;
 }
 
-/**
- * Returns { door, inward, points: [{ x, z }] every 5 cm, stops: [{ room, focus, at }], body }.
- * `at` is an index into `points`. `reach` is the longest walk, in metres, that fits the time.
- */
-export function planRoute(scene, reach = 20) {
-  const steps = planRouteSteps(scene, reach);
+/** Returns what planRouteSteps does, at once. */
+export function planRoute(scene, house) {
+  const steps = planRouteSteps(scene, house);
   for (;;) {
     const { done, value } = steps.next();
     if (done) return value;
   }
 }
 
-/** The same, in small pieces of work, so that a page can go on drawing in between. */
-export function* planRouteSteps(scene, reach = 20) {
-  const floor = scene.floors[0];
+/**
+ * { door, inward, points: [{ x, z, y }] every 5 cm, stops: [{ room, focus, worth, at }], top, clearance }, or null.
+ * `y` is the floor or the stair underfoot, `at` an index into `points`, `top` the floor where the walk ends.
+ * It works in small pieces, so that a page can go on drawing in between.
+ */
+export function* planRouteSteps(scene, house = null) {
   const door = scene.mainEntrance;
   const inward = { x: -scene.cardinals[door.side].x, z: -scene.cardinals[door.side].z };
-  const env = scene.envelope;
-  const wing = env.frontWingOuterBounds || env.outerBounds;
-  const bounds = {
-    minXM: Math.min(env.outerBounds.minXM, wing.minXM), maxXM: Math.max(env.outerBounds.maxXM, wing.maxXM),
-    minZM: Math.min(env.outerBounds.minZM, wing.minZM), maxZM: Math.max(env.outerBounds.maxZM, wing.maxZM),
-  };
-  const ground = new Ground(floor, bounds, scene.cardinals);
-  yield* ground.survey();
-  const hall = floor.rooms.find((r) => r.type === 'living') || floor.rooms[0];
-  let best = null;
-  for (const body of BODY_M) {
-    const start = ground.stand({ x: door.cxM + inward.x * 0.35, z: door.czM + inward.z * 0.35 }, body);
-    if (start < 0) continue;
-    const first = ground.spread(start, body);
-    yield;
+  const ground = new Ground(scene, house);
+  yield* ground.survey(door, inward);
+  const { spots } = ground;
+  if (!spots.length) return null;
+  const first = ground.spread(0);
+  yield;
 
-    // The visit ends where there is most air around the camera, in the hall.
-    let end = -1;
-    let airy = -Infinity;
-    const heart = roomFocus(hall);
-    for (let i = 0; i < ground.free.length; i++) {
-      if (first.dist[i] === Infinity) continue;
-      const p = ground.at(i);
-      if (!hall.parts.some(({ bounds: b }) => p.x > b.minXM && p.x < b.maxXM && p.z > b.minZM && p.z < b.maxZM)) continue;
-      const score = Math.min(ground.free[i], 0.9) * 2 - Math.hypot(p.x - heart.x, p.z - heart.z) * 0.35;
-      if (score > airy) [airy, end] = [score, i];
+  /** A place for each room of a floor: just inside its doorway, with the room in front. */
+  const placesOn = (floor, here) => floor.rooms.map((room) => {
+    if (!(room.type in WORTH)) return null;
+    const focus = roomFocus(room);
+    const isBath = /bath/.test(room.type);
+    let spot = -1;
+    let least = Infinity;
+    for (const i of here) {
+      const p = spots[i];
+      const far = Math.hypot(focus.x - p.x, focus.z - p.z);
+      if (far > 3.6) continue;
+      const within = room.parts.some(({ bounds: b }) => isIn(b, p.x, p.z, -0.2));
+      // From inside where possible; a bathroom and a small room are seen well from the door.
+      const score = first.dist[i] + Math.abs(far - LOOK_FROM_M) * 0.8 + (far < 0.9 ? 1.5 : 0) + (within ? 0 : isBath ? 0.8 : 2.6) + Math.max(0, EASY_M - p.free) * 8;
+      if (score < least && ground.sees(p, focus, p.y)) [least, spot] = [score, i];
     }
-    if (end < 0) continue;
+    return spot >= 0 ? { room, focus, spot, worth: WORTH[room.type] } : null;
+  }).filter(Boolean);
 
-    // A spot for each room: just inside its doorway, with the room in front.
-    const spots = (outside) => floor.rooms.map((room) => {
-      if (!(room.type in WORTH)) return null;
-      const focus = roomFocus(room);
-      let spot = -1;
-      let least = Infinity;
-      for (let i = 0; i < ground.free.length; i++) {
-        if (first.dist[i] >= least) continue;
-        const p = ground.at(i);
-        const far = Math.hypot(focus.x - p.x, focus.z - p.z);
-        if (far < 0.9 || far > 3.6) continue;
-        const within = room.parts.some(({ bounds: b }) => p.x > b.minXM + 0.25 && p.x < b.maxXM - 0.25 && p.z > b.minZM + 0.25 && p.z < b.maxZM - 0.25);
-        const score = first.dist[i] + Math.abs(far - LOOK_FROM_M) * 0.8 + (within ? 0 : outside);
-        if (score < least && ground.sees(p, focus)) [least, spot] = [score, i];
-      }
-      return spot >= 0 ? { room, focus, spot, worth: WORTH[room.type] } : null;
-    }).filter(Boolean).sort((a, b) => b.worth - a.worth)
-      .filter((s, i, list) => !/bath/.test(s.room.type) || list.findIndex((o) => /bath/.test(o.room.type)) === i); // one bath is enough
+  const floors = scene.floors.map((floor) => {
+    const here = [];
+    let way = -1; // the first place one comes to on this floor
+    spots.forEach((p, i) => {
+      if (Math.abs(p.y - floor.baseElevM) > 0.12 || first.dist[i] === Infinity) return;
+      if (!floor.rooms.some((r) => r.parts.some(({ bounds: b }) => isIn(b, p.x, p.z, 0.3)))) return;
+      here.push(i);
+      if (way < 0 || first.dist[i] < first.dist[way]) way = i;
+    });
+    return { floor, here, way };
+  }).filter((f) => f.way >= 0);
+  yield;
 
-    // Step into the rooms; in a large house look into them from the doorway, so that all are seen.
-    const ways = new Map([[start, first]]);
-    for (const outside of [2.2, 0.4]) {
-      const stops = spots(outside).slice(0, 9);
-      const all = stops.length;
-      yield;
-      for (const s of stops) {
-        if (ways.has(s.spot)) continue;
-        ways.set(s.spot, ground.spread(s.spot, body));
-        yield;
-      }
-      let plan;
-      for (;;) {
-        const cells = [start, ...stops.map((s) => s.spot), end];
-        const cost = cells.map((a) => cells.map((b) => (a === end ? Infinity : ways.get(a).dist[b])));
-        plan = { ...bestOrder(cost), cells };
-        if (plan.total <= reach || stops.length <= 3) break;
-        stops.pop();
-      }
-      const worth = stops.reduce((sum, s) => sum + s.worth, 0);
-      if (!best || worth > best.worth) best = { worth, plan, stops, ways, body };
-      if (stops.length === all) break;
-    }
-    const rooms = floor.rooms.filter((r) => r.type in WORTH && WORTH[r.type] > 3);
-    if (rooms.every((r) => best.stops.some((s) => s.room === r))) break;
-  }
-  if (!best) return null;
-
-  const { plan, stops, ways, body } = best;
-  const cells = [];
+  // Floor by floor from the bottom; on each the shortest round that ends where the next one begins.
+  const cells = [0];
   const marks = [];
-  plan.order.forEach((n, k) => {
-    if (k === 0) return;
-    const from = plan.cells[plan.order[k - 1]];
-    const leg = [];
-    const { prev } = ways.get(from);
-    for (let i = plan.cells[n]; i >= 0; i = prev[i]) leg.push(i);
-    cells.push(...leg.reverse().slice(k === 1 ? 0 : 1));
-    if (n > 0 && n <= stops.length) marks.push({ stop: stops[n - 1], cell: cells.length - 1 });
-  });
+  let at = 0;
+  for (const [n, { floor, here }] of floors.entries()) {
+    const places = placesOn(floor, here);
+    yield;
+    let end = floors[n + 1]?.way ?? -1;
+    if (end < 0) {
+      // The visit ends where there is most air around the camera, in the hall of the last floor.
+      const hall = floor.rooms.find((r) => /living|lounge/.test(r.type)) || places[0]?.room || floor.rooms[0];
+      const heart = roomFocus(hall);
+      let airy = -Infinity;
+      for (const i of here) {
+        const p = spots[i];
+        if (!hall.parts.some(({ bounds: b }) => isIn(b, p.x, p.z))) continue;
+        const score = Math.min(p.free, 0.9) * 2 - Math.hypot(p.x - heart.x, p.z - heart.z) * 0.35;
+        if (score > airy) [airy, end] = [score, i];
+      }
+      if (end < 0) end = places.at(-1)?.spot ?? at;
+    }
+    const nodes = [at, ...places.map((p) => p.spot), end];
+    const ways = [];
+    for (const from of nodes.slice(0, -1)) {
+      ways.push(ground.spread(from, nodes));
+      yield;
+    }
+    const cost = nodes.map((_, a) => nodes.map((b) => (a === nodes.length - 1 ? Infinity : ways[a].dist[b])));
+    const order = places.length <= MOST_EXACT ? bestOrder(cost) : goodOrder(cost);
+    order.forEach((to, k) => {
+      if (k) {
+        const leg = [];
+        const { prev } = ways[order[k - 1]];
+        for (let i = nodes[to]; i >= 0; i = prev[i]) leg.push(i);
+        cells.push(...leg.reverse().slice(1));
+      }
+      if (to > 0 && to <= places.length) marks.push({ place: places[to - 1], cell: cells.length - 1 });
+    });
+    at = end;
+    yield;
+  }
+
   // The same walk in small equal steps, starting in the doorway itself.
-  const raw = [{ x: door.cxM, z: door.czM }, ...cells.map((i) => ground.at(i))];
-  const points = [{ ...raw[0] }];
-  const at = [];
+  const raw = [{ x: door.cxM, z: door.czM, y: spots[0].y }, ...cells.map((i) => spots[i])];
+  const points = [{ x: raw[0].x, z: raw[0].z, y: raw[0].y }];
+  const index = [];
   for (let i = 1; i < raw.length; i++) {
     const [a, b] = [raw[i - 1], raw[i]];
     const n = Math.max(1, Math.round(Math.hypot(b.x - a.x, b.z - a.z) / STEP_M));
-    for (let k = 1; k <= n; k++) points.push({ x: a.x + ((b.x - a.x) * k) / n, z: a.z + ((b.z - a.z) * k) / n });
-    at[i - 1] = points.length - 1;
+    for (let k = 1; k <= n; k++) points.push({ x: a.x + ((b.x - a.x) * k) / n, z: a.z + ((b.z - a.z) * k) / n, y: a.y + ((b.y - a.y) * k) / n });
+    index[i - 1] = points.length - 1;
   }
-  for (const p of points) p.free = ground.clearance(p.x, p.z);
-  const walked = yield* roundOff(ground, points, body, 160);
+  for (const p of points) p.free = ground.clearance(p.x, p.z, p.y);
+  const walked = yield* roundOff(ground, points, 120);
   return {
     door,
     inward,
-    body,
-    points: walked.map(({ x, z }) => ({ x, z })),
-    stops: marks.map(({ stop, cell }) => ({ room: stop.room, focus: stop.focus, worth: stop.worth, at: at[cell] })),
-    clearance: (x, z) => ground.clearance(x, z),
+    points: walked.map(({ x, z, y }) => ({ x, z, y })),
+    stops: marks.map(({ place, cell }) => ({ room: place.room, focus: place.focus, worth: place.worth, at: index[cell] })),
+    top: floors.at(-1)?.floor || scene.floors[0],
+    clearance: (x, z, y, noLeaves) => ground.clearance(x, z, y, noLeaves),
   };
 }

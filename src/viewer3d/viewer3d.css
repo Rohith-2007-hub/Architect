@@ -1138,7 +1138,8 @@
   }
 }
 
-@media (max-width: 860px) {
+/* Too narrow for the room name beside the buttons: it goes to the top. */
+@media (max-width: 1340px) {
   .v3d-cine-caption:not([hidden]) {
     top: 14px;
     bottom: auto;

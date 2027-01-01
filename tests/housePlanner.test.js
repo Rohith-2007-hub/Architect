@@ -62,6 +62,7 @@ const { cleanBrief } = await import('../src/engine/planner/brief.js');
 const { planHouse } = await import('../src/engine/planner/index.js');
 const { CATEGORIES } = await import('../src/engine/planner/categories/index.js');
 const { boxOf } = await import('../src/engine/custom/shapes.js');
+const { poojaByBath } = await import('../src/engine/custom/poojaPlace.js');
 
 const family = (more = {}) => ({ bedrooms: 2, attached: 'master', dining: true, ...more });
 const homes = (...list) => ({ homes: list.map((bhk) => ({ use: 'rent', bhk })) });
@@ -100,6 +101,17 @@ function checkOption(o, brief, label) {
   const { candidate, design } = o;
   const faults = o.problems.filter((p) => !['vastu'].includes(p.id.split(':')[0]));
   assert.deepEqual(faults.map((p) => `${p.id} ${p.text}`), [], label);
+  for (const fp of candidate.floors) {
+    assert.deepEqual(poojaByBath(fp).filter((p) => p.how === 'front').map((p) => p.bath.name), [], `${label}: a bathroom door faces the pooja`);
+    // The way to inside stairs is not walled up.
+    for (const d of fp.connectivity.doors.filter((x) => x.id === 'door_stair_entry' || x.isStairAccess)) {
+      for (const w of fp.connectivity.externalWalls.filter((x) => x.isShaft && x.orientation === d.orientation)) {
+        const [k, from, to] = d.orientation === 'h' ? ['y', 'x', 'xEnd'] : ['x', 'y', 'yEnd'];
+        const over = Math.min(w[`${from}1`], d[to]) - Math.max(w[`${from}0`], d[from]);
+        assert.ok(Math.abs(w[`${k}0`] - d[k]) > 1 || over < 0.1, `${label}: a wall stands in the way to the stairs`);
+      }
+    }
+  }
   const s = brief.setbacks;
   for (const r of design.rooms) {
     const b = boxOf(r.pts);
@@ -157,6 +169,27 @@ test('plans for many plots, facings and houses are sound', () => {
       for (const o of plan.options) checkOption(o, plan.brief, label);
     }
   });
+});
+
+test('the pooja keeps away from bathrooms, and the drawing board says so when it does not', () => {
+  for (const facing of FACINGS) {
+    for (const [W, L] of [[30, 50], [30, 60], [40, 60]]) {
+      const plan = planHouse(ask('duplex', W, L, 'G+1', family({ bedrooms: 3, pooja: true, balcony: true }), { facing, car: true }));
+      assert.ok(plan.ok, `${W} × ${L} ${facing}`);
+      for (const o of plan.options) {
+        checkOption(o, plan.brief, `${W} × ${L} ${facing}`);
+        assert.deepEqual(o.candidate.floors.flatMap(poojaByBath), [], `${W} × ${L} ${facing}`);
+      }
+    }
+  }
+  const drawn = (bathX) => buildCustomPlan(design([
+    room('h', 'living', 0, 3, 20, 27, 14), room('p', 'pooja', 0, 3, 14, 8, 5.625), room('k', 'kitchen', 0, 11.375, 8, 10, 11.625), room('b', 'common_bath', 0, bathX, 14, 8, 5.625),
+  ]), { facing: 'north', plotWidth: 33, plotLength: 42, floors: 'G', unit: 'ft', bhk: 2 }).problems.filter((p) => p.id.startsWith('pooja'));
+  assert.deepEqual(drawn(21.75), []);
+  const beside = buildCustomPlan(design([room('h', 'living', 0, 3, 20, 27, 14), room('p', 'pooja', 0, 3, 14, 8, 5.625), room('b', 'common_bath', 0, 11.375, 14, 8, 5.625)]), { facing: 'north', plotWidth: 33, plotLength: 42, floors: 'G', unit: 'ft', bhk: 2 }).problems;
+  assert.match(beside.find((p) => p.id.startsWith('poojawall')).text, /shares a wall with/);
+  const facingIt = buildCustomPlan(design([room('h', 'living', 0, 3, 14, 27, 8), room('p', 'pooja', 0, 12, 8, 8, 5.625), room('b', 'common_bath', 0, 12, 22.375, 8, 5.625)]), { facing: 'north', plotWidth: 33, plotLength: 42, floors: 'G', unit: 'ft', bhk: 2 }).problems;
+  assert.match(facingIt.find((p) => p.id.startsWith('poojafront')).text, /in front of the door/);
 });
 
 test('asked room sizes are kept as the least size', () => {

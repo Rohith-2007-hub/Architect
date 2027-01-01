@@ -162,7 +162,7 @@ export class Viewer3DModal {
     this.floorVis = null;
     this.roomExplorer = null;
     this.walkCtrl = null;
-    this.preview = null;           // the 20-second walkthrough
+    this.preview = null;           // the walkthrough that plays by itself
     this.labels = null;            // room names and sizes
     this._roomLabel = null;
     this.rafId = null;
@@ -812,7 +812,7 @@ export class Viewer3DModal {
     this._wake();
   }
 
-  /** The 20-second walk through the finished house. */
+  /** The walk through the whole finished house, which plays by itself. */
   _playPreview(fromStart) {
     if (this.mode !== 'house' || !this.houseBuild || !this.preview || this.show) return;
     const q = (id) => this.el.querySelector(id);
@@ -839,17 +839,19 @@ export class Viewer3DModal {
   /** The walkthrough looks into another room: say which. */
   _showPreviewPlace(room) {
     const text = room ? roomLabelText(room, this.unit) : null;
-    this.el.querySelector('#v3dCineRoom').textContent = text?.name || '';
+    const where = room && this.sceneData.floorCount > 1 ? `, ${this.sceneData.floors.find((f) => f.rooms.includes(room))?.floorName || ''}` : '';
+    this.el.querySelector('#v3dCineRoom').textContent = text ? text.name + where : '';
     this.el.querySelector('#v3dCineSize').textContent = text?.size || '';
     this.el.querySelector('#v3dCineCaption').hidden = !room;
   }
 
-  /** The walkthrough rises over the open ground floor: roof and upper floors off, as the switches then say too. */
+  /** The walkthrough rises over the house: its roof comes off, as the switch then says too. */
   _openForTour() {
-    this.floorVis.setSelectedFloor('0');
+    const floor = this.sceneData.floorCount > 1 ? 'all' : '0';
+    this.floorVis.setSelectedFloor(floor);
     this.floorVis.setShowRoof(false);
     this.el.querySelector('#v3dChkRoof').checked = false;
-    for (const b of this.el.querySelectorAll('[data-floor-key]')) b.classList.toggle('active', b.dataset.floorKey === '0');
+    for (const b of this.el.querySelectorAll('[data-floor-key]')) b.classList.toggle('active', b.dataset.floorKey === floor);
   }
 
   /** Light and lens change gently with the walkthrough, on its way in and out of the house. */
@@ -1238,6 +1240,7 @@ export class Viewer3DModal {
     this.labels = new RoomLabels(this.sceneData, this.houseBuild, this.unit);
     this.preview = new CinematicPreview(this.camCtrl, this.houseBuild.buildingBox, this.sceneData, {
       doors: this.houseBuild.doorInteractables,
+      house: this.houseBuild,
       onState: (state) => this._showPreviewState(state),
       onPlace: (room) => this._showPreviewPlace(room),
       onOpen: () => this._openForTour(),

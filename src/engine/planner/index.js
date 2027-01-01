@@ -25,7 +25,7 @@ const KEEP = 36; // layouts kept for one home in one rectangle
 const MOST_DRAWN = 36; // houses drawn and checked for one request
 const ENOUGH = 9; // sound houses to choose from
 /** What may not be wrong with an offered plan. */
-const FAULTS = new Set(['empty', 'over', 'plot', 'setback', 'small', 'main', 'reach', 'hidden', 'air', 'bed', 'land', 'stairs', 'step', 'drive', 'floating', 'lost', 'bare']);
+const FAULTS = new Set(['empty', 'over', 'plot', 'setback', 'small', 'main', 'reach', 'hidden', 'air', 'bed', 'land', 'stairs', 'step', 'drive', 'floating', 'lost', 'bare', 'poojafront']);
 const ENTRY = new Set(['living', 'lounge', 'dining', 'drawing', 'passage']);
 const VASTU_WEIGHT = { strict: 30, prefer: 9, none: 0 };
 
@@ -413,6 +413,7 @@ const WHY = {
   step: 'there would be no free space in front of the stairs',
   drive: 'the way to the car would be blocked',
   balcony: 'there would be no space for a balcony before the house',
+  poojafront: 'the pooja room would be in front of a bathroom door',
 };
 
 function reasonsFor(brief, { faults, tried }, suggestions) {

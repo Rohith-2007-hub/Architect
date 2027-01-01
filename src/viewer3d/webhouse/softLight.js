@@ -18,6 +18,7 @@ const WINDOW = [6.2, 6.3, 6.4];
 const SEE_THROUGH = /glass|sheer|foliage|leaf|leaves|mirror|calathea|anthurium|plant/i; // indoor plants are thinner than a cell
 const NO_LIGHT = /glass|glow|mirror/i;
 const LAMP_POWER = { Mat_Lamp_Glow: 330, Mat_Cove_Glow: 40, Mat_TV_Halo_Glow: 14, Mat_Jali_Glow: 4, Mat_Lamp_Shade: 6.5, Mat_Display_Glow: 1.5 };
+const STAIR_LAMP = 6; // strong enough to light steps as well as a room
 const LAMP_LEVEL = 0.3 + 0.5 * 0.76 + 0.2 * 0.5;
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -40,6 +41,18 @@ function sunDirection(facing) {
   const d = [f[0] * 0.68 + r[0] * 0.82, 1.12, f[1] * 0.68 + r[1] * 0.82];
   const l = Math.hypot(...d);
   return d.map((v) => v / l);
+}
+
+/** Stairs drawn into the house have rooms all around and no window: a soft lamp above every landing. */
+function stairLamps({ externalStair: stair, floors }) {
+  const half = stair?.landings?.[0]; // halfway up; the landing at the floors is at the other end
+  if (!half || stair.sharedEdge) return [];
+  const { innerBounds: box } = stair;
+  const over = (x, y, z) => ({ c: [x, y + 2.25, z], side: [0, 0, 0, 1, 0, 0], power: STAIR_LAMP });
+  return floors.flatMap((fl, i) => [
+    over(2 * box.cxM - half.cxM, fl.baseElevM, 2 * box.czM - half.czM),
+    ...(i < floors.length - 1 ? [over(half.cxM, fl.baseElevM + (fl.floorToFloorM ?? 3.048) / 2, half.czM)] : []),
+  ]);
 }
 
 export class SoftLight {
@@ -338,7 +351,7 @@ export class SoftLight {
       return out;
     };
     this.windows = pack(day);
-    this.shining = pack(this.lamps.map((e) => ({ ...e, power: e.power * LAMP_LEVEL })));
+    this.shining = pack([...this.lamps, ...stairLamps(data)].map((e) => ({ ...e, power: e.power * LAMP_LEVEL })));
   }
 
   /**
