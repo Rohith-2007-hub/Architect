@@ -4,6 +4,7 @@
 
 .top { position: sticky; top: 0; z-index: 50; background: rgb(241 240 238 / 0.86); backdrop-filter: blur(16px); }
 .top-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 72px; }
+.top .wrap { width: min(1360px, 100% - 40px); }
 .logo { display: inline-flex; align-items: center; gap: 11px; color: inherit; font-size: 20px; font-weight: 680; letter-spacing: -0.03em; text-decoration: none; }
 .top-nav { display: flex; align-items: center; gap: 2px; font-size: 15px; line-height: 1.4; white-space: nowrap; }
 
@@ -34,10 +35,15 @@
 
 /* Over the live house the bar floats on the scene */
 .is-home .top { position: fixed; inset: 0 0 auto; background: none; backdrop-filter: none; }
-.is-home .top::before { content: ''; position: absolute; inset: 8px 0 auto; width: min(1280px, 100% - 16px); height: 62px; margin-inline: auto; border-radius: 999px; background: rgb(255 255 255 / 0.78); backdrop-filter: blur(18px); }
+.is-home .top::before { content: ''; position: absolute; inset: 8px 0 auto; width: min(1400px, 100% - 16px); height: 62px; margin-inline: auto; border-radius: 999px; background: rgb(255 255 255 / 0.78); backdrop-filter: blur(18px); }
 .is-home .top-row { position: relative; }
 
-@media (max-width: 1220px) {
+/* Laptops: everything still fits in one row */
+@media (max-width: 1440px) {
+  .top-nav { font-size: 14.5px; gap: 0; }
+  .top-nav a:not(.btn), .top-nav .link-btn { padding-inline: 8px; }
+}
+@media (max-width: 1340px) {
   .menu-btn { display: block; margin-right: -8px; }
   .top-nav {
     position: absolute;
@@ -66,7 +72,7 @@
 .top-draw .logo svg { width: 28px; height: 28px; }
 .top-draw .top-nav { font-size: 14.5px; }
 .top-draw .top-nav a:not(.btn), .top-draw .top-nav .link-btn { padding-block: 7px; }
-@media (max-width: 1220px) {
+@media (max-width: 1340px) {
   .top-draw .top-nav a:not(.btn), .top-draw .top-nav .link-btn { padding-block: 12px; font-size: 16px; }
 }
 @media (max-width: 800px) {

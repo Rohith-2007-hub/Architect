@@ -9,7 +9,7 @@ import { FLOOR_NAMES, ROOM_KINDS, isBath, isBedroom, isHouse } from './roomKinds
 import { boxOf, outlineRects, overlapArea } from './shapes.js';
 
 const ZONE_NAMES = { NE: 'north-east', N: 'north', NW: 'north-west', W: 'west', C: 'centre', E: 'east', SW: 'south-west', S: 'south', SE: 'south-east' };
-const VASTU = {
+export const VASTU = {
   kitchen: { bad: ['NE', 'SW', 'N', 'C'], good: 'south-east' },
   pooja: { bad: ['SW', 'S', 'W', 'SE', 'NW'], good: 'north-east' },
   master_bedroom: { bad: ['NE', 'SE', 'C'], good: 'south-west' },

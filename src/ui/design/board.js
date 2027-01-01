@@ -313,7 +313,7 @@ export function initBoard({ host, viewport, label, get, on }) {
     const outer = fp.connectivity.externalWalls.filter((w) => part.has(w.roomId) && part.get(w.roomId).type !== 'open_terrace');
     let list;
     if (/^(new|win):/.test(key)) list = [...outer, ...internalWalls.filter((w) => w.id === o.wallId)];
-    else if (key === 'main') list = outer;
+    else if (/^main\d?$/.test(key)) list = outer;
     // Any wall can have a door; upstairs an outer one only where there is a balcony to step on.
     else list = [...internalWalls.filter((w) => !w.open), ...outer.filter((w) => !floor || w.terraceRoomId)];
     return list.filter((w) => w.length >= (/^(new|win):/.test(key) ? 1.8 : 2.4)).map((w) => {

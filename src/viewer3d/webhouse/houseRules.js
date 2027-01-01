@@ -1,6 +1,6 @@
 /* eslint-disable */
 // Written by scripts/house_to_web.py from the scripts in blender/. Do not edit: change those and run it again.
-// source 39bbf9850828a4b5
+// source 762b0643172e584a
 
 import {
   $TAU,
@@ -3268,8 +3268,8 @@ function ab$_front_slab_plates(env, level) {
   return ($t($get(fcs, 'upperOuterBoundsList')) ? $get(fcs, 'upperOuterBoundsList') : ($t($get(fcs, 'outerBoundsList')) ? $get(fcs, 'outerBoundsList') : []));
 }
 
-function ab$_add_upper_slab_supports(fl, prev_fl, slab_in, slab_bot, pb, env, mats, fl_col, parent, colliders) {
-  let _in_any, a, b, base_y, beam_h, beam_idx, beam_w, beam_y, bi, cells, cid, col_pts, col_top_y, col_w, comp_id, coord, curr_rects, cx_c, cx_i, cz_c, cz_i, d_near, dx, dz, e, edge_buckets, fi, inset, is_curr, is_h, is_sup, is_unsup, ix, iz, keep_comp, line_c, max_depth, max_x, max_z, min_x, min_z, n_bays, nx, nx_i, nz, nz_i, on_terrace, placed, prev_enclosed, prev_fi, prev_terraces, prev_walls, prev_y, pt, push_e, px, pz, raw_x, raw_z, s0, s1, side, span_len, stack, sup_in, sup_rects, sup_xs, u, u0, u1, w, wb, xs, zs;
+function ab$_add_upper_slab_supports(fl, prev_fl, slab_in, slab_bot, pb, env, mats, fl_col, parent, colliders, vehicles) {
+  let _in_any, a, at, b, base_y, beam_h, beam_idx, beam_u0, beam_u1, beam_w, beam_y, best, bi, cells, cid, col_pts, col_top_y, col_w, comp_id, coord, curr_rects, cx_c, cx_i, cz_c, cz_i, d_near, dx, dz, e, edge_buckets, fi, hi, inset, is_blocked, is_curr, is_h, is_sup, is_unsup, ix, iz, keep_comp, line_c, lo, max_depth, max_x, max_z, min_x, min_z, n_bays, nx, nx_i, nz, nz_i, on_terrace, placed, prev_enclosed, prev_fi, prev_terraces, prev_walls, prev_y, pt, push_e, px, pz, raw_x, raw_z, s0, s1, side, span_len, spots, stack, sup_in, sup_rects, sup_xs, u, u0, u1, v, vb, w, wb, xs, zs;
   fi = fl.floorIndex;
   prev_fi = prev_fl.floorIndex;
   prev_y = $float(prev_fl.baseElevM);
@@ -3399,7 +3399,7 @@ function ab$_add_upper_slab_supports(fl, prev_fl, slab_in, slab_bot, pb, env, ma
       for (bi of $it($range((n_bays + 1)))) {
         u = (u0 + (span_len * (bi / n_bays)));
         pt = ($t(is_h) ? [u, line_c] : [line_c, u]);
-        col_pts.push([pt[0], pt[1], is_h]);
+        col_pts.push([pt[0], pt[1], is_h, u0, u1]);
       }
     }
   }
@@ -3407,7 +3407,7 @@ function ab$_add_upper_slab_supports(fl, prev_fl, slab_in, slab_bot, pb, env, ma
   prev_enclosed = (() => { const $r = []; const $s57 = $get(prev_fl, 'parts', []); for (const p of $it($s57)) { if (!(p.type !== 'open_terrace')) continue; $r.push(p.bounds); } return $r; })();
   prev_walls = ($t($get(prev_fl, 'walls')) ? $get(prev_fl, 'walls') : []);
   placed = [];
-  for ([raw_x, raw_z, is_h] of $it(col_pts)) {
+  for ([raw_x, raw_z, is_h, beam_u0, beam_u1] of $it(col_pts)) {
     if ($any((() => { const $r = []; const $s58 = prev_enclosed; for (const r of $it($s58)) { $r.push((((r.minXM - 0.3) <= raw_x && raw_x <= (r.maxXM + 0.3)) && ((r.minZM - 0.3) <= raw_z && raw_z <= (r.maxZM + 0.3)))); } return $r; })())) {
       continue;
     }
@@ -3425,11 +3425,40 @@ function ab$_add_upper_slab_supports(fl, prev_fl, slab_in, slab_bot, pb, env, ma
         }
       }
     }
-    if ($any((() => { const $r = []; const $s59 = placed; for (const [px, pz] of $it($s59)) { $r.push(((((cx_c - px) ** 2) + ((cz_c - pz) ** 2)) < (0.85 ** 2))); } return $r; })())) {
+    is_blocked = false;
+    for (v of $it(vehicles)) {
+      vb = v.bounds;
+      if (!(((vb.minXM - 0.3) < cx_c && cx_c < (vb.maxXM + 0.3)) && ((vb.minZM - 0.3) < cz_c && cz_c < (vb.maxZM + 0.3)))) {
+        continue;
+      }
+      at = ($t(is_h) ? cx_c : cz_c);
+      lo = (($t(is_h) ? vb.minXM : vb.minZM) - 0.32);
+      hi = (($t(is_h) ? vb.maxXM : vb.maxZM) + 0.32);
+      spots = (() => { const $r = []; const $s59 = [lo, hi]; for (const u of $it($s59)) { if (!(beam_u0 <= u && u <= beam_u1)) continue; $r.push(u); } return $r; })();
+      if (!$t(spots)) {
+        is_blocked = true;
+        break;
+      }
+      best = spots[0];
+      for (u of $it(spots)) {
+        if ((Math.abs((u - at)) < Math.abs((best - at)))) {
+          best = u;
+        }
+      }
+      if ($t(is_h)) {
+        cx_c = best;
+      } else {
+        cz_c = best;
+      }
+    }
+    if ($t(is_blocked)) {
+      continue;
+    }
+    if ($any((() => { const $r = []; const $s60 = placed; for (const [px, pz] of $it($s60)) { $r.push(((((cx_c - px) ** 2) + ((cz_c - pz) ** 2)) < (0.85 ** 2))); } return $r; })())) {
       continue;
     }
     placed.push([cx_c, cz_c]);
-    on_terrace = $any((() => { const $r = []; const $s60 = prev_terraces; for (const t of $it($s60)) { $r.push((((t.minXM - 0.16) <= cx_c && cx_c <= (t.maxXM + 0.16)) && ((t.minZM - 0.16) <= cz_c && cz_c <= (t.maxZM + 0.16)))); } return $r; })());
+    on_terrace = $any((() => { const $r = []; const $s61 = prev_terraces; for (const t of $it($s61)) { $r.push((((t.minXM - 0.16) <= cx_c && cx_c <= (t.maxXM + 0.16)) && ((t.minZM - 0.16) <= cz_c && cz_c <= (t.maxZM + 0.16)))); } return $r; })());
     base_y = ($t(on_terrace) ? ($add(prev_y, ab$TILE_TOP_OFFSET) + 0.001) : 0.002);
     ab$_build_column_and_cap(`ucol_f${fi}_${$len(placed)}`, cx_c, cz_c, base_y, col_top_y, mats, fl_col, parent, col_w);
     colliders.push(({ minX: $round((cx_c - (col_w * 0.5)), 4), maxX: $round((cx_c + (col_w * 0.5)), 4), minZ: $round((cz_c - (col_w * 0.5)), 4), maxZ: $round((cz_c + (col_w * 0.5)), 4), minY: $round(base_y, 4), maxY: $round(slab_bot, 4), floorIndex: prev_fi }));
@@ -3566,7 +3595,7 @@ function ab$build_house_scene(scene_data, mats) {
   ct = $float(($t($get(plot, 'compoundWallThicknessM')) ? $get(plot, 'compoundWallThicknessM') : 0.1524));
   ch = $float(($t($get(plot, 'compoundWallHeightM')) ? $get(plot, 'compoundWallHeightM') : 1.524));
   pk = $get(scene_data, 'parking');
-  gates = (() => { const $r = []; const $s61 = [$get(($t(pk) ? pk : ({})), 'gateBounds'), $get(($t(pk) ? pk : ({})), 'pedGateBounds')]; for (const g of $it($s61)) { if (!$t(g)) continue; $r.push(g); } return $r; })();
+  gates = (() => { const $r = []; const $s62 = [$get(($t(pk) ? pk : ({})), 'gateBounds'), $get(($t(pk) ? pk : ({})), 'pedGateBounds')]; for (const g of $it($s62)) { if (!$t(g)) continue; $r.push(g); } return $r; })();
   cap_oh = 0.026;
   emit_comp_edge = (side, is_h, fixed, u0, u1, trim_caps = false) => {
     let c0, c1, cap_segs, cap_u0, cap_u1, cuts, face, g, gf, gh, idx, out, pier_cuts, pier_h, ptag, pu, px, pz, road_side, s0, s1, segs;
@@ -3577,7 +3606,7 @@ function ab$build_house_scene(scene_data, mats) {
         cuts.push(($t(is_h) ? [g.minXM, g.maxXM] : [g.minZM, g.maxZM]));
       }
     }
-    pier_cuts = (() => { const $r = []; const $s62 = cuts; for (const [c0, c1] of $it($s62)) { if (!((c1 - c0) >= 0.5)) continue; $r.push([(c0 - 0.082), (c1 + 0.082)]); } return $r; })();
+    pier_cuts = (() => { const $r = []; const $s63 = cuts; for (const [c0, c1] of $it($s63)) { if (!((c1 - c0) >= 0.5)) continue; $r.push([(c0 - 0.082), (c1 + 0.082)]); } return $r; })();
     segs = ab$_subtract_intervals(u0, u1, pier_cuts, 0.06);
     cap_u0 = (u0 + ($t(trim_caps) ? (cap_oh - 0.004) : 0.0));
     cap_u1 = (u1 - ($t(trim_caps) ? (cap_oh - 0.004) : 0.0));
@@ -3684,9 +3713,9 @@ function ab$build_house_scene(scene_data, mats) {
     fa$build_shrub_planter(`shrub_${ci}`, cx_p, cz_p, mats, site_col, ($mod(ci, 2) === 0));
     planters.push(({ minXM: (cx_p - 0.4), maxXM: (cx_p + 0.4), minZM: (cz_p - 0.4), maxZM: (cz_p + 0.4) }));
   }
-  keep = (() => { const $r = []; const $s63 = [pk_box, $get(($t(pk) ? pk : ({})), 'pedestrianPath'), rb_box, ob_env, $get(env, 'frontWingOuterBounds'), $get(($t($get(scene_data, 'externalStair')) ? $get(scene_data, 'externalStair') : ({})), 'bounds'), ...gates, ...planters]; for (const bx of $it($s63)) { if (!$t(bx)) continue; $r.push(bx); } return $r; })();
-  keep = $iadd(keep, (() => { const $r = []; const $s64 = ($t($get(($t($get(env, 'frontCeilingSlab')) ? $get(env, 'frontCeilingSlab') : ({})), 'columns')) ? $get(($t($get(env, 'frontCeilingSlab')) ? $get(env, 'frontCeilingSlab') : ({})), 'columns') : []); for (const c of $it($s64)) { $r.push(c.bounds); } return $r; })());
-  keep = $iadd(keep, (() => { const $r = []; const $s65 = gates; for (const g of $it($s65)) { $r.push(({ minXM: (g.minXM - (($in(facing, ['north', 'south'])) ? 0 : 1.6)), maxXM: (g.maxXM + (($in(facing, ['north', 'south'])) ? 0 : 1.6)), minZM: (g.minZM - (($in(facing, ['north', 'south'])) ? 1.6 : 0)), maxZM: (g.maxZM + (($in(facing, ['north', 'south'])) ? 1.6 : 0)) })); } return $r; })());
+  keep = (() => { const $r = []; const $s64 = [pk_box, $get(($t(pk) ? pk : ({})), 'pedestrianPath'), rb_box, ob_env, $get(env, 'frontWingOuterBounds'), $get(($t($get(scene_data, 'externalStair')) ? $get(scene_data, 'externalStair') : ({})), 'bounds'), ...gates, ...planters]; for (const bx of $it($s64)) { if (!$t(bx)) continue; $r.push(bx); } return $r; })();
+  keep = $iadd(keep, (() => { const $r = []; const $s65 = ($t($get(($t($get(env, 'frontCeilingSlab')) ? $get(env, 'frontCeilingSlab') : ({})), 'columns')) ? $get(($t($get(env, 'frontCeilingSlab')) ? $get(env, 'frontCeilingSlab') : ({})), 'columns') : []); for (const c of $it($s65)) { $r.push(c.bounds); } return $r; })());
+  keep = $iadd(keep, (() => { const $r = []; const $s66 = gates; for (const g of $it($s66)) { $r.push(({ minXM: (g.minXM - (($in(facing, ['north', 'south'])) ? 0 : 1.6)), maxXM: (g.maxXM + (($in(facing, ['north', 'south'])) ? 0 : 1.6)), minZM: (g.minZM - (($in(facing, ['north', 'south'])) ? 1.6 : 0)), maxZM: (g.maxZM + (($in(facing, ['north', 'south'])) ? 1.6 : 0)) })); } return $r; })());
   ex$planting_beds(pb, ct, facing, keep, mats, site_col, site_root);
   plinth_h = $float(env.plinthHeightM);
   plinth_root = fa$make_empty_group('building_plinth', [0, 0, 0], ext_col);
@@ -3748,7 +3777,7 @@ function ab$build_house_scene(scene_data, mats) {
         ab$make_uv_box(`slab_f${fi}_${ui}`, u.wM, s_h, u.dM, u.cxM, s_cy, u.czM, mats.slab, fl_col, 2.2, slab_grp);
       }
       if ((fi >= 1)) {
-        ab$_add_upper_slab_supports(fl, $ix(scene_data.floors, (fi - 1)), slab_in, slab_bot, pb, env, mats, fl_col, slab_grp, colliders);
+        ab$_add_upper_slab_supports(fl, $ix(scene_data.floors, (fi - 1)), slab_in, slab_bot, pb, env, mats, fl_col, slab_grp, colliders, ((fi === 1) ? ($t($get(($t($get(scene_data, 'parking')) ? $get(scene_data, 'parking') : ({})), 'vehicles')) ? $get(($t($get(scene_data, 'parking')) ? $get(scene_data, 'parking') : ({})), 'vehicles') : []) : []));
       }
     } else {
       s_h = 0.028;
@@ -3762,8 +3791,8 @@ function ab$build_house_scene(scene_data, mats) {
     no_curtain_types = new Set(['kitchen', 'utility', 'attached_bath', 'common_bath', 'open_terrace']);
     for (w of $it($get(fl, 'walls', []))) {
       sk_sides = ab$_resolve_skirting_sides(w, floor_parts_map);
-      w_types = (() => { const $r = []; const $s66 = ($t($get(w, 'roomIds')) ? $get(w, 'roomIds') : []); for (const rid of $it($s66)) { $r.push($get(floor_parts_map, rid)); } return $r; })();
-      allow_cur = !$any((() => { const $r = []; const $s67 = w_types; for (const tp of $it($s67)) { if (!$t(tp)) continue; $r.push(($in(tp, no_curtain_types))); } return $r; })());
+      w_types = (() => { const $r = []; const $s67 = ($t($get(w, 'roomIds')) ? $get(w, 'roomIds') : []); for (const rid of $it($s67)) { $r.push($get(floor_parts_map, rid)); } return $r; })();
+      allow_cur = !$any((() => { const $r = []; const $s68 = w_types; for (const tp of $it($s68)) { if (!$t(tp)) continue; $r.push(($in(tp, no_curtain_types))); } return $r; })());
       ab$_build_wall_and_openings(w, y_top, mats, fl_col, colliders, doors_meta, windows_meta, fi, walls_grp, undefined, sk_sides, allow_cur, face_specs);
       fi$apply_facade(w, facing, y_top, mats, fl_col, walls_grp, ab$make_uv_box, face_specs);
     }
@@ -3800,7 +3829,7 @@ function ab$build_house_scene(scene_data, mats) {
         colliders.push(({ minX: $round(b.minXM, 4), maxX: $round(b.maxXM, 4), minZ: $round(b.minZM, 4), maxZ: $round(b.maxZM, 4), minY: 0, maxY: $round(y_ceil, 4), floorIndex: 0 }));
       }
       for ([bi, fb] of $it($enumerate(front_outers))) {
-        ex$porch_lights(`porch_lt_f${fi}_${bi}`, fb, ceil_bot, $add((() => { const $r = []; const $s68 = $get(fl, 'parts', []); for (const p of $it($s68)) { if (!(p.type !== 'open_terrace')) continue; $r.push(p.bounds); } return $r; })(), (() => { const $r = []; const $s69 = fcs.columns; for (const c of $it($s69)) { $r.push(c.bounds); } return $r; })()), mats, fl_col, walls_grp);
+        ex$porch_lights(`porch_lt_f${fi}_${bi}`, fb, ceil_bot, $add((() => { const $r = []; const $s69 = $get(fl, 'parts', []); for (const p of $it($s69)) { if (!(p.type !== 'open_terrace')) continue; $r.push(p.bounds); } return $r; })(), (() => { const $r = []; const $s70 = fcs.columns; for (const c of $it($s70)) { $r.push(c.bounds); } return $r; })()), mats, fl_col, walls_grp);
       }
       if ($t(front_outers)) {
         beam_h = 0.16;
@@ -3829,7 +3858,7 @@ function ab$build_house_scene(scene_data, mats) {
       fi$build_cove_panel(rm, y_ceil, mats, fl_col, ceil_grp, ab$make_uv_box);
       fan_at = null;
       if ((($in($get(rm, 'type'), ab$FAN_ROOM_TYPES)) && $t($get(rm, 'hasCeiling')))) {
-        prim = $next((() => { const $r = []; const $s70 = rm.parts; for (const p of $it($s70)) { if (!!$t($get(p, 'isExtension'))) continue; $r.push(p); } return $r; })(), rm.parts[0]);
+        prim = $next((() => { const $r = []; const $s71 = rm.parts; for (const p of $it($s71)) { if (!!$t($get(p, 'isExtension'))) continue; $r.push(p); } return $r; })(), rm.parts[0]);
         min_span = Math.min(prim.bounds.wM, prim.bounds.dM);
         if ((min_span >= 2.05)) {
           fan_at = [prim.bounds.cxM, prim.bounds.czM];
@@ -3838,8 +3867,8 @@ function ab$build_house_scene(scene_data, mats) {
       }
       rs$build_pendants(rm, y_top, y_ceil, mats, fl_col, ceil_grp, fan_at);
     }
-    ceil_in = (() => { const $r = []; const $s71 = $get(fl, 'parts', []); for (const p of $it($s71)) { if (!(p.type !== 'open_terrace')) continue; $r.push(ab$_clamp_plate(p.bounds, ($t($get(p, 'mergeGroup')) ? 0.12 : 0.11), pb)); } return $r; })();
-    roof_in = ($t(is_top) ? (() => { const $r = []; const $s72 = $get(fl, 'parts', []); for (const p of $it($s72)) { if (!(p.type !== 'open_terrace')) continue; $r.push(ab$_clamp_plate(p.bounds, 0.232, pb)); } return $r; })() : []);
+    ceil_in = (() => { const $r = []; const $s72 = $get(fl, 'parts', []); for (const p of $it($s72)) { if (!(p.type !== 'open_terrace')) continue; $r.push(ab$_clamp_plate(p.bounds, ($t($get(p, 'mergeGroup')) ? 0.12 : 0.11), pb)); } return $r; })();
+    roof_in = ($t(is_top) ? (() => { const $r = []; const $s73 = $get(fl, 'parts', []); for (const p of $it($s73)) { if (!(p.type !== 'open_terrace')) continue; $r.push(ab$_clamp_plate(p.bounds, 0.232, pb)); } return $r; })() : []);
     roof_bridges = ($t(is_top) ? ($t($get(fl, 'roofBridges')) ? $get(fl, 'roofBridges') : []) : []);
     for (ob_f of $it($add(front_outers, roof_bridges))) {
       ceil_in.push(ob_f);
@@ -3863,7 +3892,7 @@ function ab$build_house_scene(scene_data, mats) {
         if (((fi === 0) && $t(front_outers))) {
           p_plates = $add(plinth_plates, front_outers);
         } else {
-          p_plates = $add($add((() => { const $r = []; const $s73 = fl.enclosedSlabs; for (const s of $it($s73)) { $r.push(ab$_clamp_plate(s, 0.232, pb)); } return $r; })(), front_outers), roof_bridges);
+          p_plates = $add($add((() => { const $r = []; const $s74 = fl.enclosedSlabs; for (const s of $it($s74)) { $r.push(ab$_clamp_plate(s, 0.232, pb)); } return $r; })(), front_outers), roof_bridges);
         }
         cutouts = (($t(es) && $t($get(($t($get(es, 'roofGate')) ? $get(es, 'roofGate') : ({})), 'bounds'))) ? [es.roofGate.bounds] : []);
         ab$_build_union_roof_parapets(p_plates, 0.85, 0.15, $add(y_ceil, slab_t), cutouts, mats, fl_col, colliders, fi, roof_grp);
@@ -3969,7 +3998,7 @@ function ab$build_isolated_room_scene(room, mats, col) {
     fi$build_cove_panel(room, y_ceil, mats, col, ceil_grp, ab$make_uv_box, 'rm_');
     fan_at = null;
     if (($in(room.type, ab$FAN_ROOM_TYPES))) {
-      prim = $next((() => { const $r = []; const $s74 = room.parts; for (const p of $it($s74)) { if (!!$t($get(p, 'isExtension'))) continue; $r.push(p); } return $r; })(), room.parts[0]);
+      prim = $next((() => { const $r = []; const $s75 = room.parts; for (const p of $it($s75)) { if (!!$t($get(p, 'isExtension'))) continue; $r.push(p); } return $r; })(), room.parts[0]);
       min_span = Math.min(prim.bounds.wM, prim.bounds.dM);
       if ((min_span >= 2.05)) {
         fan_at = [prim.bounds.cxM, prim.bounds.czM];
@@ -3978,7 +4007,7 @@ function ab$build_isolated_room_scene(room, mats, col) {
     }
     rs$build_pendants(room, y_top, y_ceil, mats, col, ceil_grp, fan_at, 'rm_');
   }
-  prim = $next((() => { const $r = []; const $s75 = room.parts; for (const p of $it($s75)) { if (!!$t($get(p, 'isExtension'))) continue; $r.push(p); } return $r; })(), room.parts[0]);
+  prim = $next((() => { const $r = []; const $s76 = room.parts; for (const p of $it($s76)) { if (!!$t($get(p, 'isExtension'))) continue; $r.push(p); } return $r; })(), room.parts[0]);
   return ({ wallEntries: wall_entries, doors: doors_meta, windows: windows_meta, interiorAnchor: ({ x: $round(($float(prim.bounds.cxM) + off_x), 4), y: 1.62, z: $round(($float(prim.bounds.czM) + off_z), 4) }) });
 }
 

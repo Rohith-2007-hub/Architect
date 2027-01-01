@@ -111,11 +111,14 @@ export function placeDoors({ parts, walls, floorIndex, facing, stair, blocked, m
   const root = (r) => { while (joined.get(r) !== r) r = joined.get(r); return r; };
   const join = (a, b) => joined.set(root(a), root(b));
   const between = new Map();
+  const homeWalls = new Map(); // walls between two homes, or between a home and the shared lobby
+  const homeOf = (r) => r.unit || 0;
   for (const w of walls.internalWalls) {
     const [a, b] = [byId.get(w.roomA), byId.get(w.roomB)];
     const key = [a.room, b.room].sort().join('|');
-    if (!between.has(key)) between.set(key, []);
-    between.get(key).push(w);
+    const list = homeOf(a) === homeOf(b) ? between : homeWalls;
+    if (!list.has(key)) list.set(key, []);
+    list.get(key).push(w);
     if (w.open) {
       const [k0, k1] = w.orientation === 'h' ? ['x0', 'x1'] : ['y0', 'y1'];
       if (w[k1] - w[k0] < 1.5) continue;
@@ -124,7 +127,7 @@ export function placeDoors({ parts, walls, floorIndex, facing, stair, blocked, m
       join(a.room, b.room);
     }
   }
-  const near = (key) => (between.get(key) || []).filter((w) => !w.open && w.length >= 2.35);
+  const near = (key) => (between.get(key) || homeWalls.get(key) || []).filter((w) => !w.open && w.length >= 2.35);
 
   const add = (key, room, other) => {
     if (doors.some((d) => d.key === key)) return true;
@@ -134,7 +137,7 @@ export function placeDoors({ parts, walls, floorIndex, facing, stair, blocked, m
     const wall = want
       ? [...list].sort((a, b) => distance(a, want) - distance(b, want))[0]
       : [...list].sort((a, b) => b.length - a.length)[0];
-    let [kind, width, into] = opening(room, other);
+    let [kind, width, into] = homeOf(room) === homeOf(other) ? opening(room, other) : ['door', WIDTH.mainDoorWidthFt - 0.25, room.id];
     const said = chosen(key);
     if (said) [kind, width, into] = [said.open ? 'open_arch' : 'door', said.w || (said.open ? width : Math.min(width, 3)), said.open ? null : into || room.id];
     const own = into && (byId.get(wall.roomA).room === byId.get(into).room ? wall.roomA : wall.roomB);
@@ -222,20 +225,40 @@ export function placeDoors({ parts, walls, floorIndex, facing, stair, blocked, m
   // The way in.
   const outer = walls.externalWalls.filter((w) => byId.get(w.roomId).type !== 'open_terrace');
   const out = { mainEntrance: null, upperStairDoor: null, upperHouseEntryDoor: null, rearDoor: null };
+  const liking = { living: 50, drawing: 48, passage: 34, dining: 20, family_lounge: 40 };
+
+  // Each home gets one door from the shared lobby, if there is one.
+  const homes = [...new Set(mains.map(homeOf))].filter(Boolean).sort((a, b) => a - b);
+  const fromLobby = new Set();
+  for (const home of homes) {
+    const best = [...homeWalls.keys()].map((key) => {
+      const [a, b] = key.split('|').map((id) => mains.find((m) => m.room === id));
+      const [room, lobby] = homeOf(a) === home ? [a, b] : [b, a];
+      return { key, room, lobby, ok: homeOf(room) === home && !homeOf(lobby) && lobby.type === 'passage' && liking[room.type] && near(key).length };
+    }).filter((c) => c.ok).sort((a, b) => liking[b.room.type] + Math.min(6, longest(b.key)) - liking[a.room.type] - Math.min(6, longest(a.key)))[0];
+    if (best && add(best.key, best.room, best.lobby)) fromLobby.add(home);
+  }
+
   if (floorIndex === 0) {
-    const want = moved('main');
-    const liking = { living: 50, drawing: 48, passage: 34, dining: 20, family_lounge: 40 };
-    const best = outer.filter((w) => w.length >= 2.9).map((w) => {
-      const room = byId.get(w.roomId);
-      const mid = want ? (w.orientation === 'h' ? want.x : want.y) : (w.orientation === 'h' ? w.x0 + w.x1 : w.y0 + w.y1) / 2;
-      const door = outerDoor(w, room, mid, WIDTH.mainDoorWidthFt, { id: 'door_main', key: 'main', kind: 'main_door', isMainEntrance: true, isSideEntry: w.side !== facing });
-      const shut = blocked.reduce((s, b) => s + overlapArea(door.exteriorApproachRect, b), 0);
-      const score = want ? -distance(w, want) * 10 - shut
-        : (liking[room.type] ?? -80) + (w.side === facing ? 45 : w.side === WAY_IN[facing] ? -10 : 12) + Math.min(10, w.length) - shut * 12;
-      return { door, score };
-    }).sort((a, b) => b.score - a.score)[0];
-    if (best) {
-      doors.unshift(out.mainEntrance = best.door);
+    // One way in for the house, or one for each home that has no door from the lobby.
+    const groups = homes.length ? [...(mains.some((m) => !homeOf(m) && m.type !== 'open_terrace') ? [0] : []), ...homes.filter((h) => !fromLobby.has(h))] : [null];
+    for (const [n, group] of groups.entries()) {
+      const key = n ? `main${n + 1}` : 'main';
+      const want = moved(key);
+      const best = outer.filter((w) => w.length >= 2.9 && (group === null || homeOf(byId.get(w.roomId)) === group)).map((w) => {
+        const room = byId.get(w.roomId);
+        const mid = want ? (w.orientation === 'h' ? want.x : want.y) : (w.orientation === 'h' ? w.x0 + w.x1 : w.y0 + w.y1) / 2;
+        const door = outerDoor(w, room, mid, WIDTH.mainDoorWidthFt, n
+          ? { id: `door_${key}`, key, isHomeEntrance: true }
+          : { id: 'door_main', key, kind: 'main_door', isMainEntrance: true, isSideEntry: w.side !== facing });
+        const shut = blocked.reduce((s, b) => s + overlapArea(door.exteriorApproachRect, b), 0);
+        const score = want ? -distance(w, want) * 10 - shut
+          : (liking[room.type] ?? -80) + (w.side === facing ? 45 : w.side === WAY_IN[facing] ? -10 : 12) + Math.min(10, w.length) - shut * 12;
+        return { door, score };
+      }).sort((a, b) => b.score - a.score)[0];
+      if (!best) continue;
+      if (n) doors.push(best.door);
+      else doors.unshift(out.mainEntrance = best.door);
       join(byId.get(best.door.roomA).room, OUTSIDE);
     }
   } else if (stair) {
@@ -245,7 +268,7 @@ export function placeDoors({ parts, walls, floorIndex, facing, stair, blocked, m
         const [w0, w1] = w.orientation === 'h' ? [w.x0, w.x1] : [w.y0, w.y1];
         const [a, b] = [Math.max(w0, edge.start), Math.min(w1, edge.end)];
         const room = byId.get(w.roomId);
-        return { w, room, a, b, score: Math.min(b - a, 2.6) * 10 + (COMMON.includes(room.type) ? 9 : room.type === 'open_terrace' ? 6 : isBath(room.type) ? -40 : 0) };
+        return { w, room, a, b, score: Math.min(b - a, 2.6) * 10 + (COMMON.includes(room.type) ? 9 : room.type === 'open_terrace' ? 6 : isBath(room.type) ? -40 : 0) + (homes.length && !homeOf(room) ? 25 : 0) };
       })).filter((c) => c.b - c.a >= 2.1).sort((a, b) => b.score - a.score)[0];
     if (best) {
       const deck = best.room.type === 'open_terrace';

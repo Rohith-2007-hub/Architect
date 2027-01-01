@@ -3,6 +3,7 @@
  * give it a route with its own access rule in src/server/platform/pages.js and add it here.
  */
 export const FEATURES = Object.freeze([
+  { id: 'house-plan', title: 'Plan My House', route: '/plan-house', action: 'Plan my house', text: 'Answer a few questions about your family, rental or duplex house and compare up to three plans.' },
   { id: 'home-plan', title: 'Draw 2D Home Plan', route: '/studio', action: 'Draw a plan', text: 'Enter your plot, compare plans and see your house in 3D.' },
   { id: 'own-plan', title: 'Design It Yourself', route: '/design', action: 'Place my rooms', text: 'Start with your empty plot, place the rooms you want and give them any size.' },
   { id: 'upload-plan', title: 'Upload My Plan', route: '/design?upload=1', action: 'Choose a file', text: 'Bring a photo or PDF of a plan you already have and see it as a 3D house, the way it is drawn.' },

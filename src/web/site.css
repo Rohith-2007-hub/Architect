@@ -118,8 +118,8 @@ button { cursor: pointer; }
 .key-go { padding: 10px 16px; background: var(--teak); color: #fff; font-weight: 640; line-height: 1.35; text-align: center; transition: background 0.2s; }
 .key:hover, .key:hover .key-go { background: var(--teak-dark); }
 
-.plots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 26px 20px; margin: clamp(32px, 4vw, 56px) 0 0; padding: 0; list-style: none; }
-.plots .key-face { padding: 16px 20px 22px; }
+.plots { display: grid; grid-template-columns: repeat(5, 1fr); gap: 26px 20px; margin: clamp(32px, 4vw, 56px) 0 0; padding: 0; list-style: none; }
+.plots .key-face { padding: 16px 16px 22px; }
 .plots svg { display: block; width: 100%; max-height: 220px; overflow: visible; }
 .plots h3 { margin: 10px 0 8px; }
 .plots .key-face > span { display: block; color: #544d47; font-size: 16px; line-height: 1.5; }
@@ -146,14 +146,15 @@ button { cursor: pointer; }
 .starts svg { flex: none; width: 66px; overflow: visible; }
 .starts .grow { opacity: 1; transform: none; }
 .starts b { font-size: 1.05rem; font-weight: 660; line-height: 1.25; letter-spacing: -0.015em; }
-.scene .starts { position: absolute; inset: auto max(20px, (100vw - 1240px) / 2) 30px; grid-template-columns: repeat(4, 1fr); cursor: auto; }
+.scene .starts { position: absolute; inset: auto max(20px, (100vw - 1240px) / 2) 30px; grid-template-columns: repeat(5, 1fr); cursor: auto; }
 .begin .starts { grid-template-columns: 1fr 1fr; }
+.begin .starts > :first-child { grid-column: 1 / -1; }
 .scene-hero { padding-bottom: 150px; }
 .scene .turn-hint { bottom: 176px; }
 .grow { opacity: 0; transform: translateY(-26px); transition: transform 0.7s var(--glide), opacity 0.35s; transition-delay: calc(var(--i) * 110ms); }
 .is-seen .grow { opacity: 1; transform: none; }
 
-@media (max-width: 1080px) { .plots { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 1080px) { .plots { grid-template-columns: 1fr 1fr; } .plots > :first-child { grid-column: 1 / -1; } }
 @media (max-width: 560px) {
   .plots { grid-template-columns: 1fr; }
   .plots svg { max-height: 170px; }
@@ -213,10 +214,11 @@ button { cursor: pointer; }
   .scene .starts { bottom: 18px; }
 }
 @media (max-width: 860px) {
-  /* The four keys take the place of the two buttons, so that the house below stays in view */
+  /* The keys take the place of the two buttons, so that the house below stays in view */
   .scene-hero { flex-direction: column; padding-bottom: 0; }
   .scene-hero .row { display: none; }
   .scene .starts { position: static; grid-template-columns: 1fr 1fr; gap: 14px 10px; width: 100%; margin-top: 22px; }
+  .scene .starts > :first-child { grid-column: 1 / -1; }
   .starts .key-face { gap: 6px; padding: 4px 8px 4px 4px; }
   .starts svg { width: 46px; }
   .starts b { font-size: 15px; }

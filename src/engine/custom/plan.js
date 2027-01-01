@@ -94,6 +94,9 @@ function shareFloor(floorIndex, rooms, below, stairRect, parked, exact) {
   const closed = g.where((k) => owner[k] || between[k]);
   const outside = g.outside(closed);
   const spare = g.where((k) => !owner[k] && !halo[k] && !nearFixed[k] && !nearBalcony[k] && (between[k] || !outside[k]));
+  // Left-over floor belongs to the home around it; between two homes it is shared.
+  const homes = new Set(house.map((r) => r.unit || 0));
+  const unit = homes.size === 1 ? [...homes][0] : 0;
   let n = 0;
   for (const piece of g.pieces(spare)) {
     const rects = g.rects(piece).filter((r) => Math.min(r.w, r.h) > 2 * THICK - 2 * THIN + 0.02);
@@ -102,7 +105,7 @@ function shareFloor(floorIndex, rooms, below, stairRect, parked, exact) {
     const id = shapes.length + 1;
     const mask = g.area(rects);
     for (let k = 0; k < mask.length; k++) if (mask[k]) owner[k] = id;
-    shapes.push({ room: { id: `space${n}`, type: 'passage', name: '', isSpace: true }, mask });
+    shapes.push({ room: { id: `space${n}`, type: 'passage', name: '', isSpace: true, unit }, mask });
   }
   const houseMask = g.where((k) => owner[k] > 0);
   const houseEdge = g.grow(houseMask, THICK);
@@ -138,7 +141,7 @@ function shareFloor(floorIndex, rooms, below, stairRect, parked, exact) {
     rects.forEach((r, i) => parts.push({
       id: i ? `${id}_wing_${i}` : id, room: room.id, name: room.name, type: room.type, floor: floorIndex, ...r, areaSqFt: r3(r.w * r.h),
       isBedroom: isBedroom(room.type) && i === 0, isExtension: i > 0, ...(rects.length > 1 ? { mergeGroup: `${id}_group` } : {}),
-      ...(room.isSpace ? { isSpace: true } : {}), ...(room.type === 'kitchen' ? { walled: true } : {}), furniture: [],
+      ...(room.unit ? { unit: room.unit } : {}), ...(room.isSpace ? { isSpace: true } : {}), ...(room.type === 'kitchen' ? { walled: true } : {}), furniture: [],
     }));
   }
   return { g, parts, house: houseMask, decks };
@@ -260,7 +263,8 @@ export function buildCustomPlan(design, input, { furnish = true } = {}) {
   const [stairRoom, car, bike] = ['stairs', 'car', 'bike'].map(find);
   const onFloor = (test) => rooms.filter((r) => test(r.floor)).flatMap((r) => r.rects.map((q) => ({ ...q, type: r.type })));
   let stairRect = stairRoom ? toWorld(boxOf(stairRoom.pts), frame) : null;
-  if (exact && stairRect) stairRect = stairShaft(stairRect, onFloor(() => true));
+  const isShaft = exact || Boolean(design.stairs);
+  if (isShaft && stairRect) stairRect = stairShaft(stairRect, onFloor(() => true));
   const parked = [car, bike].filter(Boolean).map((r) => toWorld(boxOf(r.pts), frame));
 
   const shares = [];
@@ -279,7 +283,7 @@ export function buildCustomPlan(design, input, { furnish = true } = {}) {
   geom.footprint = shares[0].g ? shares[0].g.rects(shares[0].g.grow(shares[0].house, THICK)) : [];
   if (all.length) geom.outerAreaSqFt = r3(sizeOf(geom.footprint));
 
-  const stair = !stairRoom ? null : exact ? { ...buildDrawnStair(stairRect, floorCount, onFloor((f) => !f), onFloor((f) => f > 0)), isHandPlaced: true, isAtHouse: true } : buildStair(stairRoom, frame, floorCount, (floorCount > 1 ? shares.slice(1).flatMap((s) => s.parts) : houseParts));
+  const stair = !stairRoom ? null : isShaft ? { ...buildDrawnStair(stairRect, floorCount, onFloor((f) => !f), onFloor((f) => f > 0), design.stairs), isHandPlaced: true, isAtHouse: true } : buildStair(stairRoom, frame, floorCount, (floorCount > 1 ? shares.slice(1).flatMap((s) => s.parts) : houseParts));
   if (shares[0].g && (stair?.isInside || shares[0].parts.some((p) => p.type === 'open_terrace'))) {
     // The floor goes on under stairs inside the house and under a sit-out.
     const { g, house, decks } = shares[0];

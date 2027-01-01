@@ -11,6 +11,18 @@ import { svgMarkupToCanvas } from './exportUtils.js';
 
 const RETRY_SEC = [5, 15, 45];
 
+/** The picture of a project on its card. */
+export async function savePicture(projectId, v, candidate) {
+  // Only the plot itself: margins, road and title would leave a tiny house on the card.
+  const { plotWidth, plotLength } = candidate.plotGeom;
+  const [w, h] = [plotWidth * PLAN_SHEET.scale, plotLength * PLAN_SHEET.scale];
+  const svg = renderFloorPlanSvg(candidate, 0, { showFurniture: true, showDimensions: false })
+    .replace(/viewBox="[^"]+" width="[^"]+" height="[^"]+"/, `viewBox="${PLAN_SHEET.padLeft} ${PLAN_SHEET.padTop} ${w} ${h}" width="${w}" height="${h}"`);
+  const canvas = await svgMarkupToCanvas(svg, 900);
+  const blob = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.85));
+  await api(`/api/projects/${projectId}/plans/${v}/image`, { method: 'PUT', body: blob });
+}
+
 export function initProjectSession({ getView, restore }) {
   const here = location.pathname;
   const on = here === '/studio' || here === '/design';
@@ -44,17 +56,6 @@ export function initProjectSession({ getView, restore }) {
     name = next;
     els.name.value = next;
     document.title = `${next || 'Design studio'} | PlanMyHome`;
-  }
-
-  async function savePicture(projectId, v, candidate) {
-    // Only the plot itself: margins, road and title would leave a tiny house on the card.
-    const { plotWidth, plotLength } = candidate.plotGeom;
-    const [w, h] = [plotWidth * PLAN_SHEET.scale, plotLength * PLAN_SHEET.scale];
-    const svg = renderFloorPlanSvg(candidate, 0, { showFurniture: true, showDimensions: false })
-      .replace(/viewBox="[^"]+" width="[^"]+" height="[^"]+"/, `viewBox="${PLAN_SHEET.padLeft} ${PLAN_SHEET.padTop} ${w} ${h}" width="${w}" height="${h}"`);
-    const canvas = await svgMarkupToCanvas(svg, 900);
-    const blob = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.85));
-    await api(`/api/projects/${projectId}/plans/${v}/image`, { method: 'PUT', body: blob });
   }
 
   async function saveAll() {

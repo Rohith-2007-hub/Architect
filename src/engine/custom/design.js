@@ -4,8 +4,10 @@ import { ROOM_KINDS } from './roomKinds.js';
 import { cleanOutline, isGoodOutline, r3 } from './shapes.js';
 
 export const MOST_ROOMS = 80;
+/** Separate homes in one building; `unit` on a room says which one it belongs to. */
+export const MOST_HOMES = 12;
 const ID = /^[a-z][a-z0-9]{0,11}$/;
-const OPENING = /^[012]:(?:main|deck:[a-z0-9]{1,12}|win:[a-z0-9]{1,12}:(?:north|south|east|west):\d{1,2}|(?:new|door):\d{1,3}|auto|[a-z0-9]{1,12}\|[a-z0-9]{1,12})$/;
+const OPENING = /^[012]:(?:main\d?|deck:[a-z0-9]{1,12}|win:[a-z0-9]{1,12}:(?:north|south|east|west):\d{1,2}|(?:new|door):\d{1,3}|auto|[a-z0-9]{1,12}\|[a-z0-9]{1,12})$/;
 const isNumber = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 
 /** A room's own name, without anything that could be read as code. */
@@ -19,17 +21,19 @@ export function cleanDesign(d, plotWidth, plotLength) {
     if (!isNumber(d.setbacks?.[side], 0, 200)) return null;
     setbacks[side] = r3(d.setbacks[side]);
   }
+  if (d.stairs !== undefined && d.stairs !== 'inside' && d.stairs !== 'outside') return null;
   const ids = new Set();
   const rooms = [];
   for (const r of d.rooms) {
     if (!r || typeof r.id !== 'string' || !ID.test(r.id) || ids.has(r.id) || !Object.hasOwn(ROOM_KINDS, r.type) || ![0, 1, 2].includes(r.floor)) return null;
+    if (r.unit !== undefined && !(Number.isInteger(r.unit) && r.unit >= 1 && r.unit <= MOST_HOMES)) return null;
     if (!Array.isArray(r.pts) || r.pts.length < 4 || r.pts.length > 40) return null;
     if (!r.pts.every((p) => Array.isArray(p) && p.length === 2 && isNumber(p[0], -60, plotWidth + 60) && isNumber(p[1], -60, plotLength + 60))) return null;
     const pts = cleanOutline(r.pts);
     if (!isGoodOutline(pts)) return null;
     ids.add(r.id);
     const name = cleanName(r.name);
-    rooms.push({ id: r.id, type: r.type, floor: r.floor, pts, ...(name ? { name } : {}) });
+    rooms.push({ id: r.id, type: r.type, floor: r.floor, pts, ...(name ? { name } : {}), ...(r.unit ? { unit: r.unit } : {}) });
   }
   const openings = {};
   const list = Object.entries(d.openings && typeof d.openings === 'object' ? d.openings : {});
@@ -51,5 +55,5 @@ export function cleanDesign(d, plotWidth, plotLength) {
     if (Object.keys(kept).length) openings[key] = kept;
   }
   // `exact`: from a customer's drawing, built the way it is drawn.
-  return { v: 1, ...(d.exact === true ? { exact: true } : {}), setbacks, rooms, openings };
+  return { v: 1, ...(d.exact === true ? { exact: true } : {}), ...(d.stairs ? { stairs: d.stairs } : {}), setbacks, rooms, openings };
 }

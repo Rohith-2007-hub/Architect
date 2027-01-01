@@ -1426,7 +1426,7 @@ def _front_slab_plates(env, level):
     return fcs.get("upperOuterBoundsList") or fcs.get("outerBoundsList") or []
 
 
-def _add_upper_slab_supports(fl, prev_fl, slab_in, slab_bot, pb, env, mats, fl_col, parent, colliders):
+def _add_upper_slab_supports(fl, prev_fl, slab_in, slab_bot, pb, env, mats, fl_col, parent, colliders, vehicles):
     """Emit structural perimeter drop-beams & columns under any upper slab overhang >= 0.90m past `prev_fl`'s enclosed footprint."""
     fi = fl["floorIndex"]
     prev_fi = prev_fl["floorIndex"]
@@ -1549,7 +1549,7 @@ def _add_upper_slab_supports(fl, prev_fl, slab_in, slab_bot, pb, env, mats, fl_c
             for bi in range(n_bays + 1):
                 u = u0 + span_len * (bi / n_bays)
                 pt = (u, line_c) if is_h else (line_c, u)
-                col_pts.append((pt[0], pt[1], is_h))
+                col_pts.append((pt[0], pt[1], is_h, u0, u1))
 
     # Deduplicate columns within 0.85m, skip points resting on enclosed prev_fl support, nudge clear of walls
     prev_terraces = [p["bounds"] for p in prev_fl.get("parts", []) if p["type"] == "open_terrace"]
@@ -1557,7 +1557,7 @@ def _add_upper_slab_supports(fl, prev_fl, slab_in, slab_bot, pb, env, mats, fl_c
     prev_walls = prev_fl.get("walls") or []
 
     placed = []
-    for raw_x, raw_z, is_h in col_pts:
+    for raw_x, raw_z, is_h, beam_u0, beam_u1 in col_pts:
         # Skip if already sitting on/adjacent to prev_fl enclosed bearing wall
         if any(r["minXM"] - 0.30 <= raw_x <= r["maxXM"] + 0.30 and r["minZM"] - 0.30 <= raw_z <= r["maxZM"] + 0.30 for r in prev_enclosed):
             continue
@@ -1572,6 +1572,29 @@ def _add_upper_slab_supports(fl, prev_fl, slab_in, slab_bot, pb, env, mats, fl_c
                     cx_c += 0.28 if cx_c < pb["cxM"] else -0.28
                 else:
                     cz_c += 0.28 if cz_c < pb["czM"] else -0.28
+        # A parked vehicle keeps its place: the column moves along its beam to the nearer side, or the wall carries the beam
+        is_blocked = False
+        for v in vehicles:
+            vb = v["bounds"]
+            if not (vb["minXM"] - 0.30 < cx_c < vb["maxXM"] + 0.30 and vb["minZM"] - 0.30 < cz_c < vb["maxZM"] + 0.30):
+                continue
+            at = cx_c if is_h else cz_c
+            lo = (vb["minXM"] if is_h else vb["minZM"]) - 0.32
+            hi = (vb["maxXM"] if is_h else vb["maxZM"]) + 0.32
+            spots = [u for u in (lo, hi) if beam_u0 <= u <= beam_u1]
+            if not spots:
+                is_blocked = True
+                break
+            best = spots[0]
+            for u in spots:
+                if abs(u - at) < abs(best - at):
+                    best = u
+            if is_h:
+                cx_c = best
+            else:
+                cz_c = best
+        if is_blocked:
+            continue
         if any((cx_c - px) ** 2 + (cz_c - pz) ** 2 < 0.85 ** 2 for px, pz in placed):
             continue
         placed.append((cx_c, cz_c))
@@ -1906,7 +1929,8 @@ def build_house_scene(scene_data: dict, mats: dict) -> dict:
             for ui, u in enumerate(disjoint_union_rects(slab_in)):
                 make_uv_box(f"slab_f{fi}_{ui}", u["wM"], s_h, u["dM"], u["cxM"], s_cy, u["czM"], mats["slab"], fl_col, 2.2, slab_grp)
             if fi >= 1:
-                _add_upper_slab_supports(fl, scene_data["floors"][fi - 1], slab_in, slab_bot, pb, env, mats, fl_col, slab_grp, colliders)
+                _add_upper_slab_supports(fl, scene_data["floors"][fi - 1], slab_in, slab_bot, pb, env, mats, fl_col, slab_grp, colliders,
+                                         ((scene_data.get("parking") or {}).get("vehicles") or []) if fi == 1 else [])
         else:
             s_h = 0.028
             s_cy = y_top - 0.002 - s_h * 0.5

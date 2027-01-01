@@ -38,6 +38,13 @@ Files are in two private stores, `avatars` and `project-files`, under a folder n
 2. Add its routes next to `projectRoutes.js`.
 3. Add it to `src/web/features.js`. The menu, the homepage and the dashboard list every tool in that file.
 
+## Plan My House
+
+The guided page (`/plan-house`, scripts in `src/web/planHouse`) sends its answers to `planHouse()` in `src/engine/planner`.
+`brief.js` checks the answers, `categories/` decides which rooms go on which floor, and `arrange.js` tries many layouts. The best are drawn by the engine of Design It Yourself, and only those without a fault are offered.
+Individual houses are not placed by it: `studio.js` hands them to the strategies of the design studio (`/studio`), with the same choices, and they are saved and opened there.
+To add a kind of house, add a module to `categories/` and its questions to `planHouse/steps.js`. The answers are saved with the plan as `input.brief`.
+
 ## Ready plans, shared links and the PDF
 
 The nine ready plans are studio answers listed in `src/web/readyPlans.js`. After a change to the engine, draw their pictures again with `node scripts/make-ready-plans.mjs`; a test compares them.

@@ -9,9 +9,9 @@ const WIDEST = 2 * THICK + 0.02;
 const SIDES = [['north', 'h'], ['south', 'h'], ['west', 'v'], ['east', 'v']];
 const OPP = { north: 'south', south: 'north', east: 'west', west: 'east' };
 
-/** Rooms that flow into each other when they stand side by side. */
+/** Rooms that flow into each other when they stand side by side in the same home. */
 const FLOWING = new Set(['living', 'dining', 'passage', 'family_lounge']);
-export const flows = (a, b) => FLOWING.has(a.type) && FLOWING.has(b.type) && (a.type !== b.type || a.type === 'passage');
+export const flows = (a, b) => (a.unit || 0) === (b.unit || 0) && FLOWING.has(a.type) && FLOWING.has(b.type) && (a.type !== b.type || a.type === 'passage');
 
 const edgeAt = (r, side) => ({ north: r.y, south: r.y + r.h, west: r.x, east: r.x + r.w })[side];
 const away = (side) => (side === 'north' || side === 'west' ? -1 : 1);

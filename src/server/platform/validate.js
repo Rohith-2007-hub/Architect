@@ -1,6 +1,7 @@
 /** Checks on everything a browser sends. Each returns clean data or throws a 400 with a plain message. */
 
 import { cleanDesign } from '../../engine/custom/design.js';
+import { cleanBrief } from '../../engine/planner/brief.js';
 import { cleanTextInput } from '../securityGuard.js';
 
 export class InputError extends Error {
@@ -40,7 +41,7 @@ export function cleanName(v, { field = 'fullName', what = 'your name', max = 80 
 /** Only a page on this site may be opened after signing in. */
 export function safeNext(v, fallback = '/dashboard') {
   const s = String(v || '');
-  return /^\/(?:dashboard|projects|studio|design|account)(?:[?#][\w=&%.-]*)?$/.test(s) ? s : fallback;
+  return /^\/(?:dashboard|projects|plan-house|studio|design|account)(?:[?#][\w=&%.-]*)?$/.test(s) ? s : fallback;
 }
 
 const small = (v) => (Number.isInteger(v) && v >= 0 && v <= 9 ? v : 0);
@@ -75,6 +76,11 @@ export function cleanPlan(plan) {
     const design = cleanDesign(input.design, width, length);
     if (!design || result.candidates.length !== 1) throw bad();
     own = { design };
+    // The answers it was planned from: kept only when they still read as such.
+    if (input.brief !== undefined) {
+      const { brief, errors } = cleanBrief(input.brief);
+      own.brief = errors.length ? undefined : brief;
+    }
   }
   const bhk = own.design && !input.bhk ? null : Number(input.bhk);
   if (bhk !== null && (!Number.isInteger(bhk) || bhk < 1 || bhk > (own.design ? 80 : 20))) throw bad();

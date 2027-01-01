@@ -31,6 +31,7 @@ export const PAGES = Object.freeze({
   '/account': { file: 'account', layout: 'app', access: 'member', title: 'Profile and settings', script: 'account' },
   // A plan someone shared. The plan itself travels in the part of the address that browsers never send us.
   '/view': { file: 'view', layout: 'public', access: 'open', title: 'A house plan shared with you', script: 'view', isUnlisted: true },
+  '/plan-house': { file: 'plan-house', layout: 'app', access: 'member', title: 'Plan my house', script: 'plan-house', style: 'plan-house' },
   '/studio': { whole: 'index.html', access: 'member', title: 'Design studio' },
   '/design': { whole: 'design.html', access: 'member', title: 'Design it yourself' },
 });
@@ -64,7 +65,7 @@ const publicFoot = (contact) => `
   <p class="foot-mail"><a href="mailto:${esc(contact)}">${esc(contact)}</a></p>
 </div></footer>`;
 
-function shell({ title, layout, file, script, top, body, foot = '', isUnlisted = false }) {
+function shell({ title, layout, file, script, top, body, foot = '', isUnlisted = false, style = '' }) {
   return `<!DOCTYPE html>
 <html lang="en-IN">
 <head>
@@ -76,7 +77,7 @@ ${isUnlisted ? '<meta name="robots" content="noindex">\n' : ''}<title>${esc(titl
 <link rel="preload" href="/assets/site/fonts/Inter.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="/assets/site/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/src/web/site.css">
-</head>
+${style ? `<link rel="stylesheet" href="/src/web/${style}.css">\n` : ''}</head>
 <body class="is-${layout}${file === 'home' ? ' is-home' : ''}">
 <a class="skip" href="#main">Skip to the page</a>
 ${top}

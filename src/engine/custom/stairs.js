@@ -53,8 +53,11 @@ export function stairShaft(drawn, rooms) {
   return rect(box.x, box.y, box.w, box.h);
 }
 
-/** `ground` and `upper` are the rooms of those floors: [{ x, y, w, h, type }]. */
-export function buildDrawnStair(core, floors, ground, upper) {
+/**
+ * `ground` and `upper` are the rooms of those floors: [{ x, y, w, h, type }]. `place` says whether the
+ * stairs are entered from the hall ('inside') or from the open ('outside'); without it the rooms decide.
+ */
+export function buildDrawnStair(core, floors, ground, upper, place = null) {
   const isFlat = core.w >= core.h;
   const [long, short] = isFlat ? [core.w, core.h] : [core.h, core.w];
   const isPair = short >= 4.6; // two flights beside each other, otherwise one straight run
@@ -82,7 +85,7 @@ export function buildDrawnStair(core, floors, ground, upper) {
   const box = ground.length ? boxOf(ground.flatMap((r) => [[r.x, r.y], [r.x + r.w, r.y + r.h]])) : null;
   const sides = edgesOf(core, core);
   const covered = sides.reduce((s, e) => s + Math.min(e.end - e.start, touch(e, ground)), 0) / (2 * (long + short));
-  const isInside = Boolean(box) && overlapArea(core, box) > core.w * core.h * 0.9 && covered > 0.38;
+  const isInside = place ? place === 'inside' : Boolean(box) && overlapArea(core, box) > core.w * core.h * 0.9 && covered > 0.38;
   // Going up starts where the hall is, or outside, and ends where the upper hall is.
   const [plan] = [false, true].map((turned) => {
     const p = make(turned);

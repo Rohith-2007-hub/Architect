@@ -46,11 +46,19 @@ function choice() {
   return slab() + house(18, 18, 34, 1) + house(56, 18, 20, 2) + house(18, 56, 20, 3) + grow(4, block(56, 56, 7, 24, 24, 12, 'wood') + block(54, 54, 19, 28, 28, 3, 'wood'));
 }
 
-const DRAWN = { 'home-plan': finished, 'own-plan': rooms, 'upload-plan': paper, 'ready-plans': choice };
+/** One building, ready on the left and still open to choose on the right. */
+function planned() {
+  return (
+    slab() + grow(1, block(16, 16, 7, 68, 32, 30)) + grow(2, block(16, 52, 7, 32, 32, 30)) + grow(3, block(52, 52, 7, 32, 32, 12, 'wood')) +
+    grow(4, block(13, 13, 37, 74, 37, 4)) + grow(4, block(13, 50, 37, 37, 37, 4)) + grow(5, block(16, 16, 41, 68, 32, 24)) + grow(6, block(13, 13, 65, 74, 37, 4))
+  );
+}
+
+const DRAWN = { 'house-plan': planned, 'home-plan': finished, 'own-plan': rooms, 'upload-plan': paper, 'ready-plans': choice };
 const picture = (f) =>
   `<svg viewBox="-92 -78 184 188" aria-hidden="true"><g class="ground">${block(0, 0, -7, 100, 100, 7, 'land')}</g>${DRAWN[f.id]()}</svg>`;
 
-/** The ways to start as four big buttons, for the first screen and the dashboard. */
+/** The ways to start as big buttons, for the first screen and the dashboard. */
 export const startLinks = () =>
   `<ul class="starts">${FEATURES.map((f) => `<li><a class="key" href="${f.route}"><span class="key-face">${picture(f)}<b>${f.title}</b></span><span class="key-go">${f.action}</span></a></li>`).join('')}</ul>`;
 

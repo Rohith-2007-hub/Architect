@@ -98,7 +98,7 @@ const inUnit = (ft) => (st.unit === 'ft' ? r3(ft) : r3(fromFeet(ft, st.unit)));
 const shown = (ft) => (st.unit === 'ft' ? r3(ft) : Math.round(fromFeet(ft, st.unit) * 100) / 100);
 
 function savedPlan() {
-  const input = { ...engineInput(), plotWidth: inUnit(st.plot.plotWidth), plotLength: inUnit(st.plot.plotLength), design: st.design };
+  const input = { ...engineInput(), plotWidth: inUnit(st.plot.plotWidth), plotLength: inUnit(st.plot.plotLength), design: st.design, ...(st.brief ? { brief: st.brief } : {}) };
   return { input, result: { ok: true, feasible: true, candidates: [st.built.candidate] } };
 }
 
@@ -271,7 +271,7 @@ function drawDetails() {
     const said = st.design.openings[`${st.floor}:${selected.opening}`];
     const isPlaced = /^(new|door):/.test(selected.opening);
     const isWindow = /^(new|win):/.test(selected.opening);
-    const isMain = selected.opening === 'main';
+    const isMain = /^main\d?$/.test(selected.opening);
     html = `<h2>${isWindow ? 'Window' : isMain ? 'Main door' : 'Door'}</h2>
       <p class="muted">Drag it to any ${isWindow || isMain ? 'outer wall' : 'wall'}. The walls it can go on light up.</p>
       ${said?.w ? `<div class="stepper-pair">${stepper('opening', `Width (${UNIT[unit]})`, said.w)}</div>` : ''}
@@ -729,7 +729,7 @@ function open(plan) {
   const plot = { plotWidth: r3(toFeet(input.plotWidth, input.unit)), plotLength: r3(toFeet(input.plotLength, input.unit)), facing: input.facing };
   const design = cleanDesign(input.design, plot.plotWidth, plot.plotLength);
   if (!design) return say('This design could not be read.', { bad: true });
-  Object.assign(st, { design, plot, floors: input.floors, unit: input.unit, floor: Math.min(plan.floor || 0, floorCountOf(input.floors) - 1), selected: null, pictures: {}, doubts: [], isReview: false });
+  Object.assign(st, { design, plot, floors: input.floors, unit: input.unit, floor: Math.min(plan.floor || 0, floorCountOf(input.floors) - 1), selected: null, pictures: {}, doubts: [], isReview: false, brief: input.brief });
   hasOwnSetbacks = true;
   past.length = 0;
   future.length = 0;

@@ -453,7 +453,7 @@ test('every way to start is a button on the homepage and in the menu of every pa
   assert.match((await browser().go('/pricing')).text, /<a href="\/pricing" aria-current="page">/);
   const a = await person('asha');
   // Exactly one menu item is marked, and it is the page you are on.
-  for (const p of ['/dashboard', '/projects', '/account', '/studio', '/design', '/design?upload=1', '/plans', '/pricing', '/']) {
+  for (const p of ['/dashboard', '/projects', '/account', '/plan-house', '/studio', '/design', '/design?upload=1', '/plans', '/pricing', '/']) {
     const html = (await a.go(p)).text;
     for (const f of FEATURES) assert.ok(inMenu(html, f), `${p} ${f.title}`);
     assert.match(html, /<a href="\/"[^>]*>Home</, p);
