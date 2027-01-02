@@ -90,15 +90,26 @@
 <rect x="150.5" y="386.17" width="133" height="39.83" fill="#f9f8f7"/>
 <rect x="253.75" y="431.25" width="29.75" height="119" fill="#f9f8f7"/>
 <rect x="318" y="310.42" width="6.25" height="71" fill="#f6f5f3"/>
+<rect x="323.25" y="380.42" width="53.5" height="6.25" fill="#f6f5f3"/>
+<rect x="288.25" y="380.42" width="30.75" height="6.25" fill="#f6f5f3"/>
+<rect x="263.75" y="380.42" width="20.25" height="6.25" fill="#f6f5f3"/>
 <rect x="288.25" y="525.25" width="144.5" height="6.25" fill="#f9f8f7"/>
 <rect x="283" y="385.67" width="6.25" height="40.83" fill="#f9f8f7"/>
 <rect x="283" y="430.75" width="6.25" height="95.5" fill="#f9f8f7"/>
+<rect x="283" y="555" width="6.25" height="36" fill="#f9f8f7"/>
 <rect x="283" y="530.5" width="6.25" height="20.25" fill="#f9f8f7"/>
+<rect x="150" y="549.75" width="99" height="6.25" fill="#f9f8f7"/>
+<rect x="150" y="425.5" width="99" height="6.25" fill="#f9f8f7"/>
+<rect x="248" y="430.75" width="6.25" height="120" fill="#f9f8f7"/>
+<rect x="253.25" y="549.75" width="30.75" height="6.25" fill="#f9f8f7"/>
 <rect x="253.25" y="425.5" width="30.75" height="6.25" fill="#f9f8f7"/>
-<rect x="282.9" y="525.15" width="6.45" height="6.45" fill="#f9f8f7"/>
-<rect x="282.9" y="525.15" width="6.45" height="6.45" fill="#f9f8f7"/>
+<rect x="317.9" y="380.32" width="6.45" height="6.45" fill="#f9f8f7"/>
+<rect x="282.9" y="380.32" width="6.45" height="6.45" fill="#f9f8f7"/>
 <rect x="282.9" y="425.4" width="6.45" height="6.45" fill="#f9f8f7"/>
-<rect x="282.9" y="425.4" width="6.45" height="6.45" fill="#f9f8f7"/>
+<rect x="282.9" y="525.15" width="6.45" height="6.45" fill="#f9f8f7"/>
+<rect x="282.9" y="549.65" width="6.45" height="6.45" fill="#f9f8f7"/>
+<rect x="247.9" y="425.4" width="6.45" height="6.45" fill="#f9f8f7"/>
+<rect x="247.9" y="549.65" width="6.45" height="6.45" fill="#f9f8f7"/>
 <g opacity="0.92">
         <rect x="325.85" y="182.09" width="87.5" height="70" rx="3" fill="#e7ecf2" stroke="#5d5853" stroke-width="1.1"/>
         <rect x="329.85" y="186.09" width="10" height="29" rx="2" fill="#ffffff" stroke="#7d7772" stroke-width="0.8"/>
@@ -164,14 +175,6 @@
 <rect x="220.5" y="305.67" width="35" height="5.25" fill="#ffffff"/>
 <line x1="220.5" y1="310.92" x2="220.5" y2="340.67" stroke="#5b3d2c" stroke-width="1.6"/>
 <path d="M 250.25 310.92 A 29.75 29.75 0 0 1 220.5 340.67" fill="none" stroke="#5b3d2c" stroke-width="0.9" stroke-dasharray="2 2"/>
-<rect x="152.25" y="426" width="94.5" height="5.25" fill="#fafaf9"/>
-<line x1="152.25" y1="428.625" x2="246.75" y2="428.625" stroke="#aba6a1" stroke-width="0.9" stroke-dasharray="4 3"/>
-<rect x="248.5" y="438.25" width="5.25" height="105" fill="#fafaf9"/>
-<line x1="251.125" y1="438.25" x2="251.125" y2="543.25" stroke="#aba6a1" stroke-width="0.9" stroke-dasharray="4 3"/>
-<rect x="329" y="380.92" width="42" height="5.25" fill="#fafaf9"/>
-<line x1="329" y1="383.545" x2="371" y2="383.545" stroke="#aba6a1" stroke-width="0.9" stroke-dasharray="4 3"/>
-<rect x="176.75" y="550.25" width="45.5" height="5.25" fill="#fafaf9"/>
-<line x1="176.75" y1="552.875" x2="222.25" y2="552.875" stroke="#aba6a1" stroke-width="0.9" stroke-dasharray="4 3"/>
 <rect x="330.75" y="305.67" width="42" height="5.25" fill="#ffffff"/>
 <line x1="330.75" y1="305.67" x2="330.75" y2="269.97" stroke="#5b3d2c" stroke-width="1.6"/>
 <path d="M 366.45 305.67 A 35.699999999999996 35.699999999999996 0 0 0 330.75 269.97" fill="none" stroke="#5b3d2c" stroke-width="0.9" stroke-dasharray="2 2"/>

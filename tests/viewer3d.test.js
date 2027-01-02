@@ -563,6 +563,22 @@ for (const facing of ['north', 'south', 'east', 'west']) {
         const { colliders } = new HouseBuilder(sd).house().manifest;
         const plot = sd.plot.bounds;
 
+        const es = sd.externalStair;
+        const mid = (b) => ({ x: (b.minXM + b.maxXM) / 2, z: (b.minZM + b.maxZM) / 2 });
+        const hits = (p, q) => Math.min(p.maxXM, q.maxXM) - Math.max(p.minXM, q.minXM) > 0.03 && Math.min(p.maxZM, q.maxZM) - Math.max(p.minZM, q.minZM) > 0.03;
+        if (floors === 'G') {
+          // The staircase itself leads to the roof, which is open above it. Steel steps are for taller houses.
+          assert.equal(sd.roofSteps, null, `${label}: a house of one floor has no steel steps`);
+          assert.ok(es?.isOpenToSky && es.flightTiers === 1, `${label}: no stairs to the roof`);
+          assert.ok(top.roofPlates.every((p) => !hits(p, es.innerBounds)), `${label}: the roof covers the stairs`);
+          assert.ok(es.towerWalls.some((t) => t.side === facing) && es.towerWalls.some((t) => t.glass), `${label}: the stairs need an outer wall and glass`);
+          assert.ok(es.towerWalls.every((t) => t.y1M > top.baseElevM + top.floorToFloorM + 0.8), `${label}: nothing guards the top of the stairs`);
+          const largest = [...top.roofPlates].sort((p, q) => q.wM * q.dM - p.wM * p.dM)[0];
+          const roofTop = top.baseElevM + top.floorToFloorM;
+          assert.ok(canWalk(colliders, plot, roofTop, mid(es.upperLandingBounds), mid(largest)), `${label}: the stairs do not lead onto the roof`);
+          continue;
+        }
+
         // One plain roof over the house and the stairs, with one way in from the steel steps.
         assert.equal(top.roofPlates.length, 1, `${label}: the roof has cuts`);
         const [roof] = top.roofPlates;
@@ -570,19 +586,12 @@ for (const facing of ['north', 'south', 'east', 'west']) {
         for (const s of top.enclosedSlabs || []) assert.ok(covers(s), `${label}: a room stands outside the roof`);
         const steps = sd.roofSteps;
         assert.ok(steps && steps.floorIndex === sd.floorCount - 1 && !steps.inShaft, `${label}: no steel steps`);
-        const mid = (b) => ({ x: (b.minXM + b.maxXM) / 2, z: (b.minZM + b.maxZM) / 2 });
         const foot = mid(steps.bounds);
         const away = { north: [0, 1], south: [0, -1], east: [-1, 0], west: [1, 0] }[steps.direction];
         const along = away[0] ? 'x' : 'z';
         const half = (away[0] ? steps.bounds.wM : steps.bounds.dM) / 2;
         foot[along] += (away[0] + away[1]) * (half + 0.25);
         assert.ok(canWalk(colliders, plot, steps.topM, mid(steps.platform), mid(roof)), `${label}: the steps do not lead onto the roof`);
-
-        if (floors === 'G') {
-          assert.equal(sd.externalStair, null, `${label}: a single floor needs no stairs`);
-          continue;
-        }
-        const es = sd.externalStair;
         assert.equal(es.flightTiers, sd.floorCount - 1, `${label}: no flight may go on to the roof`);
         assert.ok(covers(es.outerBounds), `${label}: the stairs are not under the roof`);
         sd.floors.forEach((f, i) => {

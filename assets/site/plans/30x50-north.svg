@@ -96,11 +96,17 @@
 <rect x="171.5" y="448.75" width="169.75" height="141.75" fill="#f9f8f7"/>
 <rect x="171.5" y="270.25" width="127.75" height="105" fill="#f6f4f0"/>
 <rect x="171.5" y="170.5" width="127.75" height="94.5" fill="#f7f1ee"/>
+<rect x="346" y="374.75" width="44.75" height="6.25" fill="#f9f8f7"/>
 <rect x="340.75" y="380" width="6.25" height="64" fill="#f9f8f7"/>
 <rect x="340.75" y="448.25" width="6.25" height="16.75" fill="#f9f8f7"/>
+<rect x="304" y="374.75" width="37.75" height="6.25" fill="#f9f8f7"/>
+<rect x="298.75" y="322.25" width="6.25" height="53.5" fill="#f6f5f3"/>
 <rect x="225.25" y="443" width="116.5" height="6.25" fill="#f9f8f7"/>
+<rect x="225.25" y="374.75" width="74.5" height="6.25" fill="#f9f8f7"/>
+<rect x="171" y="264.5" width="128.75" height="6.25" fill="#f9f8f7"/>
 <rect x="340.65" y="442.9" width="6.45" height="6.45" fill="#f9f8f7"/>
-<rect x="340.65" y="442.9" width="6.45" height="6.45" fill="#f9f8f7"/>
+<rect x="340.65" y="374.65" width="6.45" height="6.45" fill="#f9f8f7"/>
+<rect x="298.65" y="374.65" width="6.45" height="6.45" fill="#f9f8f7"/>
 <g opacity="0.92">
         <rect x="403.9" y="530.12" width="87.5" height="70" rx="3" fill="#e7ecf2" stroke="#5d5853" stroke-width="1.1"/>
         <rect x="477.4" y="534.12" width="10" height="29" rx="2" fill="#ffffff" stroke="#7d7772" stroke-width="0.8"/>
@@ -174,17 +180,9 @@
 <rect x="455" y="317.5" width="35" height="5.25" fill="#ffffff"/>
 <line x1="455" y1="322.75" x2="455" y2="352.5" stroke="#5b3d2c" stroke-width="1.6"/>
 <path d="M 484.75 322.75 A 29.75 29.75 0 0 1 455 352.5" fill="none" stroke="#5b3d2c" stroke-width="0.9" stroke-dasharray="2 2"/>
-<rect x="227.5" y="375.25" width="70" height="5.25" fill="#fafaf9"/>
-<line x1="227.5" y1="377.875" x2="297.5" y2="377.875" stroke="#aba6a1" stroke-width="0.9" stroke-dasharray="4 3"/>
-<rect x="348.25" y="375.25" width="40.25" height="5.25" fill="#fafaf9"/>
-<line x1="348.25" y1="377.875" x2="388.5" y2="377.875" stroke="#aba6a1" stroke-width="0.9" stroke-dasharray="4 3"/>
-<rect x="212.62" y="265" width="45.5" height="5.25" fill="#fafaf9"/>
-<line x1="212.62" y1="267.625" x2="258.12" y2="267.625" stroke="#aba6a1" stroke-width="0.9" stroke-dasharray="4 3"/>
 <rect x="350" y="464.5" width="36.75" height="5.25" fill="#ffffff"/>
 <line x1="350" y1="469.75" x2="350" y2="500.9875" stroke="#5b3d2c" stroke-width="1.6"/>
 <path d="M 381.2375 469.75 A 31.2375 31.2375 0 0 1 350 500.9875" fill="none" stroke="#5b3d2c" stroke-width="0.9" stroke-dasharray="2 2"/>
-<rect x="299.25" y="328" width="5.25" height="42" fill="#fafaf9"/>
-<line x1="301.875" y1="328" x2="301.875" y2="370" stroke="#aba6a1" stroke-width="0.9" stroke-dasharray="4 3"/>
 <rect x="220.5" y="405" width="5.25" height="35" fill="#ffffff"/>
 <line x1="220.5" y1="405" x2="190.75" y2="405" stroke="#5b3d2c" stroke-width="1.6"/>
 <path d="M 220.5 434.75 A 29.75 29.75 0 0 1 190.75 405" fill="none" stroke="#5b3d2c" stroke-width="0.9" stroke-dasharray="2 2"/>

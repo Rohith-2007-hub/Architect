@@ -1,6 +1,6 @@
 /* eslint-disable */
 // Written by scripts/house_to_web.py from the scripts in blender/. Do not edit: change those and run it again.
-// source 3ccdf92ac8f52233
+// source f3d1ab36a940ffa4
 
 import {
   $TAU,
@@ -2983,6 +2983,9 @@ function ab$_build_tower_wall(w, mats, col, colliders, parent) {
     at = u1;
   }
   put('wz', at, length, y0, y1, thick, mats.wall_exterior, 2.6);
+  if ($t($get(w, 'hasCap'))) {
+    put('cap', (-0.028), (length + 0.028), (y1 + 0.001), (y1 + 0.066), (thick + 0.056), mats.compound_cap, 1.0);
+  }
   if ($t(glass)) {
     [u0, u1, v0, v1] = (() => { const $r = []; const $s25 = ['localStartM', 'localEndM', 'y0M', 'y1M']; for (const k of $it($s25)) { $r.push($float($ix(glass, k))); } return $r; })();
     [f, d] = [0.05, (thick + 0.03)];

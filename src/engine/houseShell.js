@@ -5,13 +5,14 @@
  *    a solid wall standing on top of the compound wall. It ends at the house wall on the 2 ft side,
  *  - one plain roof over the house, the front balcony and the stairs,
  *  - steel steps at the back from the top floor to the roof.
+ * A house of one floor has no steel steps: its stairs lead straight onto the roof, which is open above them.
  * All sizes in feet, all rectangles in plan coordinates.
  */
 
 import { boxOf, Cells, overlapArea, r3, without } from './custom/shapes.js';
 import { uvToWorldRect, worldToUvRect } from './directionMapper.js';
 
-export const SHELL_FT = Object.freeze({ passageWall: 4, entryHead: 7.5, storey: 10.5, plinth: 1.5 });
+export const SHELL_FT = Object.freeze({ passageWall: 4, entryHead: 7.5, storey: 10.5 });
 
 const WALL = 0.5;
 const HOUSE_WALL = 0.75;
@@ -136,14 +137,13 @@ function stepsBehind(candidate, view, roof) {
   const { W, L, see, put, along } = view;
   const n = floors.length;
   const meta = geom.upperFloorMeta;
-  const house = see(n > 1 && meta ? meta.upperOuterRect : geom.outerRect);
+  const house = see(meta ? meta.upperOuterRect : geom.outerRect);
   const isHigh = geom.setbacks.sideU1 >= geom.setbacks.sideU0;
   const starts = meta ? meta.wideSetbackUvSide === 'sideU1' : isHigh;
   const back = house.y + house.h;
   const clear = L - WALL - back;
   if (clear < 1.2) return null;
-  const rise = SHELL_FT.storey + (n > 1 ? 0 : SHELL_FT.plinth);
-  const run = r3(rise * 0.6);
+  const run = r3(SHELL_FT.storey * 0.6);
   const top = 2.5; // the small platform beside the roof edge
   const off = clear >= 3.4 ? 1.3 : 0.1;
   const width = Math.min(2.3, clear - off - 0.05);
@@ -153,15 +153,12 @@ function stepsBehind(candidate, view, roof) {
   const spans = (list) => list.map((o) => see(rect(o.x, o.y, o.xEnd - o.x, o.yEnd - o.y)));
   const windows = spans((floor.windows || []).filter((o) => o.side === behind));
   const doors = spans((floor.connectivity?.doors || []).concat(floor.connectivity?.rearDoor || []).filter((o) => o.side === behind));
-  const bath = n === 1 && candidate.rearCornerBath?.rect ? grow(see(candidate.rearCornerBath.rect), 0.3) : null;
   let best = null;
   for (let move = 0; move <= W; move += 0.5) {
     const from = starts ? W - 3.2 - move : 3.2 + move;
     const [a, b] = starts ? [from - run - top, from] : [from, from + run + top];
     const platform = [starts ? a : b - top, starts ? a + top : b];
     if (a < 0.6 || b > W - 0.6 || platform[0] < roofBox.x + 0.3 || platform[1] > roofBox.x + roofBox.w - 0.3) continue;
-    const box = rect(a, back, b - a, off + width);
-    if (bath && overlapArea(box, bath) > 0) continue;
     const hit = (list, pad) => list.reduce((s, o) => s + Math.max(0, Math.min(b, o.x + o.w + pad) - Math.max(a, o.x - pad)), 0);
     const score = hit(windows, 0.4) + 50 * hit(doors, 0.5) + 0.02 * move;
     if (!best || score < best.score - 1e-6) best = { score, a, b, platform };
@@ -169,7 +166,7 @@ function stepsBehind(candidate, view, roof) {
   if (!best) return null;
   const flight = starts ? rect(best.a + top, back + off, run, width) : rect(best.a, back + off, run, width);
   return {
-    floorIndex: n - 1, direction: starts ? along[1] : along[0], treads: n > 1 ? 14 : 16, isFromGround: n === 1, inShaft: false,
+    floorIndex: n - 1, direction: starts ? along[1] : along[0], treads: 14, inShaft: false,
     flight: put(flight), platform: put(rect(best.platform[0], back, top, off + width)),
     gate: put(rect(best.platform[0] + 0.1, back - 0.4, top - 0.2, 0.8)), hatch: null,
   };
@@ -197,7 +194,7 @@ function stepsInShaft(candidate) {
     return flat ? rect(p, a, q - p, b - a) : rect(a, p, b - a, q - p);
   };
   return {
-    floorIndex: candidate.floors.length - 1, direction: flat ? (ahead ? 'east' : 'west') : ahead ? 'south' : 'north', treads: 14, isFromGround: false, inShaft: true,
+    floorIndex: candidate.floors.length - 1, direction: flat ? (ahead ? 'east' : 'west') : ahead ? 'south' : 'north', treads: 14, inShaft: true,
     flight: make(0, run, at, at + width), platform: null,
     hatch: make(run * 0.3, run, at - 0.25, at + width + 0.25), gate: make(run - 0.4, run + 0.4, at, at + width),
   };
@@ -231,14 +228,20 @@ export function houseShell(candidate) {
   const n = floors.length;
   const view = roadView(geom);
   const isOwn = Boolean(candidate.isHandDrawn);
-  // A single floor needs no stairs, only the steel steps; stairs that the customer drew stay.
-  const hasStairs = Boolean(stair) && (n > 1 || isOwn);
+  const hasStairs = Boolean(stair);
   const plates = roofOf(candidate);
-  const steps = !plates.length ? null : isOwn ? (n > 1 && stair ? stepsInShaft(candidate) : null) : stepsBehind(candidate, view, plates[0]);
+  const steps = !plates.length ? null : isOwn ? (n > 1 && stair ? stepsInShaft(candidate) : null) : n > 1 ? stepsBehind(candidate, view, plates[0]) : null;
   let holes = steps?.hatch ? [steps.hatch] : [];
   let roofGate = steps?.gate || null;
-  if (isOwn && stair && n === 1) {
-    holes = [stair.rect];
+  if (stair && n === 1) {
+    // A narrow strip of roof on the far side of the stairs would hang there with nothing to carry it.
+    holes = plates.map((p) => {
+      const t = stair.rect;
+      const reach = (edge, end) => (Math.abs(end - edge) < 2.5 ? end : edge);
+      const [x0, x1] = [reach(t.x, p.x), reach(t.x + t.w, p.x + p.w)];
+      const [y0, y1] = [reach(t.y, p.y), reach(t.y + t.h, p.y + p.h)];
+      return rect(x0, y0, x1 - x0, y1 - y0);
+    });
     const e = stair.stairInfo.upperTerraceEdge || stair.stairInfo.upperLandingEdge;
     if (e) roofGate = e.orientation === 'h' ? rect(e.start, (e.wallPos < stair.rect.y + stair.rect.h / 2 ? stair.rect.y : stair.rect.y + stair.rect.h) - 0.4, e.end - e.start, 0.8) : rect((e.wallPos < stair.rect.x + stair.rect.w / 2 ? stair.rect.x : stair.rect.x + stair.rect.w) - 0.4, e.start, 0.8, e.end - e.start);
   }

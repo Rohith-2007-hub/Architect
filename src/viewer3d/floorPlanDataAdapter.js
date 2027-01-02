@@ -12,6 +12,7 @@
  *   Exact source values in feet are also kept for display & verification.
  */
 
+import { isOpenSeam } from '../engine/openPlan.js';
 import { getVastuZoneForPoint } from '../engine/directionMapper.js';
 import { STAIR_CONFIG } from '../engine/config/floorBhkConfig.js';
 import { WALL_CONFIG } from '../engine/config/widthProfiles.js';
@@ -634,31 +635,11 @@ function extractNormalizedWalls(floorPlan, roomsById, originX, originZ, clearHei
   }
 
   // 2. Internal walls:
-  //    - Suppress seam walls between same mergeGroup OR between two open_terrace cells.
-  //    - Suppress non-private open-plan walls across ALL 4 facings (dining, kitchen access, passage):
-  //      * Dining needs NO enclosing walls toward living, dining, kitchen, passage, or family lounge.
-  //      * Kitchen stays easily accessible without blocking walls/doors toward living/dining/passage.
-  //      * Passage stays open circulation with zero extra doors/arches toward living/dining/passage.
-  //    - Private rooms (bedrooms, baths, pooja, drawing, utility, open_terrace boundaries) ALWAYS keep full walls!
-  const OPEN_PLAN_TYPES = new Set(['living', 'dining', 'passage', 'family_lounge']);
-  const isOpenPlanSeam = (typeA, typeB) => {
-    if (!typeA || !typeB) return false;
-    if (typeA === 'dining' && (OPEN_PLAN_TYPES.has(typeB) || typeB === 'kitchen')) return true;
-    if (typeB === 'dining' && (OPEN_PLAN_TYPES.has(typeA) || typeA === 'kitchen')) return true;
-    if (typeA === 'kitchen' && OPEN_PLAN_TYPES.has(typeB)) return true;
-    if (typeB === 'kitchen' && OPEN_PLAN_TYPES.has(typeA)) return true;
-    if (typeA === 'passage' && OPEN_PLAN_TYPES.has(typeB)) return true;
-    if (typeB === 'passage' && OPEN_PLAN_TYPES.has(typeA)) return true;
-    return false;
-  };
-
+  //    none where rooms flow into each other; the 2D plan follows the same rule (openPlan.js).
   for (const w of conn.internalWalls || []) {
     const a = roomsById.get(w.roomA);
     const b = roomsById.get(w.roomB);
-    const sameMerge = Boolean(a?.mergeGroup && b?.mergeGroup && a.mergeGroup === b.mergeGroup);
-    const bothTerrace = a?.type === 'open_terrace' && b?.type === 'open_terrace';
-    const openSeam = isOpenPlanSeam(a?.type, b?.type);
-    if (sameMerge || bothTerrace || (openSeam && !w.keep)) continue;
+    if (isOpenSeam(w, a, b)) continue;
 
     const wallRectFt = wallSegmentToRectFt(w);
     const matched = matchingOpeningsForWall(w);
@@ -1168,6 +1149,9 @@ function extractExternalStair(extStair, floorCount, originX, originZ, baseElevFt
   };
 }
 
+/** Height of the low wall around a roof, as the 3D builder makes it. */
+const ROOF_EDGE_M = 0.85;
+
 /** One storey of a closed side of the stair tower: a wall with a tall pane of glass, and at the bottom the way in. */
 function towerWall(w, floorIndex, floorCount, { baseM, storeyM, slabM, to3D }) {
   const isTop = floorIndex === floorCount - 1;
@@ -1175,12 +1159,15 @@ function towerWall(w, floorIndex, floorCount, { baseM, storeyM, slabM, to3D }) {
   const from = w.orientation === 'h' ? w.rect.x : w.rect.y;
   const along = ([a, b]) => ({ localStartM: round(ftToM(a - from), 4), localEndM: round(ftToM(b - from), 4) });
   const y0 = floorIndex ? baseM + floorIndex * storeyM : 0;
-  const y1 = baseM + (floorIndex + 1) * storeyM - (isTop ? slabM : 0);
+  const under = baseM + (floorIndex + 1) * storeyM - (isTop ? slabM : 0);
+  // The stairs of a single floor come out on the roof: their walls go on up as its edge wall.
+  const isOpen = floorCount === 1;
+  const y1 = isOpen ? baseM + storeyM + ROOF_EDGE_M : under;
   return {
     id: `tower_f${floorIndex}_${w.side}_${round(from, 1)}`, floorIndex, side: w.side, orientation: w.orientation, bounds,
-    y0M: round(y0, 4), y1M: round(y1, 4),
+    y0M: round(y0, 4), y1M: round(y1, 4), hasCap: isOpen,
     door: w.door ? { ...along(w.door), y0M: 0, y1M: round(baseM + ftToM(SHELL_FT.entryHead), 4) } : null,
-    glass: w.glass ? { ...along(w.glass), y0M: round(floorIndex ? y0 : baseM + 0.85, 4), y1M: round(isTop ? y1 - 0.34 : y1, 4) } : null,
+    glass: w.glass ? { ...along(w.glass), y0M: round(floorIndex ? y0 : baseM + 0.85, 4), y1M: round(isTop ? under - 0.34 : under, 4) } : null,
   };
 }
 
@@ -1533,7 +1520,7 @@ export function adaptFloorPlanTo3D(candidate) {
     externalStair.stairTerraceGate = externalStair.tierTerraceGates[0];
     externalStair.flightTiers = shell.flightTiers;
     externalStair.isInside = Boolean(candidate.externalStair.isInside);
-    // Stairs that the customer drew for a single floor come out through the roof.
+    // The stairs of a single floor come out through the roof.
     externalStair.isOpenToSky = candidate.floors.length === 1;
     externalStair.stepsInWell = Boolean(shell.steps?.inShaft);
     externalStair.towerWalls = shell.stairWalls.flatMap((list, i) => list.map((w) => towerWall(w, i, candidate.floors.length, { baseM: ftToM(plinthFt), storeyM, slabM: ftToM(slabFt), to3D })));
@@ -1551,7 +1538,7 @@ export function adaptFloorPlanTo3D(candidate) {
     roofSide: geom.facing, // the roof lies towards the road from the steps
     bounds: to3D(shell.steps.flight),
     platform: shell.steps.platform ? to3D(shell.steps.platform) : null,
-    baseM: shell.steps.isFromGround ? 0 : topFloor.baseElevM,
+    baseM: topFloor.baseElevM,
     topM: roofTopM,
   } : null;
 

@@ -93,6 +93,7 @@
 <rect x="288.75" y="660.5" width="45.5" height="49" fill="#f9f8f7"/>
 <rect x="150.5" y="508.68" width="183.75" height="43.32" fill="#f9f8f7"/>
 <rect x="274.75" y="557.25" width="59.5" height="98" fill="#f9f8f7"/>
+<rect x="316.25" y="301.25" width="142.75" height="6.25" fill="#f6f5f3"/>
 <rect x="339" y="352" width="120" height="6.25" fill="#f9f8f7"/>
 <rect x="316.25" y="352" width="18.5" height="6.25" fill="#f9f8f7"/>
 <rect x="458" y="357.25" width="6.25" height="176" fill="#f9f8f7"/>
@@ -104,23 +105,23 @@
 <rect x="333.75" y="508.18" width="6.25" height="44.32" fill="#f9f8f7"/>
 <rect x="333.75" y="556.75" width="6.25" height="99" fill="#f9f8f7"/>
 <rect x="150" y="502.93" width="184.75" height="6.25" fill="#f9f8f7"/>
+<rect x="150" y="654.75" width="120" height="6.25" fill="#f9f8f7"/>
+<rect x="150" y="551.5" width="120" height="6.25" fill="#f9f8f7"/>
+<rect x="269" y="556.75" width="6.25" height="99" fill="#f9f8f7"/>
 <rect x="556" y="537.5" width="6.25" height="97.25" fill="#f9f8f7"/>
+<rect x="283" y="660" width="6.25" height="50" fill="#f9f8f7"/>
+<rect x="274.25" y="654.75" width="9.75" height="6.25" fill="#f9f8f7"/>
 <rect x="288.25" y="654.75" width="46.5" height="6.25" fill="#f9f8f7"/>
 <rect x="274.25" y="551.5" width="60.5" height="6.25" fill="#f9f8f7"/>
-<rect x="457.9" y="351.9" width="6.45" height="6.45" fill="#f9f8f7"/>
-<rect x="333.65" y="351.9" width="6.45" height="6.45" fill="#f9f8f7"/>
-<rect x="333.65" y="351.9" width="6.45" height="6.45" fill="#f9f8f7"/>
-<rect x="457.9" y="532.15" width="6.45" height="6.45" fill="#f9f8f7"/>
 <rect x="555.9" y="532.15" width="6.45" height="6.45" fill="#f9f8f7"/>
 <rect x="457.9" y="532.15" width="6.45" height="6.45" fill="#f9f8f7"/>
-<rect x="555.9" y="532.15" width="6.45" height="6.45" fill="#f9f8f7"/>
-<rect x="333.65" y="502.83" width="6.45" height="6.45" fill="#f9f8f7"/>
-<rect x="333.65" y="654.65" width="6.45" height="6.45" fill="#f9f8f7"/>
+<rect x="333.65" y="351.9" width="6.45" height="6.45" fill="#f9f8f7"/>
 <rect x="333.65" y="502.83" width="6.45" height="6.45" fill="#f9f8f7"/>
 <rect x="333.65" y="551.4" width="6.45" height="6.45" fill="#f9f8f7"/>
 <rect x="333.65" y="654.65" width="6.45" height="6.45" fill="#f9f8f7"/>
-<rect x="333.65" y="551.4" width="6.45" height="6.45" fill="#f9f8f7"/>
-<rect x="457.9" y="351.9" width="6.45" height="6.45" fill="#f9f8f7"/>
+<rect x="282.9" y="654.65" width="6.45" height="6.45" fill="#f9f8f7"/>
+<rect x="268.9" y="551.4" width="6.45" height="6.45" fill="#f9f8f7"/>
+<rect x="268.9" y="654.65" width="6.45" height="6.45" fill="#f9f8f7"/>
 <g opacity="0.92">
         <rect x="465.85" y="184.5" width="87.5" height="70" rx="3" fill="#e7ecf2" stroke="#5d5853" stroke-width="1.1"/>
         <rect x="469.85" y="188.5" width="10" height="29" rx="2" fill="#ffffff" stroke="#7d7772" stroke-width="0.8"/>
@@ -186,14 +187,6 @@
 <rect x="311.5" y="146" width="5.25" height="35" fill="#ffffff"/>
 <line x1="316.75" y1="146" x2="346.5" y2="146" stroke="#5b3d2c" stroke-width="1.6"/>
 <path d="M 316.75 175.75 A 29.75 29.75 0 0 0 346.5 146" fill="none" stroke="#5b3d2c" stroke-width="0.9" stroke-dasharray="2 2"/>
-<rect x="157.5" y="552" width="105" height="5.25" fill="#fafaf9"/>
-<line x1="157.5" y1="554.625" x2="262.5" y2="554.625" stroke="#aba6a1" stroke-width="0.9" stroke-dasharray="4 3"/>
-<rect x="269.5" y="559" width="5.25" height="94.5" fill="#fafaf9"/>
-<line x1="272.125" y1="559" x2="272.125" y2="653.5" stroke="#aba6a1" stroke-width="0.9" stroke-dasharray="4 3"/>
-<rect x="366.62" y="301.75" width="42" height="5.25" fill="#fafaf9"/>
-<line x1="366.62" y1="304.375" x2="408.62" y2="304.375" stroke="#aba6a1" stroke-width="0.9" stroke-dasharray="4 3"/>
-<rect x="187.25" y="655.25" width="45.5" height="5.25" fill="#fafaf9"/>
-<line x1="187.25" y1="657.875" x2="232.75" y2="657.875" stroke="#aba6a1" stroke-width="0.9" stroke-dasharray="4 3"/>
 <rect x="458.5" y="256.25" width="5.25" height="42" fill="#ffffff"/>
 <line x1="463.75" y1="256.25" x2="499.45" y2="256.25" stroke="#5b3d2c" stroke-width="1.6"/>
 <path d="M 463.75 291.95 A 35.699999999999996 35.699999999999996 0 0 0 499.45 256.25" fill="none" stroke="#5b3d2c" stroke-width="0.9" stroke-dasharray="2 2"/>

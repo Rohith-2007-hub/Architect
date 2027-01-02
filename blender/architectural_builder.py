@@ -974,6 +974,8 @@ def _build_tower_wall(w, mats, col, colliders, parent):
         put(f"t{i}", u0, u1, float(h["y1M"]), y1, thick, mats["wall_exterior"], 2.6)
         at = u1
     put("wz", at, length, y0, y1, thick, mats["wall_exterior"], 2.6)
+    if w.get("hasCap"):
+        put("cap", -0.028, length + 0.028, y1 + 0.001, y1 + 0.066, thick + 0.056, mats["compound_cap"], 1.0)
 
     if glass:
         u0, u1, v0, v1 = (float(glass[k]) for k in ("localStartM", "localEndM", "y0M", "y1M"))
