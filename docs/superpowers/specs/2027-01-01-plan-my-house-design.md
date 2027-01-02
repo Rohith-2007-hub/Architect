@@ -54,4 +54,4 @@ Separate staircases for each rental home (Stage 2). The studio at `/studio` stay
 - Four screens instead of seven: house and plot, floors, rooms, plans. Room sizes, open space, budget, place, kitchen style, tenants, services and the check page are gone.
 - The rooms of each floor are one list of checkboxes, with balcony, parking and garden in it. A plan has exactly the ticked rooms, on the floor where they were ticked.
 - Vastu is always followed as closely as the plot allows, and empty corners inside the outline count against a layout.
-- Individual houses are placed by the planner too, because the studio cannot take rooms floor by floor. `/studio` is unchanged.
+- Individual houses come from the studio's layout strategies where those have exactly the ticked rooms, and from the planner too. Both pass the same checks. A strategy may stand 2 ft from a side or the back where the planner keeps 3 ft. `/studio` is unchanged.

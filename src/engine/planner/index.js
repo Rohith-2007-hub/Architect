@@ -1,7 +1,8 @@
 /**
  * "Plan My House": turns the answers of the guided page into checked plans.
  *
- * Many layouts are worked out from the sizes alone. The most promising are then drawn by the engine of
+ * The layout strategies of the design studio come first, wherever they have the ticked rooms
+ * (`strategies.js`). Next to them, and for all other houses, many layouts are worked out from the sizes alone. The most promising are then drawn by the engine of
  * the drawing board, with walls, doors, windows and stairs, and only those without a fault are offered.
  */
 
@@ -19,10 +20,12 @@ import { easier, programs } from './program.js';
 import { boardType } from './rooms.js';
 import { buildable, sites } from './site.js';
 import { splits } from './split.js';
+import { strategyHouses } from './strategies.js';
 
 const KEEP = 3; // layouts kept of those with the same rooms in the same corners
 const MOST_KEPT = 90; // layouts kept for one home in one rectangle and one place of the stairs
 const MOST_DRAWN = 36; // houses drawn and checked for one request
+const MOST_STRATEGIES = 16; // of those, houses that come from the strategies of the studio
 const ENOUGH = 8; // sound houses without a Vastu point to choose from
 /** What may not be wrong with an offered plan. */
 const FAULTS = new Set(['empty', 'over', 'plot', 'setback', 'small', 'main', 'reach', 'hidden', 'air', 'bed', 'land', 'stairs', 'step', 'drive', 'floating', 'lost', 'bare', 'poojafront']);
@@ -300,6 +303,32 @@ const faultsOf = (problems) => problems.filter((p) => FAULTS.has(p.id.split(':')
 
 /** Draws the promising houses until enough are sound. */
 function solve(brief, { enough = ENOUGH, mostDrawn = MOST_DRAWN, cache = new Map() } = {}) {
+  const sound = [];
+  const faults = new Map();
+  let clean = 0; // without a Vastu point
+  /** Draws a house with the engine of the drawing board and keeps it when nothing is wrong with it. */
+  const check = (house, design) => {
+    const input = engineInput(brief, house.program);
+    const plan = buildCustomPlan(design, input, { furnish: false });
+    const wrong = [...faultsOf(plan.problems), ...poorEntries(plan.candidate), ...hiddenBaths(plan.candidate)];
+    if (!plan.canBuild || wrong.length) {
+      for (const p of wrong) faults.set(p.id.split(':')[0], (faults.get(p.id.split(':')[0]) || 0) + 1);
+      return;
+    }
+    widenKitchens(design, plan.candidate);
+    const vastu = plan.problems.filter((p) => p.kind === 'vastu');
+    if (!vastu.length) clean += 1;
+    const isSideDoor = sideDoor(plan.candidate, input);
+    sound.push({ house, design, input, plan, vastu, isSideDoor: isSideDoor > 0, strain: house.strain - airiness(plan.candidate) * 6 + isSideDoor });
+  };
+  const studio = strategyHouses(brief, programs(brief)).slice(0, MOST_STRATEGIES);
+  for (const house of studio) {
+    if (clean >= enough) break;
+    check(house, house.design);
+  }
+  if (enough === 1 && sound.length) return { sound, faults, tried: studio.length };
+  clean = 0;
+
   const list = programs(brief).flatMap((program, n) => sites(brief, { stairsOutside: program.stairs === 'outside' })
     .flatMap((site) => houses(program, site, brief, cache)).map((h) => ({ ...h, strain: h.strain + n * 2 }))).sort((a, b) => a.strain - b.strain);
 
@@ -312,10 +341,7 @@ function solve(brief, { enough = ENOUGH, mostDrawn = MOST_DRAWN, cache = new Map
   }
   list.sort((a, b) => a.turn - b.turn);
 
-  const sound = [];
-  const faults = new Map();
   let drawn = 0;
-  let clean = 0; // without a Vastu point
   for (const house of list) {
     if (drawn >= mostDrawn || clean >= enough) break;
     const design = toDesign(house, brief);
@@ -324,19 +350,9 @@ function solve(brief, { enough = ENOUGH, mostDrawn = MOST_DRAWN, cache = new Map
       continue;
     }
     drawn += 1;
-    const input = engineInput(brief, house.program);
-    const plan = buildCustomPlan(design, input, { furnish: false });
-    const wrong = [...faultsOf(plan.problems), ...poorEntries(plan.candidate)];
-    if (!plan.canBuild || wrong.length) {
-      for (const p of wrong) faults.set(p.id.split(':')[0], (faults.get(p.id.split(':')[0]) || 0) + 1);
-      continue;
-    }
-    widenKitchens(design, plan.candidate);
-    const vastu = plan.problems.filter((p) => p.kind === 'vastu');
-    if (!vastu.length) clean += 1;
-    sound.push({ house, design, input, plan, vastu, strain: house.strain - airiness(plan.candidate) * 6 + sideDoor(plan.candidate, input) });
+    check(house, design);
   }
-  return { sound, faults, tried: list.length, drawn };
+  return { sound, faults, tried: list.length + studio.length };
 }
 
 /** Doors from outside that open into a bedroom, a bathroom or the like. */
@@ -346,6 +362,14 @@ function poorEntries(candidate) {
       const into = [d.roomA, d.roomB].map((id) => fp.rooms.find((p) => p.id === id)).filter((p) => p && p.type !== 'open_terrace');
       return into.length && !into.some((p) => ENTRY.has(p.type));
     }).map(() => ({ id: 'entry' })));
+}
+
+/** Common bathrooms that can be reached through a bedroom only. */
+function hiddenBaths(candidate) {
+  return candidate.floors.flatMap((fp) => fp.rooms.filter((r) => r.type === 'common_bath' && !r.isExtension).filter((bath) => {
+    const from = fp.connectivity.doors.filter((d) => [d.roomA, d.roomB].includes(bath.id)).map((d) => fp.rooms.find((r) => r.id === (d.roomA === bath.id ? d.roomB : d.roomA)));
+    return from.length && from.every((r) => r && isBedroom(r.type));
+  })).map(() => ({ id: 'bathway' }));
 }
 
 /** A main door on a narrow side passage is a poor way in. */
@@ -406,10 +430,14 @@ function praise(options) {
   }
 }
 
-/** Only plans with the fewest Vastu points are shown: none at all wherever that is possible. */
+/**
+ * Only plans with the fewest Vastu points are shown: none at all wherever that is possible. Of those, the
+ * plans of the studio's strategies go first, unless their main door is in a narrow side gap.
+ */
 function pickDifferent(sound, most) {
   const fewest = Math.min(...sound.map((s) => s.vastu.length));
-  const list = sound.filter((s) => s.vastu.length === fewest).sort((a, b) => a.strain - b.strain);
+  const list = sound.filter((s) => s.vastu.length === fewest)
+    .sort((a, b) => a.isSideDoor - b.isSideDoor || Boolean(b.house.strategy) - Boolean(a.house.strategy) || a.strain - b.strain);
   const out = list.slice(0, 1);
   const looks = [(s) => s.house.look.replaceAll(' ⇄', ''), (s) => s.house.look, (s) => JSON.stringify(s.design.rooms.map((r) => [r.type, r.pts.map((p) => p.map((v) => Math.round(v / 1.5)))]))];
   for (const look of looks) {
@@ -422,6 +450,7 @@ const WHY = {
   air: 'some bedrooms, bathrooms or the kitchen would have no outer wall for a window',
   reach: 'some rooms could not be entered from the hall or a passage',
   entry: 'the way in would lead through a bedroom',
+  bathway: 'the common bathroom could be reached through a bedroom only',
   land: 'the stairs would not meet a hall on the upper floor',
   main: 'there would be no free wall for an entrance door',
   step: 'there would be no free space in front of the stairs',
@@ -492,7 +521,7 @@ export function planHouse(raw, { most = 3 } = {}) {
     const plan = buildCustomPlan(s.design, s.input);
     Object.assign(plan.candidate, { strategyLabel: 'Plan My House', optionTag: 'Plan' });
     const full = { ...s, plan };
-    return { design: s.design, input: { ...s.input, design: s.design, brief }, candidate: plan.candidate, problems: plan.problems, facts: factsOf(full, brief) };
+    return { design: s.design, input: { ...s.input, design: s.design, brief }, candidate: plan.candidate, strategy: s.house.strategy || null, problems: plan.problems, facts: factsOf(full, brief) };
   });
   praise(options);
   return { ...empty, ok: true, options, notes: notesFor(brief) };

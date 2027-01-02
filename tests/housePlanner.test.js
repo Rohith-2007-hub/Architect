@@ -61,7 +61,8 @@ test('The saved form keeps the home of a room and the place of the stairs, and n
 const { cleanBrief } = await import('../src/engine/planner/brief.js');
 const { planHouse } = await import('../src/engine/planner/index.js');
 const { bedroomsOf, easier, floorCount, programs, usualLevel, withBedrooms } = await import('../src/engine/planner/program.js');
-const { boxOf } = await import('../src/engine/custom/shapes.js');
+const { boxOf, overlapArea } = await import('../src/engine/custom/shapes.js');
+const { strategyHouses } = await import('../src/engine/planner/strategies.js');
 const { poojaByBath } = await import('../src/engine/custom/poojaPlace.js');
 
 /** Answers as the page sends them: `beds` are the bedrooms of each floor, or of each home on it. */
@@ -114,6 +115,10 @@ function checkOption(o, brief, label) {
   for (const type of ['car', 'bike']) assert.equal(design.rooms.some((r) => r.type === type), brief[type], `${label}: ${type}`);
 
   for (const fp of candidate.floors) {
+    for (const bath of fp.rooms.filter((r) => r.type === 'common_bath')) {
+      const from = fp.connectivity.doors.filter((d) => [d.roomA, d.roomB].includes(bath.id)).map((d) => fp.rooms.find((r) => r.id === (d.roomA === bath.id ? d.roomB : d.roomA))?.type);
+      assert.ok(from.some((t) => !/bedroom$/.test(t)), `${label}: ${bath.name} is entered from ${from}`);
+    }
     assert.deepEqual(poojaByBath(fp).map((p) => p.bath.name), [], `${label}: the pooja is at a bathroom`);
     assert.deepEqual(leaks(fp), [], label);
     // The way to inside stairs is not walled up.
@@ -129,7 +134,9 @@ function checkOption(o, brief, label) {
       assert.ok(into.some((t) => ['living', 'passage', 'dining', 'drawing', 'open_terrace'].includes(t)), `${label}: the way in leads to ${into}`);
     }
   }
-  const s = brief.setbacks;
+  // The strategies of the studio may stand 2 ft from an edge where the page suggests 3.
+  const s = design.setbacks;
+  for (const [side, usual] of Object.entries(brief.setbacks)) assert.ok(s[side] >= Math.min(usual, o.strategy ? 2 : usual) - 0.01, `${label}: too close at the ${side}`);
   for (const r of design.rooms) {
     const b = boxOf(r.pts);
     assert.ok(b.x >= -0.01 && b.y >= -0.01 && b.x + b.w <= brief.plotWidth + 0.01 && b.y + b.h <= brief.plotLength + 0.01, `${label}: ${r.name || r.type} leaves the plot`);
@@ -150,12 +157,13 @@ function checkOption(o, brief, label) {
   }
 }
 
-/** The share of a floor's outline that its rooms and stairs use. The rest is walls and empty corners. */
+/** The share of a floor's outline that its rooms, stairs and balcony use. The rest is walls and empty corners. */
 function filled(o, floor) {
   const { rooms } = o.candidate.floors[floor];
   const rects = [...rooms.filter((r) => r.type !== 'open_terrace' && !r.isSpace), ...(o.design.stairs === 'inside' ? [o.candidate.externalStair.innerRect] : [])];
   const b = boxOf(rects.flatMap((r) => [[r.x, r.y], [r.x + r.w, r.y + r.h]]));
-  return rects.reduce((t, r) => t + r.w * r.h, 0) / (b.w * b.h);
+  const decks = rooms.filter((r) => r.type === 'open_terrace');
+  return (rects.reduce((t, r) => t + r.w * r.h, 0) + decks.reduce((t, r) => t + overlapArea(r, b), 0)) / (b.w * b.h);
 }
 
 const HOUSES = [
@@ -188,6 +196,31 @@ for (const facing of FACINGS) {
     assert.ok(shares.reduce((a, b) => a + b, 0) / shares.length > 0.9);
   });
 }
+
+for (const facing of FACINGS) {
+  test(`the layout strategies of the studio give plans on a ${facing} road`, () => {
+    for (const [w, l, floors] of [[30, 50, 'G'], [30, 50, 'G+1'], [40, 60, 'G+1']]) {
+      const label = `strategies ${w}×${l} ${floors} ${facing}`;
+      const plan = planHouse(ask('individual', w, l, floors, null, { car: true, facing }));
+      assert.ok(plan.ok, label);
+      const own = plan.options.filter((o) => o.strategy);
+      // For these their layouts leave about a quarter of the first floor empty, so they are refused.
+      if (!/(30×50 G\+1 north|G\+1 west)$/.test(label)) assert.ok(own.length, `${label}: none of the plans is from a strategy`);
+      for (const o of own) {
+        assert.match(o.strategy, new RegExp(`^${facing[0].toUpperCase()}_`));
+        assert.deepEqual(o.facts.vastu, [], label);
+        checkOption(o, plan.brief, label);
+      }
+    }
+  });
+}
+
+test('the strategies are left out where they do not know the house', () => {
+  for (const raw of [ask('duplex', 30, 50, 'G+1'), ask('rental', 30, 50, 'G+1'), ask('individual', 40, 60, 'G', null, { level: [ticked('hall', 'kitchen', 'bed1', 'bath1')] })]) {
+    const { brief } = cleanBrief(raw);
+    assert.deepEqual(strategyHouses(brief, programs(brief)), []);
+  }
+});
 
 test('every kind of room can be ticked', () => {
   const all = ['hall', 'kitchen', 'dining', 'bed1', 'bed2', 'bed3', 'guest', 'bath1', 'bath2', 'common', 'pooja', 'drawing', 'store', 'utility'];

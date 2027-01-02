@@ -40,7 +40,7 @@ Files are in two private stores, `avatars` and `project-files`, under a folder n
 
 ## Plan My House
 
-The guided page (`/plan-house`, scripts in `src/web/planHouse`) sends its answers to `planHouse()` in `src/engine/planner`.
+The guided page (`/plan-house`, scripts in `src/web/planHouse`) sends its answers to `planHouse()` in `src/engine/planner`. For individual houses `strategies.js` first takes the layouts of the studio's strategies (`spatialLayoutSolver.js`) that have exactly the ticked rooms, and turns them into designs of the drawing board. They are checked like every other plan: Vastu, used space, doors, open edges. The planner's own layouts stand next to them, and are used alone for rental and duplex houses, which the strategies do not know.
 It has four screens: the house and plot, the floors, the rooms of each floor as one list of checkboxes, and the plans.
 `brief.js` checks the answers, `program.js` holds the rooms that can be ticked and turns them into homes and floors, and `arrange.js` tries many layouts. The best are drawn by the engine of Design It Yourself, and only those without a fault are offered.
 Layouts against Vastu or with empty corners cost the most in the choice, and only plans with the fewest Vastu points are shown.
