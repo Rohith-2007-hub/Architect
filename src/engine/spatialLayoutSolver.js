@@ -14,6 +14,7 @@
  *   5. True cardinal Vastu placement for ALL 4 facings (never blind rotation!).
  */
 
+import { smallPlotLayouts, smallPlotUpper } from './smallPlotLayouts.js';
 import { WALL_CONFIG, PLOT_LIMITS } from './config/widthProfiles.js';
 import { PARKING_CONFIG } from './config/floorBhkConfig.js';
 import { roundFt, clamp, rectsOverlapArea } from './config/units.js';
@@ -5020,7 +5021,8 @@ function labelTerraceComponents(rooms, stairEdge, externalStair = null) {
   }
 }
 
-export function generateRawCandidates(input, requirements) {
+/** With `smallPlotOnly`, just the layouts without a separate dining: the last resort on longer plots. */
+export function generateRawCandidates(input, requirements, { smallPlotOnly = false } = {}) {
   _activeAiPrefs = input.aiPreferences || null;
   try {
     const strategiesByFacing = {
@@ -5044,12 +5046,17 @@ export function generateRawCandidates(input, requirements) {
       for (const cfg of envConfigs) {
         const { geom, extStair, parking } = cfg;
 
-        for (const sid of stratList) {
-          const groundBuilt = buildGroundByStrategy(sid, requirements.floors[0], geom, input);
+        const grounds = (smallPlotOnly ? [] : stratList).map((sid) => buildGroundByStrategy(sid, requirements.floors[0], geom, input));
+        if (smallPlotOnly || input.plotLength < 47) {
+          grounds.push(...smallPlotLayouts(pickGroundReqs(requirements.floors[0]), geom, input));
+        }
+        for (const groundBuilt of grounds) {
           if (!groundBuilt) continue;
 
+          // Small-plot houses eat in the hall, so only they may leave out the dining.
+          const mayMiss = (rq) => rq.type === 'dining' && groundBuilt.strategyId.endsWith('_SMALL_PLOT');
           const missingReq = requirements.floors[0].rooms.find(
-            (rq) => rq.required && !groundBuilt.rooms.some((rm) => rm.id === rq.id)
+            (rq) => rq.required && !mayMiss(rq) && !groundBuilt.rooms.some((rm) => rm.id === rq.id)
           );
           if (missingReq) continue;
 
@@ -5063,7 +5070,9 @@ export function generateRawCandidates(input, requirements) {
 
           let upperOk = true;
           for (let f = 1; f < requirements.floors.length; f++) {
-            const up = buildUpperFloorPlan(requirements.floors[f], floorPlans[0], geom, extStair)
+            const own = groundBuilt.strategyId.endsWith('_SMALL_PLOT') && smallPlotUpper(requirements.floors[f], floorPlans[0], geom, extStair);
+            if (own) labelTerraceComponents(own.rooms, extStair.sharedEdge, extStair);
+            const up = own || buildUpperFloorPlan(requirements.floors[f], floorPlans[0], geom, extStair)
               || (input.plotLength < 47 ? buildUpperTight(requirements.floors[f], geom, extStair) : null);
             if (!up) {
               upperOk = false;

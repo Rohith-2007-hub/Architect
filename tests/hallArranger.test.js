@@ -118,6 +118,8 @@ test('Narrow south plans seat people in the wide middle, not behind the main doo
       const sofa = items.find((f) => f.id === 'sofa_main');
       const main = plan.floors[0].connectivity.doors.find((d) => d.isMainEntrance);
       assert.ok(sofa.y + sofa.h / 2 < main.y - 8, 'the sofa stands back from the main door');
+      // A small plot may leave the dining out; the table then has no room of its own.
+      if (!dining && /_SMALL_PLOT$/.test(plan.strategyId)) continue;
       assert.ok(Math.min(dining.w, dining.h) >= 4.6 && dining.furniture.some((f) => f.kind === 'dining_table'));
     }
   }
@@ -154,6 +156,12 @@ test('The dining is compact and stands beside the kitchen or the pooja', () => {
     const dining = rooms.find((r) => r.type === 'dining');
     const kitchen = rooms.find((r) => r.type === 'kitchen');
     const pooja = rooms.find((r) => r.type === 'pooja');
+    // On a small plot the dining may be left out, or be 5 x 5 ft away from the kitchen.
+    if (/_SMALL_PLOT$/.test(plan.strategyId)) {
+      assert.ok(!dining || Math.min(dining.w, dining.h) >= 4.9, `${plan.strategyId}: the dining is too small for a table`);
+      small++;
+      continue;
+    }
     const label = `${plan.strategyId} ${dining.w.toFixed(1)}x${dining.h.toFixed(1)}`;
     const area = rooms.filter((r) => r.type === 'dining').reduce((sum, r) => sum + r.w * r.h, 0);
     assert.ok(area <= 80, `dining is as big as a bedroom: ${label}`);

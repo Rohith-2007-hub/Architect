@@ -60,7 +60,7 @@ export function stairGapFt(ext, geom) {
 }
 
 /** The house from outside to outside: along the road, and front to back. */
-function houseSize({ plotGeom: geom, floors }) {
+export function houseSize({ plotGeom: geom, floors }) {
   const { outerUv: o, frontWingUv: f } = geom;
   if (o && f) return [Math.max(o.u + o.du, f.u + f.du) - Math.min(o.u, f.u), Math.max(o.v + o.dv, f.v + f.dv) - Math.min(o.v, f.v)];
   if (o) return [o.du, o.dv + (geom.frontWingRect ? geom.frontStepFt || 0 : 0)];

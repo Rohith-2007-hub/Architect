@@ -742,7 +742,7 @@ export function placeMainEntranceDoor(rooms, externalWalls, plotGeom, preferredR
   const maxPos = Math.max(edgeMargin, w.length - doorW - edgeMargin);
   const span = Math.max(0, w.length - doorW);
   const candidatePositions = [
-    span / 2,
+    chosen.room.entryAtStart ? edgeMargin : span / 2,
     edgeMargin,
     maxPos,
     clamp(span * 0.25, edgeMargin, maxPos),
@@ -917,7 +917,8 @@ function buildTerraceComponentMap(rooms, internalWalls) {
     return x;
   };
   for (const w of internalWalls) {
-    if (tSet.has(w.roomA) && tSet.has(w.roomB)) {
+    // Two terraces that only touch at a corner are not one: nobody can walk through so narrow a gap.
+    if (tSet.has(w.roomA) && tSet.has(w.roomB) && w.length >= 2) {
       const ra = find(w.roomA);
       const rb = find(w.roomB);
       if (ra !== rb) parent.set(rb, ra);

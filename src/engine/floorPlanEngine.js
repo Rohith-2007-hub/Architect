@@ -6,6 +6,7 @@
 
 import { validateAndNormalizeInput } from './inputValidator.js';
 import { getStrategy } from './strategies/index.js';
+import { planAdvice } from './planAdvice.js';
 
 export function generateFloorPlans(rawInput) {
   // Stage A: Input validation & unit normalization
@@ -43,6 +44,12 @@ export function generateFloorPlans(rawInput) {
   }
 
   const result = strategy(input);
+  if (result.infeasibility) {
+    result.infeasibility.suggestions = planAdvice(input, (change) => {
+      const next = validateAndNormalizeInput({ ...rawInput, ...change });
+      return next.ok && strategy(next.normalized).feasible;
+    });
+  }
   return {
     ...result,
     validationErrors: [],

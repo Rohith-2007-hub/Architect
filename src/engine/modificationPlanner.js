@@ -423,6 +423,11 @@ export function evaluateModificationProposal({ currentInput, currentCandidate, m
 
   for (const mod of schemaCheck.validated) {
     if (mod.action === 'resize_room') {
+      const groundRooms = currentCandidate?.floors?.[0]?.rooms;
+      if (mod.room_type === 'dining' && groundRooms?.length && !groundRooms.some((r) => r.type === 'dining')) {
+        addBlockedReason('This plan has no separate dining, because the plot is small. The dining table can stand in the hall.');
+        continue;
+      }
       affectedRooms.add(mod.room_name);
       const isKitchen = mod.room_type === 'kitchen';
       if (isKitchen && (mod.property === 'depth' && (mod.operation === 'increase' || (mod.target_ft !== null && mod.target_ft > 7.5)))) {

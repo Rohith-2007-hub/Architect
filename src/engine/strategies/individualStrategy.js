@@ -13,7 +13,7 @@ import { populateFloorVentilation, validateFloorVentilation } from '../ventilati
 import { populateFloorFurniture } from '../furnitureManager.js';
 import { DINING, arrangeHall, clearDrawing, compactDinings, hallVariants } from '../hallArranger.js';
 import { withAttachedBaths, withBathWishes } from '../attachedBaths.js';
-import { diningByPooja, openPassages, poojaByDining, shorterDining, slimPooja, withOpenKitchen, withoutUtility } from '../openLayouts.js';
+import { diningByPooja, openPassages, poojaByDining, shorterDining, slimPooja, widerFrontKitchen, withOpenKitchen, withoutUtility } from '../openLayouts.js';
 import { evaluateFloorVastu } from '../vastuRuleEngine.js';
 import { validatePlanGeometry } from '../geometryValidator.js';
 import { validateMultiFloor } from '../multiFloorValidator.js';
@@ -28,8 +28,42 @@ const MAX_VALID_PER_KIND = 8;
 export function runIndividualHouseStrategy(request) {
   const input = withBathWishes(request);
   const requirements = buildIndividualRoomRequirements(input);
-  const rawCandidates = generateRawCandidates(input, requirements);
+  let rawCandidates = generateRawCandidates(input, requirements);
+  let { validEvaluated, rejected } = evaluateAll(rawCandidates, input, requirements);
+  if (!validEvaluated.length && input.plotLength >= 47) {
+    rawCandidates = generateRawCandidates(input, requirements, { smallPlotOnly: true });
+    const more = evaluateAll(rawCandidates, input, requirements);
+    validEvaluated = more.validEvaluated;
+    rejected = [...rejected, ...more.rejected];
+  }
 
+  if (validEvaluated.length === 0) {
+    return {
+      ok: false,
+      feasible: false,
+      candidates: [],
+      totalEvaluated: rawCandidates.length,
+      totalValid: 0,
+      infeasibility: buildInfeasibilityReport(input, rejected),
+    };
+  }
+
+  const topCandidates = selectTopCandidates(preferAttachedBaths(preferFrontReception(preferUsefulBedrooms(validEvaluated, input), input), input), 3, input)
+    .map((c) => settleHall(widenKitchen(attachBaths(c, input, requirements), input, requirements), input, requirements));
+  for (const c of topCandidates) c.floors.forEach((f) => clearDrawing(f));
+  return {
+    ok: true,
+    feasible: true,
+    candidates: topCandidates,
+    totalEvaluated: rawCandidates.length,
+    totalValid: validEvaluated.length,
+    rejectedCount: rejected.length,
+    infeasibility: null,
+  };
+}
+
+/** Run every layout through the rules; returns those that passed and why the others did not. */
+function evaluateAll(rawCandidates, input, requirements) {
   const validEvaluated = [];
   const rejected = [];
   const refinementCache = new Map();
@@ -60,30 +94,7 @@ export function runIndividualHouseStrategy(request) {
       passed.set(kind, (passed.get(kind) || 0) + 1);
     } else rejected.push({ strategyId: candidate.strategyId, failures: result.failures });
   }
-
-  if (validEvaluated.length === 0) {
-    return {
-      ok: false,
-      feasible: false,
-      candidates: [],
-      totalEvaluated: rawCandidates.length,
-      totalValid: 0,
-      infeasibility: buildInfeasibilityReport(input, rejected),
-    };
-  }
-
-  const topCandidates = selectTopCandidates(preferAttachedBaths(preferFrontReception(validEvaluated, input), input), 3, input)
-    .map((c) => settleHall(attachBaths(c, input, requirements), input, requirements));
-  for (const c of topCandidates) c.floors.forEach((f) => clearDrawing(f));
-  return {
-    ok: true,
-    feasible: true,
-    candidates: topCandidates,
-    totalEvaluated: rawCandidates.length,
-    totalValid: validEvaluated.length,
-    rejectedCount: rejected.length,
-    infeasibility: null,
-  };
+  return { validEvaluated, rejected };
 }
 
 /** A hall this comfortable needs no other layout; a new layout has to be clearly better to replace the first. */
@@ -111,6 +122,12 @@ export function withGroundRooms(candidate, rooms, input, requirements) {
 
 function attachBaths(candidate, input, requirements) {
   const rooms = withAttachedBaths(candidate, input.aiPreferences);
+  return (rooms && withGroundRooms(candidate, rooms, input, requirements)) || candidate;
+}
+
+function widenKitchen(candidate, input, requirements) {
+  if (input.facing !== 'south' || input.aiPreferences) return candidate;
+  const rooms = widerFrontKitchen(candidate.floors[0].rooms);
   return (rooms && withGroundRooms(candidate, rooms, input, requirements)) || candidate;
 }
 
@@ -170,7 +187,7 @@ function settleHall(solved, input, requirements) {
 }
 
 /** Run one layout through doors, windows, furniture and every rule check. */
-function evaluateCandidate(raw, input, requirements) {
+export function evaluateCandidate(raw, input, requirements) {
   const hardFailures = [];
   const deviations = [];
   const softIssues = [];
@@ -301,6 +318,7 @@ function evaluateCandidate(raw, input, requirements) {
  * that hide it at the back of the house; offer those only when nothing better fits the plot.
  */
 export function hasFrontReception(candidate) {
+  if (candidate.strategyId.endsWith('_SMALL_PLOT')) return true; // its hall runs from the front door to the back
   const { innerRect, frontWingInnerRect: wing } = candidate.plotGeom;
   const rooms = candidate.floors[0].rooms;
   const y1 = Math.max(innerRect.y + innerRect.h, wing ? wing.y + wing.h : 0);
@@ -325,6 +343,16 @@ function preferAttachedBaths(valid, input) {
   const easiest = (deep, ok) => Math.min(...valid.filter((c) => c.rearCornerBath && deepYard(c) === deep && fits(c) === ok).map((c) => c.comfortPenalty));
   const worthIt = new Map([true, false].map((deep) => [deep, easiest(deep, true) <= easiest(deep, false) + 45]));
   return valid.filter((c) => !c.rearCornerBath || fits(c) || !worthIt.get(deepYard(c)));
+}
+
+/** A bedroom under about 9.5 x 9.5 ft hardly takes a double bed: offer one only when nothing better fits the plot. */
+const USEFUL_BEDROOM = 88;
+function preferUsefulBedrooms(valid, input) {
+  if (input.aiPreferences) return valid;
+  const smallest = (c) => Math.min(...c.floors.flatMap((f) => f.rooms.filter((r) => r.isBedroom && !r.isExtension).map((r) => r.w * r.h)));
+  const sizes = new Map(valid.map((c) => [c, smallest(c)]));
+  const enough = Math.min(USEFUL_BEDROOM, Math.max(...sizes.values()) - 1);
+  return valid.filter((c) => sizes.get(c) >= enough);
 }
 
 function preferFrontReception(valid, input) {

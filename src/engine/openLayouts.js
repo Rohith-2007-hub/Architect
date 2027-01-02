@@ -175,3 +175,32 @@ export function shorterDining(plan, by = 1) {
   }
   return null;
 }
+
+/** A corner kitchen narrower than this is hard to work in; the way from the front door keeps the rest. */
+const KITCHEN_WIDTH = 7.25;
+const WAY_IN = 4.75;
+
+/**
+ * On a south plot the front door stands beside the corner kitchen. Where that kitchen is narrow, its wall
+ * and the front door move towards the bedroom, and the hall gives up the width.
+ */
+export function widerFrontKitchen(rooms) {
+  const living = mainHall(rooms);
+  const kitchen = rooms.find((r) => r.type === 'kitchen');
+  if (!living || !kitchen || kitchen.w >= KITCHEN_WIDTH - 0.4) return null;
+  const end = kitchen.y + kitchen.h;
+  const hall = rooms.find((r) => isHall(r) && near(r.x + r.w + T, kitchen.x) && near(r.y + r.h, end) && r.y < kitchen.y + 0.04);
+  const by = hall ? Math.min(KITCHEN_WIDTH - kitchen.w, hall.w - WAY_IN) : 0;
+  if (by < 0.4) return null;
+  const above = kitchen.y - T - hall.y;
+  if (above > 0.04 && above < 1.5) return null;
+  const way = [hall.x, kitchen.y, hall.w - by, kitchen.h];
+  const out = merged(rooms.filter((r) => r !== kitchen && r !== hall));
+  out.push(sized(kitchen, kitchen.x - by, kitchen.y, kitchen.w + by, kitchen.h));
+  if (above <= 0.04) out.push({ ...sized(hall, ...way), mergeGroup: 'living', entryAtStart: true });
+  else {
+    out.push({ ...sized(hall, hall.x, hall.y, hall.w, above), mergeGroup: 'living' });
+    out.push({ ...hallPiece(living, 'f0_living_wing_e1', ...way), entryAtStart: true });
+  }
+  return withMainHall(out);
+}

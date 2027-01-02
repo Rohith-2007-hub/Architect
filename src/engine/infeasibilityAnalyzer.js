@@ -1,8 +1,8 @@
 /**
  * Infeasibility Analyzer (§22).
  * When no valid candidate passes all hard constraints, inspects the rejection
- * causes and input geometry to produce an honest, specific conflict report
- * and practical relaxation suggestions — never fabricating an invalid plan.
+ * causes and input geometry to produce an honest, specific conflict report —
+ * never fabricating an invalid plan.
  */
 
 import { PARKING_CONFIG } from './config/floorBhkConfig.js';
@@ -11,7 +11,6 @@ import { roundFt } from './config/units.js';
 
 export function buildInfeasibilityReport(input, rejectedSummary = []) {
   const conflicts = [];
-  const suggestions = [];
 
   const pSpec = PARKING_CONFIG[input.parking];
   const ext = WALL_CONFIG.external;
@@ -32,16 +31,12 @@ export function buildInfeasibilityReport(input, rejectedSummary = []) {
     conflicts.push(
       `Front open area (${pSpec.label} / external 11–13'×8–10' staircase) + ${PLOT_LIMITS.minRearSetback} ft rear setback leaves only ${maxInnerDWithParking} ft clear building depth on a ${input.plotLength} ft deep plot.`
     );
-    suggestions.push(
-      `Increase plot length to at least ${Math.ceil(Math.max(pSpec.bayMinDepth, 8.5) + 32 + 2)} ft.`
-    );
   }
 
   // Check minimum area vs requested ground-floor program (staircase is OUTSIDE house; include ~65 sq ft interior wall allowance)
   const groundBeds = input.bedroomDistribution[0];
   const minEstArea =
     105 + // living
-    60 +  // dining
     64 +  // kitchen
     (input.hasPooja ? 18 : 0) +
     (input.hasDrawing ? 95 : 0) +
@@ -53,13 +48,8 @@ export function buildInfeasibilityReport(input, rejectedSummary = []) {
   if (usableArea < minEstArea) {
     conflicts.push(
       `Usable ground-floor clear area (~${usableArea} sq ft) is below the estimated minimum (~${minEstArea} sq ft) needed for ${groundBeds} ground bedroom(s)` +
-      `${input.hasPooja ? ', Pooja' : ''}${input.hasDrawing ? ', Drawing' : ''}, Kitchen, Living, Dining, and Bathrooms without shrinking rooms below configured minimums.`
+      `${input.hasPooja ? ', Pooja' : ''}${input.hasDrawing ? ', Drawing' : ''}, Kitchen, Living and Bathrooms without shrinking rooms below configured minimums.`
     );
-    if (input.hasDrawing) suggestions.push('Disable the separate Drawing Room option.');
-    if (input.hasPooja) suggestions.push('Disable the optional Pooja Room if space is tight.');
-    if (input.floors === 'G' && input.bhk === 3) suggestions.push('Switch from G to G+1 (3BHK: 2 ground + 1 upper bedroom).');
-    if (input.floors === 'G+1' && groundBeds >= 3) suggestions.push('Switch to a lower BHK split so ground floor carries only 2 bedrooms, or move to G+2.');
-    if (input.parking !== 'bike') suggestions.push(`Consider Bike Parking to recover ~${roundFt((pSpec.bayMinDepth - 4.5) * maxInnerW, 0)} sq ft on ground floor.`);
   }
 
   // Surface top hard-constraint failures recorded across attempted candidates
@@ -85,22 +75,11 @@ export function buildInfeasibilityReport(input, rejectedSummary = []) {
     );
   }
 
-  if (suggestions.length === 0) {
-    const parts = ['increasing plot width or length by 4–6 ft'];
-    if (input.parking !== 'bike') parts.push('changing parking to Bike Parking');
-    if (input.hasDrawing) parts.push('disabling optional Drawing Room');
-    if (input.hasPooja) parts.push('disabling optional Pooja Room');
-    if (input.floors === 'G') parts.push('moving to a multi-floor (G+1) plan');
-    else if (input.floors === 'G+1') parts.push('moving to a G+2 plan or reducing ground bedrooms');
-    else if (input.floors === 'G+2') parts.push('reducing total BHK count');
-    suggestions.push(`Try ${parts.slice(0, -1).join(', ')}, or ${parts[parts.length - 1]}.`);
-  }
-
   return {
     feasible: false,
     summary: `Unable to generate a valid ${input.facing}-facing ${input.floors} ${input.bhk}BHK floor plan on ${input.plotWidth} × ${input.plotLength} ft with the current constraints.`,
     conflicts: [...new Set(conflicts)],
-    suggestions: [...new Set(suggestions)],
+    suggestions: [], // filled in by planAdvice.js, which tries each change first
     diagnostics: {
       maxInnerWidthFt: maxInnerW,
       maxInnerDepthWithParkingFt: maxInnerDWithParking,
