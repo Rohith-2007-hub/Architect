@@ -1,4 +1,4 @@
-/** Project cards with open, rename and delete, used by the dashboard and My projects. */
+/** A saved plan as a card that opens it, with Delete. Used by My plan. */
 import { api, ask, esc, floorsText, plotSize, toast, when } from './kit.js';
 
 const STATES = {
@@ -11,7 +11,7 @@ const STATES = {
 
 const openUrl = (p) => `/studio?project=${p.id}`;
 
-/** The whole card opens the project's plan. The house picture sits on the plan once it is built. */
+/** The whole card opens the plan. The house picture sits on the plan once it is built. */
 function card(p) {
   const [state, tone] = STATES[p.status] || STATES.draft;
   const facts = [plotSize(p), floorsText(p.floors), p.bhk ? `${p.bhk} BHK` : ''].filter(Boolean).join(', ');
@@ -25,75 +25,47 @@ function card(p) {
       <span class="project-state${tone}">${state}</span>
       <span class="muted">Changed ${esc(when(p.updatedAt))}</span>
       <div class="project-do">
-        <button type="button" data-rename>Rename<span class="sr"> ${esc(p.name)}</span></button>
         <button class="is-bad" type="button" data-delete>Delete<span class="sr"> ${esc(p.name)}</span></button>
       </div>
     </div>
   </li>`;
 }
 
-export function drawWaiting(el, n = 4) {
-  el.innerHTML = `<ul class="projects" aria-label="Loading">${'<li class="project"><div class="project-pic wait"></div><div class="project-body"><div class="wait" style="height:22px;width:70%"></div><div class="wait" style="height:16px"></div><div class="wait" style="height:40px;margin-top:10px"></div></div></li>'.repeat(n)}</ul>`;
+export function drawWaiting(el) {
+  el.innerHTML = `<ul class="projects" aria-label="Loading">${'<li class="project"><div class="project-pic wait"></div><div class="project-body"><div class="wait" style="height:22px;width:70%"></div><div class="wait" style="height:16px"></div><div class="wait" style="height:40px;margin-top:10px"></div></div></li>'}</ul>`;
 }
 
 export function drawFailed(el, err, retry) {
-  el.innerHTML = `<div class="empty"><h3>Your projects did not load</h3><p>${esc(err.message)}</p><button class="btn btn-quiet" type="button">Try again</button></div>`;
+  el.innerHTML = `<div class="empty"><h3>Your plan did not load</h3><p>${esc(err.message)}</p><button class="btn btn-quiet" type="button">Try again</button></div>`;
   el.querySelector('button').addEventListener('click', retry);
 }
 
 export function drawEmpty(el) {
-  el.innerHTML = '<div class="empty"><img src="/assets/site/plan-lines.svg?v=2" alt=""><h3>No projects yet</h3><p>Draw your first plan and it will be saved here by itself.</p><a class="btn btn-main" href="/studio">Draw my first plan</a></div>';
+  el.innerHTML = '<div class="empty"><img src="/assets/site/plan-lines.svg?v=2" alt=""><h3>No plan yet</h3><p>Draw a plan and it is saved here by itself.</p><a class="btn btn-main" href="/studio">Draw my plan</a></div>';
 }
 
 export function drawCards(el, list) {
   el.innerHTML = `<ul class="projects">${list.map(card).join('')}</ul>`;
 }
 
-/** Rename and delete for every card inside `root`. `changed` is told after either one works. */
-export function listen(root, getProjects, changed) {
+/** Delete for every card inside `root`. `changed` is told after it works. */
+export function listen(root, getPlans, changed) {
   root.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-rename], [data-delete]');
-    const p = b && getProjects().find((x) => x.id === b.closest('[data-id]').dataset.id);
+    const b = e.target.closest('[data-delete]');
+    const p = b && getPlans().find((x) => x.id === b.closest('[data-id]').dataset.id);
     if (!p) return;
-    if ('rename' in b.dataset) {
-      const name = await ask({
-        title: 'Rename project',
-        confirm: 'Rename',
-        field: { label: 'Project name', value: p.name, empty: 'Enter a name.' },
-        run: (value) => api(`/api/projects/${p.id}`, { method: 'PATCH', body: { name: value } }),
-      });
-      if (name) toast('Project renamed.');
-      if (name) changed();
-      return;
-    }
     const gone = await ask({
       title: `Delete “${p.name}”?`,
-      text: 'Its plans, earlier versions and 3D house will be deleted for good.',
-      confirm: 'Delete project',
+      text: 'The plan, its earlier versions and its 3D house will be deleted for good.',
+      confirm: 'Delete plan',
       danger: true,
       run: () => api(`/api/projects/${p.id}`, { method: 'DELETE' }),
     });
     if (gone) {
-      toast('Project deleted.');
+      toast('Plan deleted.');
       changed();
     }
   });
-}
-
-export function listenNew() {
-  for (const b of document.querySelectorAll('[data-new-project]')) {
-    b.addEventListener('click', () => {
-      ask({
-        title: 'New project',
-        confirm: 'Create project',
-        field: { label: 'Project name', value: '', empty: 'Give your project a name.' },
-        run: async (name) => {
-          const r = await api('/api/projects', { method: 'POST', body: { name } });
-          location.assign(openUrl(r.project));
-        },
-      });
-    });
-  }
 }
 
 /** Loads the list, and keeps looking while a 3D house is being built. */

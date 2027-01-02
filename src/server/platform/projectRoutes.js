@@ -86,8 +86,14 @@ export function createProjectRoutes({ api, limits, models }) {
     },
 
     'POST /api/projects': async (req, res, { session }) => {
-      const name = cleanName((await readJson(req)).name, { field: 'name', what: 'a project name' });
+      const name = cleanName((await readJson(req)).name, { field: 'name', what: 'a name for the plan' });
       if (!limits.take(res, 'create', session.user.id)) return;
+      // An account has one plan: a new drawing becomes its newest version.
+      const [own] = await api.rows('projects', session.token, { query: { select: SUMMARY, order: 'updated_at.desc', limit: 1 } });
+      if (own) {
+        sendJson(res, 200, { ok: true, project: publicProject(own) });
+        return;
+      }
       const [row] = await api.rows('projects', session.token, { method: 'POST', query: { select: SUMMARY }, body: { project_name: name } });
       sendJson(res, 201, { ok: true, project: publicProject(row) });
     },
@@ -110,7 +116,7 @@ export function createProjectRoutes({ api, limits, models }) {
     },
 
     'PATCH /api/projects/:id': async (req, res, { session, id }) => {
-      const name = cleanName((await readJson(req)).name, { field: 'name', what: 'a project name' });
+      const name = cleanName((await readJson(req)).name, { field: 'name', what: 'a name for the plan' });
       const rows = await api.rows('projects', session.token, { method: 'PATCH', query: { ...eq(id), select: 'id' }, body: { project_name: name } });
       if (!rows.length) throw notFound();
       sendJson(res, 200, { ok: true, name });

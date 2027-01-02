@@ -13,8 +13,13 @@
 .top-nav a[aria-current]:not(.btn) { background: var(--oak); color: #fff; }
 .top-nav .btn { min-height: 42px; margin-left: 6px; padding-inline: 18px; }
 
-.me { display: flex; align-items: center; gap: 2px; margin-left: 4px; }
-.top-nav a.me-link { display: inline-flex; align-items: center; gap: 9px; padding-left: 7px; }
+.me { position: relative; margin-left: 4px; }
+.me summary { display: inline-flex; align-items: center; gap: 9px; padding: 7px 11px 7px 7px; border-radius: 999px; cursor: pointer; list-style: none; transition: background 0.2s; }
+.me summary::-webkit-details-marker { display: none; }
+.me summary::after { content: ''; width: 7px; height: 7px; margin: -4px 2px 0; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.me summary:hover, .me[open] summary, .me:has([aria-current]) summary { background: rgb(123 91 69 / 0.12); }
+.me-list { position: absolute; top: calc(100% + 8px); right: 0; display: grid; gap: 2px; min-width: 210px; padding: 8px; border-radius: 20px; background: var(--paper); box-shadow: var(--lift); color: var(--ink); }
+.top-nav .me-list .link-btn { text-align: left; }
 
 .face {
   display: inline-grid;
@@ -55,7 +60,9 @@
   .menu-btn[aria-expanded='true'] + .top-nav { display: flex; animation: drop 0.28s var(--glide); }
   .top-nav a:not(.btn), .top-nav .link-btn { padding: 12px 16px; font-size: 16px; text-align: left; }
     .top-nav .btn { margin: 8px 0 0; }
-  .me { flex-direction: column; align-items: stretch; margin: 6px 0 0; padding-top: 6px; border-top: 1px solid var(--line); }
+  .me { margin: 6px 0 0; padding-top: 6px; border-top: 1px solid var(--line); }
+  .me summary { display: flex; padding: 10px 16px; font-size: 16px; }
+  .me-list { position: static; padding: 4px 0 0 20px; box-shadow: none; }
 }
 
 @keyframes drop { from { opacity: 0; transform: translateY(-10px); } }

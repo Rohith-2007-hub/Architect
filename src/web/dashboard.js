@@ -1,10 +1,5 @@
 import { me } from './common.js';
-import { goToLogin, toast } from './kit.js';
-import { drawCards, drawEmpty, drawFailed, drawWaiting, keepLoaded, listen, listenNew } from './projectCards.js';
-
-const recent = document.getElementById('recent');
-const SHOWN = 4;
-let projects = [];
+import { toast } from './kit.js';
 
 if (new URLSearchParams(location.search).get('notice') === 'password-saved') {
   toast('Your new password is saved.');
@@ -14,22 +9,6 @@ if (new URLSearchParams(location.search).get('notice') === 'password-saved') {
 me.then((a) => {
   if (a.fullName) document.getElementById('hello').textContent = `Welcome, ${a.fullName.split(' ')[0]}`;
 }).catch(() => {});
-
-const reload = keepLoaded({
-  waiting: () => drawWaiting(recent),
-  failed: (err, retry) => (err.status === 401 ? goToLogin() : drawFailed(recent, err, retry)),
-  done(list) {
-    projects = list;
-    recent.setAttribute('aria-busy', 'false');
-    const all = document.getElementById('allLink');
-    all.hidden = list.length <= SHOWN;
-    all.textContent = `See all ${list.length}`;
-    if (list.length) drawCards(recent, list.slice(0, SHOWN));
-    else drawEmpty(recent);
-  },
-});
-listen(recent, () => projects, reload);
-listenNew();
 
 /** The same live model as the homepage, building itself beside the start button. */
 async function showHouse() {

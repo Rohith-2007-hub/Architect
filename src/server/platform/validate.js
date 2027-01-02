@@ -40,7 +40,7 @@ export function cleanName(v, { field = 'fullName', what = 'your name', max = 80 
 /** Only a page on this site may be opened after signing in. */
 export function safeNext(v, fallback = '/dashboard') {
   const s = String(v || '');
-  return /^\/(?:dashboard|projects|studio|design|account)(?:[?#][\w=&%.-]*)?$/.test(s) ? s : fallback;
+  return /^\/(?:dashboard|my-plan|studio|design|account)(?:[?#][\w=&%.-]*)?$/.test(s) ? s : fallback;
 }
 
 const small = (v) => (Number.isInteger(v) && v >= 0 && v <= 9 ? v : 0);

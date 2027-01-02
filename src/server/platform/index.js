@@ -108,7 +108,7 @@ export function createPlatform({ rootDir, env = process.env, jobs, fetchImpl, re
       sendJson(res, err.statusCode, { ok: false, code: 'CHECK_INPUT', field: err.field || null, message: err.message });
     } else if (err instanceof SupabaseError) {
       if (err.status === 404 || err.code === 'P0002') sendJson(res, 404, { ok: false, code: 'NOT_FOUND', message: 'We could not find that in your account.' });
-      else if (err.hint === 'PROJECT_LIMIT') sendJson(res, 409, { ok: false, code: 'PROJECT_LIMIT', message: 'You have reached 100 projects. Delete one you no longer need first.' });
+      else if (err.hint === 'PROJECT_LIMIT') sendJson(res, 409, { ok: false, code: 'PROJECT_LIMIT', message: 'You have too many older plans. Delete one in My plan first.' });
       else {
         if (err.status >= 500) safeLogError('Supabase', err);
         const [status, message, code] = auth.explain(err);
@@ -147,6 +147,10 @@ export function createPlatform({ rootDir, env = process.env, jobs, fetchImpl, re
     if (pathname === '/api/health') return { session: null };
     if (pathname === '/index.html') {
       redirect(res, '/');
+      return { done: true };
+    }
+    if (pathname === '/projects') {
+      redirect(res, '/my-plan'); // its address when an account had many
       return { done: true };
     }
     if (!isPage && !isApi && !isAuthLink) {

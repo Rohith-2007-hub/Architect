@@ -27,7 +27,7 @@ export const PAGES = Object.freeze({
   '/forgot-password': { file: 'forgot-password', layout: 'auth', access: 'open', title: 'Reset your password', script: 'auth' },
   '/reset-password': { file: 'reset-password', layout: 'auth', access: 'member', title: 'Choose a new password', script: 'auth' },
   '/dashboard': { file: 'dashboard', layout: 'app', access: 'member', title: 'Dashboard', script: 'dashboard' },
-  '/projects': { file: 'projects', layout: 'app', access: 'member', title: 'My projects', script: 'projects' },
+  '/my-plan': { file: 'my-plan', layout: 'app', access: 'member', title: 'My plan', script: 'my-plan' },
   '/account': { file: 'account', layout: 'app', access: 'member', title: 'Profile and settings', script: 'account' },
   // A plan someone shared. The plan itself travels in the part of the address that browsers never send us.
   '/view': { file: 'view', layout: 'public', access: 'open', title: 'A house plan shared with you', script: 'view', isUnlisted: true },
@@ -48,11 +48,11 @@ const siteTop = (here, member, kind = '') => `
   <nav id="siteNav" class="top-nav" aria-label="Main">
     ${link('/', 'Home', here)}${FEATURES.map((f) => link(f.route, f.title, here)).join('')}
     ${member
-      ? `${link('/dashboard', 'Dashboard', here)}${link('/projects', 'My projects', here)}
-    <div class="me">
-      <a class="me-link" href="/account"${here === '/account' ? ' aria-current="page"' : ''}><span class="face" data-face></span><span data-me-name>Profile</span><span class="sr"> profile and settings</span></a>
-      <button class="link-btn" type="button" data-logout>Log out</button>
-    </div>`
+      ? `${link('/dashboard', 'Dashboard', here)}
+    <details class="me">
+      <summary><span class="face" data-face></span><span data-me-name>Account</span><span class="sr"> account options</span></summary>
+      <div class="me-list">${link('/my-plan', 'My plan', here)}${link('/account', 'Profile and settings', here)}<button class="link-btn" type="button" data-logout>Log out</button></div>
+    </details>`
       : `<a href="/#how">How it works</a>${link('/pricing', 'Pricing', here)}${link('/login', 'Log in', here)}<a class="btn btn-main" href="/register">Get started</a>`}
   </nav>
 </div></header>`;

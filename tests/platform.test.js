@@ -122,7 +122,7 @@ test('a visitor reaches public pages only; private pages and interfaces are refu
     assert.match(r.headers.get('content-security-policy'), /script-src 'self'/);
     assert.doesNotMatch(r.text, /\{\{/, `${p} has an unfilled placeholder`);
   }
-  for (const p of ['/dashboard', '/projects', '/studio', '/design', '/account']) {
+  for (const p of ['/dashboard', '/my-plan', '/studio', '/design', '/account']) {
     const r = await v.go(p);
     assert.equal(r.status, 303, p);
     assert.equal(r.location, `/login?next=${encodeURIComponent(p)}`);
@@ -165,8 +165,8 @@ test('register, verify, log in, stay logged in, log out', async (t) => {
   assert.deepEqual((await reg({})).json, { ok: true, signedIn: false });
 
   assert.equal((await login(b, { password: 'Wrong12345' })).status, 401);
-  const ok = await login(b, { next: '/projects' });
-  assert.equal(ok.json.next, '/projects');
+  const ok = await login(b, { next: '/my-plan' });
+  assert.equal(ok.json.next, '/my-plan');
   const cookies = ok.headers.getSetCookie();
   assert.ok(cookies.length >= 2);
   for (const c of cookies) assert.match(c, /HttpOnly; SameSite=Lax/);
@@ -272,6 +272,10 @@ test('a project is saved, versioned, reopened exactly, renamed and deleted', asy
   assert.equal((await a.go(`/api/projects/${id}/plans/2`, { method: 'PATCH', body: { option: 2, floor: 0 } })).status, 200);
   assert.equal((await a.go(`/api/projects/${id}/plans/2/image`, { method: 'PUT', body: JPEG })).status, 200);
   assert.equal((await a.go(`/api/projects/${id}/plans/2/image`)).headers.get('content-type'), 'image/jpeg');
+
+  // An account has one plan: drawing again adds to it.
+  const again = await a.go('/api/projects', { method: 'POST', body: { name: 'Another house' } });
+  assert.deepEqual([again.status, again.json.project.id, again.json.project.version], [200, id, 2]);
 
   // Another device.
   const phone = browser();
@@ -453,7 +457,7 @@ test('every way to start is a button on the homepage and in the menu of every pa
   assert.match((await browser().go('/pricing')).text, /<a href="\/pricing" aria-current="page">/);
   const a = await person('asha');
   // Exactly one menu item is marked, and it is the page you are on.
-  for (const p of ['/dashboard', '/projects', '/account', '/studio', '/design', '/design?upload=1', '/plans', '/pricing', '/']) {
+  for (const p of ['/dashboard', '/my-plan', '/account', '/studio', '/design', '/design?upload=1', '/plans', '/pricing', '/']) {
     const html = (await a.go(p)).text;
     for (const f of FEATURES) assert.ok(inMenu(html, f), `${p} ${f.title}`);
     assert.match(html, /<a href="\/"[^>]*>Home</, p);

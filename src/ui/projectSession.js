@@ -1,7 +1,7 @@
 /**
- * Keeps the open design saved in the signed-in person's account.
+ * Keeps the open design saved as the one plan of the signed-in person's account.
  *
- * Every newly drawn plan becomes a version of the project; changing the option or floor on
+ * Every newly drawn plan becomes its newest version; changing the option or floor on
  * show only updates the current version. Without accounts (the bare engine) it does nothing.
  */
 
@@ -16,7 +16,6 @@ export function initProjectSession({ getView, restore }) {
   const on = here === '/studio' || here === '/design';
   const els = {
     bar: document.getElementById('projectBar'),
-    name: document.getElementById('projectName'),
     state: document.getElementById('saveState'),
     retry: document.getElementById('btnSaveAgain'),
     versions: document.getElementById('btnVersions'),
@@ -40,10 +39,12 @@ export function initProjectSession({ getView, restore }) {
   const autoName = (i) =>
     `${i.plotWidth}×${i.plotLength} ${i.unit === 'ft' ? '' : `${i.unit} `}${i.facing[0].toUpperCase()}${i.facing.slice(1)}${i.bhk ? ` ${i.bhk} BHK` : ''}${i.design ? ', my design' : ''}`;
 
+  /** Houses drawn by hand open in their own workspace, and generated plans in the studio. */
+  const homeOf = (plan) => (plan.input.design ? '/design' : '/studio');
+
   function setName(next) {
     name = next;
-    els.name.value = next;
-    document.title = `${next || 'Design studio'} | PlanMyHome`;
+    document.title = `${next} | PlanMyHome`;
   }
 
   async function savePicture(projectId, v, candidate) {
@@ -60,11 +61,10 @@ export function initProjectSession({ getView, restore }) {
   async function saveAll() {
     while (pending || viewDirty) {
       if (!id) {
-        const typed = name;
-        const r = await api('/api/projects', { method: 'POST', body: { name: typed || autoName(pending.input) } });
+        const r = await api('/api/projects', { method: 'POST', body: { name: autoName(pending.input) } });
         id = r.project.id;
-        if (name === typed) setName(r.project.name);
-        else await api(`/api/projects/${id}`, { method: 'PATCH', body: { name } }); // renamed while it was being made
+        setName(r.project.name);
+        if (r.project.version) toast('This is now your plan. The one before is under “Earlier versions”.');
         history.replaceState(null, '', `${here}?project=${id}`);
         els.versions.hidden = false;
       }
@@ -75,6 +75,11 @@ export function initProjectSession({ getView, restore }) {
         const r = await api(`/api/projects/${id}/plans`, { method: 'POST', body: { plan: job, option: view.option, floor: view.floor } });
         version = r.version;
         if (pending === job) pending = null;
+        const called = autoName(job.input);
+        if (called !== name) {
+          // The name only says what the plan is, so an old one does no harm.
+          await api(`/api/projects/${id}`, { method: 'PATCH', body: { name: called } }).then(() => setName(called)).catch(() => {});
+        }
         // A missing thumbnail is not worth calling the plan unsaved.
         await savePicture(id, version, job.result.candidates[view.option] || job.result.candidates[0]).catch(() => {});
       } else {
@@ -113,7 +118,7 @@ export function initProjectSession({ getView, restore }) {
           version = 0;
           viewDirty = false;
           pending ||= lastDrawn;
-          tell('bad', 'This project was deleted. “Save again” keeps it as a new one');
+          tell('bad', 'This plan was deleted. “Save again” keeps it');
           return false;
         }
         const final = (err.status >= 400 && err.status < 500 && err.status !== 429) || failures >= RETRY_SEC.length;
@@ -164,6 +169,12 @@ export function initProjectSession({ getView, restore }) {
       try {
         const plan = await open(Number(b.dataset.version));
         box.close();
+        if (homeOf(plan) !== here) {
+          // Drawn in the other workspace: it is made the newest version and opens there.
+          planDrawn({ input: plan.input, result: plan.result });
+          if (await save()) location.assign(`${homeOf(plan)}?project=${id}`);
+          return;
+        }
         restore(plan);
         planDrawn({ input: plan.input, result: plan.result });
         toast(`Version ${b.dataset.version} is back, saved as the newest one.`);
@@ -200,27 +211,6 @@ export function initProjectSession({ getView, restore }) {
       save();
     });
     els.versions.addEventListener('click', showVersions);
-    els.name.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') els.name.blur();
-    });
-    els.name.addEventListener('change', async () => {
-      const next = els.name.value.trim();
-      if (!next) {
-        setName(name);
-        return;
-      }
-      const before = name;
-      setName(next);
-      if (!id) return;
-      try {
-        await api(`/api/projects/${id}`, { method: 'PATCH', body: { name: next } });
-        toast('Project renamed.');
-      } catch (err) {
-        setName(before);
-        if (err.status === 401) goToLogin();
-        else toast(err.message, { bad: true });
-      }
-    });
     window.addEventListener('online', () => {
       failures = 0;
       save();
@@ -236,10 +226,8 @@ export function initProjectSession({ getView, restore }) {
       if (!on || !id) return null;
       try {
         const plan = await open();
-        // Houses drawn by hand open in their own workspace, and generated plans in the studio.
-        const home = plan?.input.design ? '/design' : '/studio';
-        if (plan && home !== here) {
-          location.replace(`${home}?project=${id}`);
+        if (plan && homeOf(plan) !== here) {
+          location.replace(`${homeOf(plan)}?project=${id}`);
           return new Promise(() => {});
         }
         version = plan?.version || 0;
@@ -251,8 +239,8 @@ export function initProjectSession({ getView, restore }) {
         else {
           const missing = err.status === 404;
           tell('', '');
-          await ask({ title: missing ? 'Project not found' : 'This project did not open', text: missing ? 'It may have been deleted, or it belongs to another account.' : err.message, confirm: 'Go to My projects' });
-          location.assign('/projects');
+          await ask({ title: missing ? 'Plan not found' : 'This plan did not open', text: missing ? 'It may have been deleted, or it belongs to another account.' : err.message, confirm: 'Go to My plan' });
+          location.assign('/my-plan');
         }
         return new Promise(() => {}); // the page is leaving; do not draw something else over it
       }

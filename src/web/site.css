@@ -361,7 +361,7 @@ button { cursor: pointer; }
 .project-body { display: grid; gap: 3px; padding: 16px 20px 18px; font-size: 15.5px; }
 .project-body h3 { overflow-wrap: anywhere; }
 .project-open { color: inherit; text-decoration: none; }
-/* The whole card opens the plan; Rename and Delete sit above this. */
+/* The whole card opens the plan; Delete sits above this. */
 .project-open::after { content: ''; position: absolute; inset: 0; border-radius: 28px; }
 .project-open:focus-visible { outline: 0; }
 .project-open:focus-visible::after { outline: 3px solid var(--sand); outline-offset: 3px; }
@@ -373,10 +373,12 @@ button { cursor: pointer; }
 .project-do button:hover { background: var(--sheet); color: var(--ink); }
 .project-do .is-bad:hover { background: #f3e6e1; color: var(--alert); }
 
+.my-plan { margin-top: 22px; }
+.my-plan .projects { grid-template-columns: minmax(0, 420px); }
+
 .empty { display: grid; justify-items: center; gap: 10px; padding: 56px 24px 60px; border-radius: 32px; background: rgb(255 255 255 / 0.7); text-align: center; }
 .empty img { width: min(340px, 80%); margin-bottom: 8px; }
 .empty .btn { margin-top: 14px; }
-.find { width: min(340px, 100%); min-height: 48px; padding: 8px 20px; border: 1px solid var(--edge); border-radius: 999px; background: var(--paper); }
 
 /* Profile and settings */
 .setup { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 28px 48px; align-items: start; }

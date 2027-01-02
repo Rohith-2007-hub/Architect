@@ -79,7 +79,7 @@ dropPicture.addEventListener('click', async () => {
 document.getElementById('deleteAccount').addEventListener('click', async () => {
   const done = await ask({
     title: 'Delete your account?',
-    text: 'Your profile, projects, plans and 3D houses will be deleted for good. Type your email address to confirm.',
+    text: 'Your profile, plan and 3D houses will be deleted for good. Type your email address to confirm.',
     confirm: 'Delete my account',
     danger: true,
     field: { label: 'Email', max: 254, empty: 'Type your email address.' },

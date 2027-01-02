@@ -1324,24 +1324,6 @@ h2 {
   min-width: 0;
 }
 
-.project-bar input {
-  width: min(260px, 30vw);
-  min-width: 0;
-  min-height: 38px;
-  padding: 4px 10px;
-  border: 1px solid transparent;
-  border-radius: 12px;
-  background: none;
-  font-weight: 650;
-  text-overflow: ellipsis;
-}
-
-.project-bar input:hover,
-.project-bar input:focus {
-  border-color: var(--edge);
-  background: #fff;
-}
-
 .save-state {
   min-width: 0;
   overflow: hidden;
@@ -1404,11 +1386,6 @@ h2 {
     margin: 0;
     padding: 0;
     border: 0;
-  }
-
-  .project-bar input {
-    flex: 1;
-    width: 0;
   }
 
   .project-bar #btnVersions {

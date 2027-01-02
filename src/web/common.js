@@ -12,6 +12,17 @@ document.addEventListener('keydown', (e) => {
     menu.focus();
   }
 });
+// The account options close like any menu: with Escape, or a press anywhere else.
+const mine = document.querySelector('.me');
+document.addEventListener('click', (e) => {
+  if (mine?.open && !mine.contains(e.target)) mine.open = false;
+});
+mine?.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !mine.open) return;
+  mine.open = false;
+  mine.querySelector('summary').focus();
+  e.stopPropagation();
+});
 document.getElementById('siteNav')?.addEventListener('click', (e) => {
   if (e.target.closest('a')) menu?.setAttribute('aria-expanded', 'false');
 });
@@ -23,7 +34,7 @@ export function paintFace(el, account) {
 
 export function paintMe(account) {
   for (const el of document.querySelectorAll('[data-face]')) paintFace(el, account);
-  for (const el of document.querySelectorAll('[data-me-name]')) el.textContent = account.fullName.split(' ')[0] || 'Profile';
+  for (const el of document.querySelectorAll('[data-me-name]')) el.textContent = account.fullName.split(' ')[0] || 'Account';
 }
 
 /** Shared by every page that shows the signed-in person, so it is fetched once. */
