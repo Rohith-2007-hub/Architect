@@ -742,7 +742,7 @@ const saved = await project.start();
 const query = new URLSearchParams(location.search);
 if (saved) open(saved);
 else if (query.has('upload')) {
-  // "Upload My Plan" on the other pages leads here.
+  // "Turn my plan into 3D" on the other pages leads here.
   history.replaceState(null, '', location.pathname);
   document.querySelector('.plot-form [data-upload]').click();
 } else $('plotWidth').focus({ preventScroll: true });

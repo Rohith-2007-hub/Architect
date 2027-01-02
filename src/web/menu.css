@@ -42,7 +42,7 @@
 .is-home .top::before { content: ''; position: absolute; inset: 8px 0 auto; width: min(1280px, 100% - 16px); height: 62px; margin-inline: auto; border-radius: 999px; background: rgb(255 255 255 / 0.78); backdrop-filter: blur(18px); }
 .is-home .top-row { position: relative; }
 
-@media (max-width: 1220px) {
+@media (max-width: 1279px) {
   .menu-btn { display: block; margin-right: -8px; }
   .top-nav {
     position: absolute;
@@ -73,7 +73,7 @@
 .top-draw .logo svg { width: 28px; height: 28px; }
 .top-draw .top-nav { font-size: 14.5px; }
 .top-draw .top-nav a:not(.btn), .top-draw .top-nav .link-btn { padding-block: 7px; }
-@media (max-width: 1220px) {
+@media (max-width: 1279px) {
   .top-draw .top-nav a:not(.btn), .top-draw .top-nav .link-btn { padding-block: 12px; font-size: 16px; }
 }
 @media (max-width: 800px) {

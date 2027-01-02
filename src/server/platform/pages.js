@@ -32,7 +32,7 @@ export const PAGES = Object.freeze({
   // A plan someone shared. The plan itself travels in the part of the address that browsers never send us.
   '/view': { file: 'view', layout: 'public', access: 'open', title: 'A house plan shared with you', script: 'view', isUnlisted: true },
   '/studio': { whole: 'index.html', access: 'member', title: 'Design studio' },
-  '/design': { whole: 'design.html', access: 'member', title: 'Design it yourself' },
+  '/design': { whole: 'design.html', access: 'member', title: 'Build my own plan' },
 });
 
 const MARK = `<svg class="mark" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#7b5b45"/><path d="M7 25V13.5L16 7l9 6.5V25z" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/><path d="M16 16h9v9h-9z" fill="#d2b496"/><path d="M7 16h18M16 16v9" stroke="#fff" stroke-width="2.4"/></svg>`;
