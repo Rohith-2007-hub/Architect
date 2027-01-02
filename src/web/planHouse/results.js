@@ -12,7 +12,6 @@ const concept = '<p class="say ph-concept"><b>These are concept plans.</b> Have 
 const ROWS = [
   ['Built-up area', (f) => `${n(f.builtUp)} sq ft`],
   ['Cost, standard finish', (f) => `About ${lakhs(f.cost)}`],
-  ['Against your budget', (f) => (f.overBudget === null ? null : f.overBudget ? `${lakhs(f.overBudget)} over` : 'Within it')],
   ['Hall space', (f) => `${n(f.hallArea)} sq ft`],
   ['Bedroom space', (f) => `${n(f.bedroomArea)} sq ft`],
   ['Open ground', (f) => `${n(f.openGround)} sq ft`],

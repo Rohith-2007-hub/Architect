@@ -21,14 +21,9 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 function depths(room, w) {
   const s = SIZES[room.type];
   if (w < s.side - 0.01) return null;
-  let min = Math.max(s.side, s.least / w);
-  if (room.ask) {
-    const [short, long] = [Math.min(room.ask.w, room.ask.h), Math.max(room.ask.w, room.ask.h)];
-    if (w < short - 0.01) return null;
-    min = Math.max(min, w >= long - 0.01 ? short : long);
-  }
-  const good = Math.max(min, s.good * (room.want || 1) / w);
-  return { min, good, max: Math.max(good, Math.min(s.most * (room.want || 1) / w, w * 1.75)) };
+  const min = Math.max(s.side, s.least / w);
+  const good = Math.max(min, s.good / w);
+  return { min, good, max: Math.max(good, Math.min(s.most / w, w * 1.75)) };
 }
 
 /** Rooms of one home that stay together, as rows from front to back. A row is a list of rooms, the outer one first. */
@@ -71,9 +66,8 @@ function measure(rows, w) {
       continue;
     }
     // A bathroom on the outer wall, with a small room or a dressing corner of the bedroom beside it.
-    const need = room.ask ? Math.max(room.ask.w, room.ask.h) : 0;
     const side = partner ? SIZES[partner.type].side : 3;
-    const wide = isBath ? Math.max(need, clamp(w * 0.58, 5.5, 7.5)) : Math.max(need, r3(w * 0.5));
+    const wide = isBath ? clamp(w * 0.58, 5.5, 7.5) : r3(w * 0.5);
     const rest = r3(w - wide - THIN);
     if (rest < side) {
       if (partner) return null;
@@ -110,6 +104,24 @@ function solve(rows, deep) {
     v += size[i];
     return at;
   });
+}
+
+const endOf = (solved) => solved.at(-1).v + solved.at(-1).d;
+/**
+ * Two columns that end at the same wall, so that no empty corner is left behind the shorter one. The
+ * longer one gives way as far as its rooms allow. `more` is how much further back the first one starts.
+ */
+function level([a, rowsA], [b, rowsB], more = 0) {
+  const gap = endOf(a) - (endOf(b) - more);
+  if (Math.abs(gap) < 0.05) return [a, b];
+  const shrink = (rows, solved, by) => {
+    for (const k of [1, 0.75, 0.5, 0.25]) {
+      const next = solve(rows, endOf(solved) - by * k);
+      if (next) return next;
+    }
+    return solved;
+  };
+  return gap > 0 ? [shrink(rowsA, a, gap), b] : [a, shrink(rowsB, b, -gap)];
 }
 
 /** Turn a solved column into placed rooms. `outer` is the side of its outer wall. */
@@ -216,7 +228,7 @@ function strain(cells) {
     }
     const s = SIZES[c.room.type];
     const area = c.rects.reduce((t, r) => t + r.w * r.h, 0);
-    const good = s.good * (c.room.want || 1);
+    const { good } = s;
     const weight = isBed(c.room) ? 1.3 : COMMON.has(c.room.type) ? 1.2 : 0.5;
     bad += weight * 16 * (area < good ? ((good - area) / (good - s.least + 1)) ** 2 : Math.max(0, area / s.most - 0.9) * 1.5);
     const [main] = c.rects;
@@ -296,11 +308,14 @@ function* layouts(w, deep, rooms, { stairs, notch }) {
           for (const front of fronts) {
             const back = r3(front + THIN);
             const room = r3(deep - back);
-            const as = ma.map((m) => solve(m, room - (stairs ? THICK - THIN : 0))).filter(Boolean);
-            const bs = as.length ? mb.map((m) => solve(m, isPart ? deep : room)).filter(Boolean) : [];
-            for (const [i, sa] of as.entries()) {
-              for (const sb of sides === 2 ? [...new Set([bs[i % bs.length], bs[(i + 1) % bs.length]])].filter(Boolean) : [null]) {
-                const one = put(sa, 0, left, back + (stairs ? THICK - THIN : 0), 'left', groups);
+            const lead = stairs ? THICK - THIN : 0;
+            const solved = (list, deepest) => list.map((m) => [solve(m, deepest), m]).filter(([s]) => s);
+            const as = solved(ma, room - lead);
+            const bs = as.length ? solved(mb, isPart ? deep : room) : [];
+            for (const [i, first] of as.entries()) {
+              for (const second of sides === 2 ? [...new Set([bs[i % bs.length], bs[(i + 1) % bs.length]])].filter(Boolean) : [null]) {
+                const [sa, sb] = second ? level(first, second, isPart ? back + lead : lead) : [first[0], null];
+                const one = put(sa, 0, left, back + lead, 'left', groups);
                 const two = sb ? put(sb, r3(left + PASSAGE + 2 * THIN), right, isPart ? 0 : back, 'right', groups) : { cells: [], end: 0 };
                 const end = Math.max(one.end, two.end);
                 const done = finish(isPart ? 'hall at the corner' : sides === 2 ? 'centre passage' : 'side passage', [
@@ -409,12 +424,13 @@ function* layouts(w, deep, rooms, { stairs, notch }) {
           const right = r3(w - THIN - left);
           if (right < SIZES[hall.type].side || left < 8.5) continue;
           const column = measure([[hall], ...(end ? end.rows : [])], right);
-          const hallColumn = column && solve(column, deep);
-          if (!hallColumn || least([...stairRow, ...rowsOf(rest)], left) > deep - ahead + 0.8) continue;
+          const hallFull = column && solve(column, deep);
+          if (!hallFull || least([...stairRow, ...rowsOf(rest)], left) > deep - ahead + 0.8) continue;
           for (const rows of orders(rest, 12)) {
             const m = measure([...stairRow, ...rows], left);
-            const s = m && m.length && solve(m, deep - ahead);
-            if (!s) continue;
+            const full = m && m.length && solve(m, deep - ahead);
+            if (!full) continue;
+            const [s, hallColumn] = level([full, m], [hallFull, column], ahead);
             const one = put(s, 0, left, ahead, 'left', groups);
             const two = put(hallColumn, r3(left + THIN), right, 0, 'right', groups);
             const done = finish('side hall', [...two.cells, ...one.cells], one.stair);
@@ -428,5 +444,5 @@ function* layouts(w, deep, rooms, { stairs, notch }) {
 
 /** The smallest floor space these rooms can work with, for messages. */
 export function leastArea(rooms) {
-  return Math.round(rooms.reduce((s, r) => s + Math.max(SIZES[r.type].least, r.ask ? r.ask.w * r.ask.h : 0), 0) * 1.16);
+  return Math.round(rooms.reduce((s, r) => s + SIZES[r.type].least, 0) * 1.16);
 }

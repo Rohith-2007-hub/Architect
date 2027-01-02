@@ -15,7 +15,6 @@ const PATH = 3.3;
  */
 export function sites(brief, { stairsOutside = false } = {}) {
   const { plotWidth: W, plotLength: L, setbacks: s, car, bike, garden } = brief;
-  const size = brief.sizes.parking ? { w: Math.min(brief.sizes.parking.w, brief.sizes.parking.h), h: Math.max(brief.sizes.parking.w, brief.sizes.parking.h) } : CAR;
   const rear = Math.max(s.rear, garden ? Math.max(8, s.rear) : 0);
   const out = [];
   const add = (site) => {
@@ -66,18 +65,18 @@ export function sites(brief, { stairsOutside = false } = {}) {
     return out;
   }
   for (const side of ['right', 'left']) {
-    const carX = r3(side === 'right' ? W - EDGE - size.w : EDGE);
-    const at = { type: 'car', x: carX, y: r3(L - size.h - 0.4), w: size.w, h: size.h };
+    const carX = r3(side === 'right' ? W - EDGE - CAR.w : EDGE);
+    const at = { type: 'car', x: carX, y: r3(L - CAR.h - 0.4), w: CAR.w, h: CAR.h };
     // The car in front of the house.
-    const deep = Math.max(s.front, size.h + 0.6, stairDeep, bikeDeep);
+    const deep = Math.max(s.front, CAR.h + 0.6, stairDeep, bikeDeep);
     const y1 = r3(L - deep - THICK);
     front({ use: 'car in front', carSide: side, x0, x1, y0, y1 }, [at]);
     // The house comes forward beside the car, which stands in a corner of it.
     const ahead = r3(L - s.front - THICK);
-    const notch = { w: r3(side === 'right' ? x1 - (carX - 0.6 - THICK) : carX + size.w + 0.6 + THICK - x0), h: r3(ahead - (at.y - 0.6 - THICK)) };
+    const notch = { w: r3(side === 'right' ? x1 - (carX - 0.6 - THICK) : carX + CAR.w + 0.6 + THICK - x0), h: r3(ahead - (at.y - 0.6 - THICK)) };
     if (!stairsOutside && !bike && notch.h >= 4 && x1 - x0 - notch.w >= 9) add({ use: 'hall beside the car', carSide: side, x0, x1, y0, y1: ahead, notch, yard: [at] });
     // The car beside the house, where the plot is wide enough.
-    const room = side === 'right' ? { x0, x1: r3(carX - 0.6 - THICK) } : { x0: r3(carX + size.w + 0.6 + THICK), x1 };
+    const room = side === 'right' ? { x0, x1: r3(carX - 0.6 - THICK) } : { x0: r3(carX + CAR.w + 0.6 + THICK), x1 };
     const sideFront = r3(L - Math.max(s.front, stairDeep) - THICK);
     const hasBike = bike ? { type: 'bike', x: r3(carX + 0.5), y: r3(at.y - BIKE.h - 0.6), ...BIKE } : null;
     front({ use: 'car beside the house', carSide: side, ...room, y0, y1: sideFront, hasBike }, [at]);

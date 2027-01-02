@@ -48,3 +48,10 @@ Separate staircases for each rental home (Stage 2). The studio at `/studio` stay
 
 - Individual houses use the design studio's own strategies, choices and plot limits, unchanged. Only rental and duplex houses are placed by the new planner.
 - The balcony of an upper floor runs along the whole front of the house, not only before one room.
+
+## Changed on 2027-01-02
+
+- Four screens instead of seven: house and plot, floors, rooms, plans. Room sizes, open space, budget, place, kitchen style, tenants, services and the check page are gone.
+- The rooms of each floor are one list of checkboxes, with balcony, parking and garden in it. A plan has exactly the ticked rooms, on the floor where they were ticked.
+- Vastu is always followed as closely as the plot allows, and empty corners inside the outline count against a layout.
+- Individual houses are placed by the planner too, because the studio cannot take rooms floor by floor. `/studio` is unchanged.

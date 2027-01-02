@@ -60,49 +60,62 @@ test('The saved form keeps the home of a room and the place of the stairs, and n
 
 const { cleanBrief } = await import('../src/engine/planner/brief.js');
 const { planHouse } = await import('../src/engine/planner/index.js');
-const { CATEGORIES } = await import('../src/engine/planner/categories/index.js');
+const { bedroomsOf, easier, floorCount, programs, usualLevel, withBedrooms } = await import('../src/engine/planner/program.js');
 const { boxOf } = await import('../src/engine/custom/shapes.js');
 const { poojaByBath } = await import('../src/engine/custom/poojaPlace.js');
 
-const family = (more = {}) => ({ bedrooms: 2, attached: 'master', dining: true, ...more });
-const homes = (...list) => ({ homes: list.map((bhk) => ({ use: 'rent', bhk })) });
-const ask = (category, plotWidth, plotLength, floors, own, more = {}) => ({ category, plotWidth, plotLength, floors, facing: 'east', car: false, vastu: 'prefer', [category]: own, ...more });
+/** Answers as the page sends them: `beds` are the bedrooms of each floor, or of each home on it. */
+const ask = (category, plotWidth, plotLength, floors, beds = null, more = {}) => ({
+  category, plotWidth, plotLength, floors, facing: 'east', car: false, ...more,
+  levels: Array.from({ length: floorCount({ floors }) }, (_, f) => {
+    const usual = usualLevel(category, f);
+    return { ...usual, homes: beds ? [beds[f]].flat().map((n) => ({ rooms: withBedrooms(usual.homes[0].rooms, n) })) : usual.homes, ...(more.level?.[f] || {}) };
+  }),
+});
+const ticked = (...rooms) => ({ homes: [{ rooms }] });
 
-test('the brief keeps only the answers of the chosen category', () => {
-  const { brief, errors } = cleanBrief({ ...ask('individual', 30, 50, 'G', { bhk: 2 }), rental: { floors: [homes(1)] }, junk: 1 });
+test('only known answers and known rooms are kept', () => {
+  const { brief, errors } = cleanBrief({ ...ask('individual', 30, 50, 'G'), junk: 1, levels: [{ homes: [{ rooms: ['kitchen', 'bed1', 'bath1', 'cinema', 'kitchen', 5] }], evil: 1 }] });
   assert.deepEqual(errors, []);
-  assert.equal(brief.rental, undefined);
   assert.equal(brief.junk, undefined);
+  assert.deepEqual(brief.levels, [{ homes: [{ rooms: ['hall', 'kitchen', 'bed1', 'bath1'] }] }], 'every home has its hall');
 });
 
-test('wrong answers are named with the step they belong to', () => {
-  const big = cleanBrief(ask('duplex', 20, 30, 'G+1', family(), { sizes: { master: { w: 22, h: 22 } } }));
-  assert.match(big.errors[0].message, /^Master bedroom of 22 × 22 feet is bigger/);
-  assert.equal(big.errors[0].step, 'rooms');
-  assert.match(cleanBrief(ask('duplex', 30, 50, 'G+1', family({ bedrooms: 3, split: [1, 1] }))).errors[0].message, /add up to 3/);
-  for (const junk of [null, [], 'x', 5, { category: '__proto__' }, { category: 'rental', plotWidth: 'NaN', floors: 'G', rental: { floors: 'x' } }]) assert.ok(cleanBrief(junk).errors.length > 0);
+test('wrong answers are named with the screen they belong to', () => {
+  const first = (raw) => { const [e] = cleanBrief(raw).errors; return `${e.step}: ${e.message}`; };
+  assert.match(first({ ...ask('duplex', 30, 50, 'G+1'), plotWidth: 300 }), /^house: Road side must be 15 to 100/);
+  assert.match(first(ask('duplex', 30, 50, 'G')), /^floors: A duplex has two floors/);
+  assert.match(first(ask('individual', 30, 50, 'G', null, { level: [ticked('bed1', 'common')] })), /^rooms: Tick a kitchen/);
+  assert.match(first(ask('individual', 30, 50, 'G', null, { level: [ticked('kitchen', 'bed1')] })), /^rooms: Tick a bathroom/);
+  assert.match(first(ask('individual', 30, 50, 'G', null, { level: [ticked('kitchen', 'bed1', 'bath1', 'bath2')] })), /^rooms: Ground floor: tick bedroom 2 too/);
+  assert.match(first(ask('rental', 40, 60, 'G', null, { level: [{ homes: [{ rooms: ['kitchen', 'bed1', 'common'] }, { rooms: ['bed1', 'common'] }] }] })), /home 2: a home of its own needs a kitchen/);
+  assert.match(first(ask('rental', 40, 60, 'G', null, { level: [{ homes: [] }] })), /^floors: Ground floor: choose 1 to 4 homes/);
+  for (const junk of [null, [], 'x', 5, { category: '__proto__' }, { category: 'rental', plotWidth: 'NaN', floors: 'G', levels: 'x' }, { ...ask('rental', 40, 60, 'G'), levels: [{ homes: [null] }] }]) assert.ok(cleanBrief(junk).errors.length > 0);
 });
 
-test('every floor gets the bedrooms and bathrooms that were asked for', () => {
-  for (const bedrooms of [1, 2, 3, 4, 5]) {
-    const { brief } = cleanBrief(ask('duplex', 40, 60, 'G+1', family({ bedrooms, attached: 'all', bathrooms: bedrooms + 1 })));
-    for (const p of CATEGORIES.duplex.programs(brief)) {
-      const all = p.floors.flatMap((f) => f.homes[0].rooms);
-      assert.equal(all.filter((r) => /bedroom/.test(r.type)).length, bedrooms);
-      assert.equal(all.filter((r) => /bath/.test(r.type)).length, bedrooms + 1);
-      assert.equal(all.filter((r) => r.type === 'master_bedroom').length, 1);
-    }
-  }
+test('a number of bedrooms ticks the bedrooms and their bathrooms, and leaves the other rooms', () => {
+  assert.deepEqual(withBedrooms(['hall', 'kitchen', 'bed1', 'common', 'store'], 3), ['hall', 'kitchen', 'bed1', 'bed2', 'bed3', 'bath1', 'common', 'store']);
+  for (const n of [0, 1, 2, 3, 4]) assert.equal(bedroomsOf(withBedrooms(['hall', 'kitchen'], n)), n);
 });
 
-const own0 = (brief) => brief[brief.category];
 /** What must hold for every plan that is offered. */
 function checkOption(o, brief, label) {
   const { candidate, design } = o;
-  const faults = o.problems.filter((p) => !['vastu'].includes(p.id.split(':')[0]));
+  const faults = o.problems.filter((p) => p.id.split(':')[0] !== 'vastu');
   assert.deepEqual(faults.map((p) => `${p.id} ${p.text}`), [], label);
+  const house = design.rooms.filter((r) => !['car', 'bike', 'stairs', 'open_terrace'].includes(r.type));
+  // Exactly the rooms that were ticked, on the floor where they were ticked.
+  const [program] = programs(brief);
+  program.floors.forEach((f, i) => {
+    const wanted = f.homes.flatMap((h) => h.rooms.map((r) => r.name)).sort();
+    assert.deepEqual(house.filter((r) => r.floor === i && r.type !== 'passage').map((r) => r.name).sort(), wanted, `${label}, floor ${i}`);
+    assert.equal(design.rooms.some((r) => r.floor === i && r.type === 'open_terrace'), f.balcony, `${label}: balcony on floor ${i}`);
+  });
+  for (const type of ['car', 'bike']) assert.equal(design.rooms.some((r) => r.type === type), brief[type], `${label}: ${type}`);
+
   for (const fp of candidate.floors) {
-    assert.deepEqual(poojaByBath(fp).filter((p) => p.how === 'front').map((p) => p.bath.name), [], `${label}: a bathroom door faces the pooja`);
+    assert.deepEqual(poojaByBath(fp).map((p) => p.bath.name), [], `${label}: the pooja is at a bathroom`);
+    assert.deepEqual(leaks(fp), [], label);
     // The way to inside stairs is not walled up.
     for (const d of fp.connectivity.doors.filter((x) => x.id === 'door_stair_entry' || x.isStairAccess)) {
       for (const w of fp.connectivity.externalWalls.filter((x) => x.isShaft && x.orientation === d.orientation)) {
@@ -111,153 +124,120 @@ function checkOption(o, brief, label) {
         assert.ok(Math.abs(w[`${k}0`] - d[k]) > 1 || over < 0.1, `${label}: a wall stands in the way to the stairs`);
       }
     }
-  }
-  const s = brief.setbacks;
-  for (const r of design.rooms) {
-    const b = boxOf(r.pts);
-    assert.ok(b.x >= -0.01 && b.y >= -0.01 && b.x + b.w <= brief.plotWidth + 0.01 && b.y + b.h <= brief.plotLength + 0.01, `${label}: ${r.name || r.type} leaves the plot`);
-    if (['car', 'bike', 'stairs', 'open_terrace'].includes(r.type)) continue;
-    assert.ok(b.x - 0.75 >= s.left - 0.01 && b.y - 0.75 >= s.rear - 0.01 && b.x + b.w + 0.75 <= brief.plotWidth - s.right + 0.01 && b.y + b.h + 0.75 <= brief.plotLength - s.front + 0.01, `${label}: ${r.name || r.type} is over the open edge`);
-  }
-  const count = (test) => design.rooms.filter(test).length;
-  if (own0(brief).balcony) {
-    for (let f = 1; f < candidate.floors.length; f++) {
-      const boxes = design.rooms.filter((r) => !['car', 'bike', 'open_terrace'].includes(r.type) && (r.floor === f || r.type === 'stairs')).map((r) => boxOf(r.pts));
-      const decks = design.rooms.filter((r) => r.floor === f && r.type === 'open_terrace').map((r) => boxOf(r.pts));
-      const inHouse = boxes.slice(0, design.stairs === 'inside' ? undefined : boxes.length);
-      const [from, to] = [Math.min(...inHouse.map((b) => b.x)), Math.max(...inHouse.map((b) => b.x + b.w))];
-      const stairs = design.stairs === 'outside' ? design.rooms.filter((r) => r.type === 'stairs').map((r) => boxOf(r.pts)) : [];
-      // Any strip without a balcony or the stairs before it is narrower than a wall and a step.
-      let at = from;
-      for (const b of [...decks, ...stairs].sort((p, q) => p.x - q.x)) {
-        assert.ok(b.x - at < 2.6, `${label}: no balcony from ${at} to ${b.x} on floor ${f}`);
-        at = Math.max(at, b.x + b.w);
-      }
-      assert.ok(decks.length && to - at < 2.6, `${label}: the balcony stops at ${at} of ${to}`);
-    }
-  }
-  const own = brief[brief.category];
-  const bedrooms = brief.category === 'rental' ? own.floors.flatMap((f) => f.homes).reduce((t, h) => t + h.bhk, 0) : own.bedrooms;
-  assert.equal(count((r) => /bedroom/.test(r.type)), bedrooms, label);
-  if (brief.category === 'rental') {
-    const n = own.floors.flatMap((f) => f.homes).length;
-    assert.equal(new Set(design.rooms.map((r) => r.unit).filter(Boolean)).size, n, label);
-    assert.equal(count((r) => r.type === 'kitchen'), n, label);
-  }
-  for (const fp of candidate.floors) {
     for (const d of [fp.connectivity.mainEntrance, fp.connectivity.upperStairDoor].filter(Boolean)) {
       const into = [d.roomA, d.roomB].map((id) => fp.rooms.find((p) => p.id === id)?.type);
       assert.ok(into.some((t) => ['living', 'passage', 'dining', 'drawing', 'open_terrace'].includes(t)), `${label}: the way in leads to ${into}`);
     }
   }
+  const s = brief.setbacks;
+  for (const r of design.rooms) {
+    const b = boxOf(r.pts);
+    assert.ok(b.x >= -0.01 && b.y >= -0.01 && b.x + b.w <= brief.plotWidth + 0.01 && b.y + b.h <= brief.plotLength + 0.01, `${label}: ${r.name || r.type} leaves the plot`);
+    if (!house.includes(r)) continue;
+    assert.ok(b.x - 0.75 >= s.left - 0.01 && b.y - 0.75 >= s.rear - 0.01 && b.x + b.w + 0.75 <= brief.plotWidth - s.right + 0.01 && b.y + b.h + 0.75 <= brief.plotLength - s.front + 0.01, `${label}: ${r.name || r.type} is over the open edge`);
+  }
+  for (const [f, { balcony }] of program.floors.entries()) {
+    if (!balcony) continue;
+    const boxes = design.rooms.filter((r) => house.includes(r) && r.floor === f).map((r) => boxOf(r.pts));
+    const over = design.rooms.filter((r) => (r.floor === f && r.type === 'open_terrace') || (design.stairs === 'outside' && r.type === 'stairs')).map((r) => boxOf(r.pts));
+    // Any strip without a balcony or the stairs before it is narrower than a wall and a step.
+    let at = Math.min(...boxes.map((b) => b.x));
+    for (const b of over.sort((p, q) => p.x - q.x)) {
+      assert.ok(b.x - at < 2.6, `${label}: no balcony from ${at} to ${b.x} on floor ${f}`);
+      at = Math.max(at, b.x + b.w);
+    }
+    assert.ok(Math.max(...boxes.map((b) => b.x + b.w)) - at < 2.6, `${label}: the balcony stops at ${at}`);
+  }
 }
 
-test('plans for many plots, facings and houses are sound', () => {
-  const facings = ['north', 'east', 'south', 'west'];
-  const list = [
-    ['rental', 30, 40, 'G', { floors: [homes(2)] }], ['duplex', 30, 50, 'G+1', family({ bedrooms: 4, attached: 'all', balcony: true })], ['duplex', 40, 60, 'G+1', family({ bedrooms: 5, study: true, guest: true, balcony: true }), { car: true, bike: true }],
-    ['duplex', 60, 90, 'G+1', family({ bedrooms: 3, drawing: true, store: true, utility: true }), { car: true, garden: true }],
-    ['duplex', 30, 50, 'G+1', family({ bedrooms: 3, balcony: true, pooja: true }), { car: true }], ['duplex', 40, 50, 'G+1', family({ bedrooms: 4, study: true }), { car: true }], ['duplex', 25, 50, 'G+1', family({ bedrooms: 2 })],
-    ['rental', 30, 50, 'G+2', { floors: [{ homes: [{ use: 'owner', bhk: 2 }] }, homes(2), homes(1, 1)], balcony: true }], ['rental', 40, 60, 'G+1', { floors: [homes(1, 1), homes(2)], laundry: true, balcony: true }, { bike: true }], ['rental', 50, 80, 'G+1', { floors: [homes(1, 1, 1, 1), homes(1, 1, 1)] }, { car: true }],
-  ];
-  list.forEach(([category, w, l, floors, own, more], i) => {
-    for (const facing of [facings[i % 4], facings[(i + 1) % 4]]) {
+/** The share of a floor's outline that its rooms and stairs use. The rest is walls and empty corners. */
+function filled(o, floor) {
+  const { rooms } = o.candidate.floors[floor];
+  const rects = [...rooms.filter((r) => r.type !== 'open_terrace' && !r.isSpace), ...(o.design.stairs === 'inside' ? [o.candidate.externalStair.innerRect] : [])];
+  const b = boxOf(rects.flatMap((r) => [[r.x, r.y], [r.x + r.w, r.y + r.h]]));
+  return rects.reduce((t, r) => t + r.w * r.h, 0) / (b.w * b.h);
+}
+
+const HOUSES = [
+  ['individual', 30, 40, 'G'], ['individual', 30, 50, 'G+1', null, { car: true }], ['individual', 40, 60, 'G+2', null, { car: true }],
+  ['duplex', 30, 50, 'G+1', null, { car: true }], ['duplex', 40, 60, 'G+1', [2, 3], { car: true, bike: true }],
+  ['rental', 30, 50, 'G+1'], ['rental', 30, 50, 'G+2', [2, 2, 2], { bike: true }], ['rental', 40, 60, 'G+1', [[1, 1], 2], { car: true }], ['rental', 50, 80, 'G+1', [[1, 1, 1, 1], [1, 1, 1]], { car: true }],
+];
+for (const facing of FACINGS) {
+  test(`houses on a ${facing} road have the ticked rooms, follow Vastu and leave no space empty`, () => {
+    let withPoints = 0;
+    const shares = [];
+    for (const [category, w, l, floors, beds, more] of HOUSES) {
       const label = `${category} ${w}×${l} ${floors} ${facing}`;
-      const plan = planHouse(ask(category, w, l, floors, own, { ...more, facing }));
+      const plan = planHouse(ask(category, w, l, floors, beds, { ...more, facing }));
       assert.ok(plan.ok, `${label}: ${[...plan.errors.map((e) => e.message), ...plan.reasons].join(' ')}`);
       assert.ok(plan.options.length <= 3);
-      for (const o of plan.options) checkOption(o, plan.brief, label);
-    }
-  });
-});
-
-test('the pooja keeps away from bathrooms, and the drawing board says so when it does not', () => {
-  for (const facing of FACINGS) {
-    for (const [W, L] of [[30, 50], [30, 60], [40, 60]]) {
-      const plan = planHouse(ask('duplex', W, L, 'G+1', family({ bedrooms: 3, pooja: true, balcony: true }), { facing, car: true }));
-      assert.ok(plan.ok, `${W} × ${L} ${facing}`);
       for (const o of plan.options) {
-        checkOption(o, plan.brief, `${W} × ${L} ${facing}`);
-        assert.deepEqual(o.candidate.floors.flatMap(poojaByBath), [], `${W} × ${L} ${facing}`);
+        checkOption(o, plan.brief, label);
+        assert.ok(o.facts.vastu.length <= (category === 'rental' ? 2 : 1), `${label}: ${o.facts.vastu.join(' ')}`);
+        o.candidate.floors.forEach((_, f) => {
+          const share = filled(o, f);
+          assert.ok(share > 0.78, `${label}: only ${Math.round(share * 100)}% of floor ${f} is used`);
+          shares.push(share);
+        });
       }
+      if (plan.options[0].facts.vastu.length) withPoints += 1;
     }
-  }
-  const drawn = (bathX) => buildCustomPlan(design([
-    room('h', 'living', 0, 3, 20, 27, 14), room('p', 'pooja', 0, 3, 14, 8, 5.625), room('k', 'kitchen', 0, 11.375, 8, 10, 11.625), room('b', 'common_bath', 0, bathX, 14, 8, 5.625),
-  ]), { facing: 'north', plotWidth: 33, plotLength: 42, floors: 'G', unit: 'ft', bhk: 2 }).problems.filter((p) => p.id.startsWith('pooja'));
-  assert.deepEqual(drawn(21.75), []);
-  const beside = buildCustomPlan(design([room('h', 'living', 0, 3, 20, 27, 14), room('p', 'pooja', 0, 3, 14, 8, 5.625), room('b', 'common_bath', 0, 11.375, 14, 8, 5.625)]), { facing: 'north', plotWidth: 33, plotLength: 42, floors: 'G', unit: 'ft', bhk: 2 }).problems;
-  assert.match(beside.find((p) => p.id.startsWith('poojawall')).text, /shares a wall with/);
-  const facingIt = buildCustomPlan(design([room('h', 'living', 0, 3, 14, 27, 8), room('p', 'pooja', 0, 12, 8, 8, 5.625), room('b', 'common_bath', 0, 12, 22.375, 8, 5.625)]), { facing: 'north', plotWidth: 33, plotLength: 42, floors: 'G', unit: 'ft', bhk: 2 }).problems;
-  assert.match(facingIt.find((p) => p.id.startsWith('poojafront')).text, /in front of the door/);
+    // On a west road the kitchen belongs at the back and the master bedroom at the front, which tight plots cannot always give.
+    assert.ok(withPoints <= ({ west: 3, east: 1 }[facing] || 0), `${withPoints} of ${HOUSES.length} houses have a Vastu point`);
+    assert.ok(shares.reduce((a, b) => a + b, 0) / shares.length > 0.9);
+  });
+}
+
+test('every kind of room can be ticked', () => {
+  const all = ['hall', 'kitchen', 'dining', 'bed1', 'bed2', 'bed3', 'guest', 'bath1', 'bath2', 'common', 'pooja', 'drawing', 'store', 'utility'];
+  const plan = planHouse(ask('individual', 50, 80, 'G+1', null, { car: true, bike: true, garden: true, level: [ticked(...all), { ...ticked('bed1', 'bed2', 'bath1', 'common', 'study'), balcony: true }] }));
+  assert.ok(plan.ok, plan.reasons.join(' '));
+  for (const o of plan.options) checkOption(o, plan.brief, 'every room');
 });
 
-test('asked room sizes are kept as the least size', () => {
-  const plan = planHouse(ask('duplex', 40, 60, 'G+1', family(), { sizes: { master: { w: 12, h: 14 }, kitchen: { w: 8, h: 11 } } }));
-  assert.ok(plan.ok, plan.reasons.join());
-  for (const o of plan.options) {
-    for (const [type, short, long] of [['master_bedroom', 12, 14], ['kitchen', 8, 11]]) {
-      const [a, b] = o.design.rooms.filter((r) => r.type === type).map((r) => boxOf(r.pts)).flatMap((x) => [x.w, x.h]).sort((x, y) => x - y);
-      assert.ok(a >= short - 0.01 && b >= long - 0.01, `${type} is ${a} × ${b}`);
-    }
-  }
+test('the drawing board says when a pooja is at a bathroom', () => {
+  const input = { facing: 'north', plotWidth: 33, plotLength: 42, floors: 'G', unit: 'ft', bhk: 2 };
+  const notes = (rooms) => buildCustomPlan(design(rooms), input).problems.filter((p) => p.id.startsWith('pooja'));
+  const pooja = room('p', 'pooja', 0, 3, 14, 8, 5.625);
+  const hall = room('h', 'living', 0, 3, 20, 27, 14);
+  assert.deepEqual(notes([hall, pooja, room('k', 'kitchen', 0, 11.375, 8, 10, 11.625), room('b', 'common_bath', 0, 21.75, 14, 8, 5.625)]), []);
+  assert.match(notes([hall, pooja, room('b', 'common_bath', 0, 11.375, 14, 8, 5.625)]).find((p) => p.id.startsWith('poojawall')).text, /shares a wall with/);
+  assert.match(notes([room('h', 'living', 0, 3, 14, 27, 8), room('p', 'pooja', 0, 12, 8, 8, 5.625), room('b', 'common_bath', 0, 12, 22.375, 8, 5.625)]).find((p) => p.id.startsWith('poojafront')).text, /in front of the door/);
 });
 
 test('an impossible house is refused with a reason, and the changes offered do work', () => {
-  const tiny = planHouse(ask('duplex', 15, 20, 'G+1', family({ bedrooms: 6, attached: 'all' })));
+  const tiny = planHouse(ask('duplex', 15, 20, 'G+1', [3, 4]));
   assert.equal(tiny.ok, false);
   assert.equal(tiny.options.length, 0);
   assert.match(tiny.reasons.join(' '), /need about \d+ sq ft/);
-  const tight = planHouse(ask('duplex', 30, 40, 'G+1', family({ bedrooms: 4, pooja: true, balcony: true }), { car: true }));
-  if (!tight.ok) {
-    assert.ok(tight.suggestions.length > 0);
-    for (const s of tight.suggestions) assert.ok(planHouse(s.brief).ok, s.text);
+  const tight = planHouse(ask('individual', 30, 40, 'G', [3], { car: true }));
+  assert.equal(tight.ok, false);
+  assert.ok(tight.suggestions.length > 0);
+  assert.equal(new Set(tight.suggestions.map((s) => JSON.stringify(s.brief))).size, tight.suggestions.length, 'none is offered twice');
+  assert.equal(tight.reasons.some((t) => /^The car/.test(t)), tight.suggestions.some((s) => !s.brief.car));
+  for (const s of tight.suggestions) assert.ok(planHouse(s.brief).ok, s.text);
+});
+
+test('every smaller wish is still a house that can be asked for', () => {
+  for (const raw of [ask('rental', 40, 60, 'G+1', [[2, 1], 3], { car: true, bike: true, garden: true }), ask('individual', 40, 60, 'G+2', null, { car: true })]) {
+    const { brief } = cleanBrief(raw);
+    const list = easier(brief);
+    assert.ok(list.length > 4);
+    for (const e of list) assert.deepEqual(cleanBrief(e.brief).errors, [], e.text);
   }
 });
 
 test('a saved plan keeps its homes and its answers, and answers that do not read are left out', async () => {
   const { cleanPlan, safeNext } = await import('../src/server/platform/validate.js');
-  const made = planHouse(ask('rental', 40, 60, 'G+1', { floors: [homes(2), homes(1, 1)] }));
+  const made = planHouse(ask('rental', 40, 60, 'G+1', [2, [1, 1]]));
   const [o] = made.options;
   const sent = JSON.parse(JSON.stringify({ input: o.input, result: { feasible: true, candidates: [o.candidate] } }));
   const { plan } = cleanPlan(sent);
   assert.deepEqual(plan.input.design, sent.input.design, 'nothing of the design is lost');
   assert.deepEqual(JSON.parse(JSON.stringify(plan.input.brief)), JSON.parse(JSON.stringify(made.brief)));
-  assert.deepEqual(faultsAgain(plan.input), []);
+  assert.deepEqual(buildCustomPlan(plan.input.design, plan.input).problems.filter((p) => p.kind !== 'vastu').map((p) => p.text), []);
   const junk = cleanPlan({ ...sent, input: { ...sent.input, brief: { category: 'rental', evil: 'x'.repeat(999) } } });
   assert.equal(junk.plan.input.brief, undefined);
   assert.equal(safeNext('/plan-house'), '/plan-house');
-});
-const faultsAgain = (input) => buildCustomPlan(input.design, input).problems.filter((p) => p.kind !== 'vastu').map((p) => p.text);
-
-test('no suggestion is offered twice, and the car is blamed only when leaving it out helps', () => {
-  const r = planHouse(ask('rental', 30, 50, 'G+2', { floors: [{ homes: [{ use: 'owner', bhk: 2 }] }, homes(2), homes(1, 1)] }, { car: true }));
-  if (r.ok) return;
-  assert.equal(new Set(r.suggestions.map((s) => JSON.stringify(s.brief))).size, r.suggestions.length);
-  assert.equal(r.reasons.some((t) => /^The car/.test(t)), r.suggestions.some((s) => !s.brief.car));
-});
-
-test('individual houses are the plans of the design studio, unchanged', async () => {
-  const { generateFloorPlans } = await import('../src/engine/floorPlanEngine.js');
-  const { cleanPlan } = await import('../src/server/platform/validate.js');
-  const plain = (v) => JSON.parse(JSON.stringify(v));
-  for (const [w, l, floors, bhk, facing, parking] of [[30, 50, 'G+1', 3, 'east', 'single_car'], [30, 60, 'G', 2, 'north', 'bike']]) {
-    const made = planHouse(ask('individual', w, l, floors, { bhk, parking, pooja: true, drawing: false }, { facing }));
-    const studio = generateFloorPlans({ unit: 'ft', plotWidth: w, plotLength: l, facing, buildingType: 'individual', floors, bhk, parking, hasPooja: true, hasDrawing: false });
-    assert.ok(made.ok);
-    assert.deepEqual(plain(made.options.map((o) => o.candidate.floors)), plain(studio.candidates.map((c) => c.floors)));
-    for (const o of made.options) assert.ok(o.facts.builtUp > 0 && o.facts.cost > 0 && o.facts.hallArea > 0 && o.facts.bedroomArea > 0);
-    assert.equal(cleanPlan(plain({ input: made.options[0].input, result: made.result })).summary.bhk, bhk);
-  }
-});
-
-test('an individual house keeps to the choices and plots of the studio', () => {
-  const wrong = (w, l, floors, bhk) => cleanBrief(ask('individual', w, l, floors, { bhk })).errors.map((e) => e.field);
-  assert.deepEqual(wrong(20, 30, 'G', 2), ['plotWidth', 'plotLength']);
-  assert.deepEqual(wrong(30, 50, 'G', 5), ['bhk']);
-  assert.deepEqual(wrong(30, 50, 'G+2', 9), []);
-  const no = planHouse(ask('individual', 30, 40, 'G', { bhk: 3, parking: 'single_car', drawing: true }));
-  assert.equal(no.ok, false);
-  assert.ok(no.reasons.length > 0);
-  for (const s of no.suggestions) assert.ok(planHouse(s.brief).ok, s.text);
 });

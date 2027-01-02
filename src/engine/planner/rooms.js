@@ -1,4 +1,4 @@
-/** How big the planner makes each room (feet and square feet), and which ones a customer may size. */
+/** How big the planner makes each room (feet and square feet). */
 
 /** `side` is the shortest side allowed; least, good and most are areas. */
 export const SIZES = Object.freeze({
@@ -15,26 +15,6 @@ export const SIZES = Object.freeze({
   store: { side: 3.5, least: 15, good: 28, most: 50 },
   utility: { side: 3.75, least: 18, good: 32, most: 52 },
   study: { side: 7, least: 58, good: 85, most: 125 },
-});
-
-/** The rooms a customer can ask a size for. `floorTo` rooms of the brief use that size. */
-export const SIZED = Object.freeze({
-  master: { name: 'Master bedroom', types: ['master_bedroom'] },
-  bedroom: { name: 'Other bedrooms', types: ['other_bedroom'] },
-  living: { name: 'Hall', types: ['living'] },
-  kitchen: { name: 'Kitchen', types: ['kitchen'] },
-  dining: { name: 'Dining area', types: ['dining'] },
-  bathroom: { name: 'Bathrooms', types: ['attached_bath', 'common_bath'] },
-  pooja: { name: 'Pooja room', types: ['pooja'] },
-  study: { name: 'Study room', types: ['study'] },
-  balcony: { name: 'Balcony', types: ['open_terrace'] },
-  parking: { name: 'Car parking', types: ['car'] },
-});
-
-/** The smallest and largest size that can be asked for, as [short side, long side]. */
-export const SIZE_LIMITS = Object.freeze({
-  master: [9, 22], bedroom: [9, 20], living: [9, 30], kitchen: [6.1, 18], dining: [6.75, 18],
-  bathroom: [4, 12], pooja: [3.5, 10], study: [7, 16], balcony: [3, 20], parking: [8, 20],
 });
 
 /** What the drawing board calls each planner room. */

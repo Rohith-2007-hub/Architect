@@ -5,35 +5,45 @@
  * the drawing board, with walls, doors, windows and stairs, and only those without a fault are offered.
  */
 
-import { estimateCost, findLocation, measurePlan } from '../costEstimator.js';
+import { estimateCost, measurePlan } from '../costEstimator.js';
 import { getVastuZoneForPoint } from '../directionMapper.js';
 import { VASTU } from '../custom/checks.js';
 import { toWorld } from '../custom/frame.js';
 import { buildCustomPlan } from '../custom/plan.js';
 import { FLOOR_KEYS, FLOOR_NAMES, isBath, isBedroom } from '../custom/roomKinds.js';
 import { boxOf, r3, rectPoints } from '../custom/shapes.js';
-import { THICK } from '../custom/walls.js';
+import { THICK, THIN } from '../custom/walls.js';
 import { arrangements, leastArea } from './arrange.js';
 import { cleanBrief } from './brief.js';
-import { CATEGORIES } from './categories/index.js';
-import { SIZED, boardType } from './rooms.js';
+import { easier, programs } from './program.js';
+import { boardType } from './rooms.js';
 import { buildable, sites } from './site.js';
-import { planStudioHouse } from './studio.js';
 import { splits } from './split.js';
 
-const KEEP = 36; // layouts kept for one home in one rectangle
+const KEEP = 3; // layouts kept of those with the same rooms in the same corners
+const MOST_KEPT = 90; // layouts kept for one home in one rectangle and one place of the stairs
 const MOST_DRAWN = 36; // houses drawn and checked for one request
-const ENOUGH = 9; // sound houses to choose from
+const ENOUGH = 8; // sound houses without a Vastu point to choose from
 /** What may not be wrong with an offered plan. */
 const FAULTS = new Set(['empty', 'over', 'plot', 'setback', 'small', 'main', 'reach', 'hidden', 'air', 'bed', 'land', 'stairs', 'step', 'drive', 'floating', 'lost', 'bare', 'poojafront']);
 const ENTRY = new Set(['living', 'lounge', 'dining', 'drawing', 'passage']);
-const VASTU_WEIGHT = { strict: 30, prefer: 9, none: 0 };
+const AGAINST_VASTU = 34; // what a room in a wrong direction costs
+const EMPTY = 0.3; // what each square foot of an empty corner inside the outline costs
 
 // --- Layouts of one home ---
 
-/** The best layouts for a rectangle, a few for each place the stairs can have. */
+/**
+ * Where the rooms that Vastu speaks of stand, in thirds of the home. The best few of each are kept, so that
+ * a layout that suits one direction of the road is not lost to those that only have better sizes.
+ */
+function cornersOf({ cells, depth }, w) {
+  const third = (v, all) => Math.min(2, Math.floor((v / all) * 3));
+  return cells.filter((c) => VASTU[c.room.type]).map((c) => `${c.room.type}${third(c.rects[0].u + c.rects[0].w / 2, w)}${third(c.rects[0].v + c.rects[0].h / 2, depth)}`).sort().join();
+}
+
+/** The best layouts for a rectangle, for each place the stairs can have. */
 function layoutsFor(cache, w, h, rooms, stairs, notch) {
-  const key = JSON.stringify([w, h, stairs, notch, rooms.map((r) => [r.type, r.key, r.ask, r.want])]);
+  const key = JSON.stringify([w, h, stairs, notch, rooms.map((r) => [r.type, r.key])]);
   if (!cache.has(key)) {
     const byStair = new Map();
     for (const a of arrangements(w, h, rooms, { stairs, notch })) {
@@ -41,12 +51,20 @@ function layoutsFor(cache, w, h, rooms, stairs, notch) {
       if (!byStair.has(at)) byStair.set(at, []);
       byStair.get(at).push(a);
     }
-    for (const [k, list] of byStair) byStair.set(k, list.sort((a, b) => a.strain - b.strain).slice(0, stairs ? 14 : KEEP));
+    for (const [k, list] of byStair) {
+      const seen = new Map();
+      byStair.set(k, list.sort((a, b) => a.strain - b.strain).filter((a) => {
+        const corners = cornersOf(a, w);
+        seen.set(corners, (seen.get(corners) || 0) + 1);
+        return seen.get(corners) <= KEEP;
+      }).slice(0, MOST_KEPT));
+    }
     cache.set(key, byStair);
   }
   return cache.get(key);
 }
 
+const MOST_TRIED = 15000; // ms to look for changes that help
 const needsAir = (type) => isBedroom(type) || isBath(type) || type === 'kitchen';
 
 /** One home on the plot: rooms in drawing-board coordinates, or null when a room would have no outer wall. */
@@ -75,15 +93,28 @@ function place(layout, region, site, mirror, rooms) {
   return { cells: layout.cells.map((c) => ({ room: own(c.room), rects: c.rects.map(put) })), stair: layout.stair ? put(layout.stair) : null };
 }
 
-function vastuStrain(cells, brief, site) {
-  const weight = VASTU_WEIGHT[brief.vastu];
-  if (!weight) return 0;
-  const box = toWorld({ x: site.x0, y: site.y0, w: site.w, h: site.h }, brief);
-  return cells.reduce((s, c) => {
-    if (!VASTU[c.room.type]) return s;
-    const r = toWorld(c.rects[0], brief);
-    return s + (VASTU[c.room.type].bad.includes(getVastuZoneForPoint(r.x + r.w / 2, r.y + r.h / 2, box)) ? weight * (isBath(c.room.type) ? 0.6 : 1) : 0);
-  }, 0);
+/** How far a room stands from its direction: wrong costs most, the best one nothing. */
+const BEST = { kitchen: ['SE', 'NW'], pooja: ['NE'], master_bedroom: ['SW'] };
+function zoneStrain(type, rect, box) {
+  const zone = getVastuZoneForPoint(rect.x + rect.w / 2, rect.y + rect.h / 2, box);
+  return VASTU[type].bad.includes(zone) ? AGAINST_VASTU : BEST[type] && !BEST[type].includes(zone) ? 3 : 0;
+}
+const allRects = (cells) => cells.flatMap((c) => c.rects);
+const around = (rects) => boxOf(rects.flatMap((r) => [[r.x, r.y], [r.x + r.w, r.y + r.h]]));
+
+/** Measured like the finished plan is: within the outline of all rooms and balconies, here `outline`. */
+function vastuStrain(cells, brief, outline) {
+  const box = toWorld(outline, brief);
+  return cells.reduce((s, c) => s + (VASTU[c.room.type] ? zoneStrain(c.room.type, toWorld(c.rects[0], brief), box) : 0), 0);
+}
+const stairsStrain = (stairs, brief) => (stairs ? zoneStrain('stairs', toWorld(stairs, brief), toWorld({ x: 0, y: 0, w: brief.plotWidth, h: brief.plotLength }, brief)) : 0);
+
+/** Square feet inside the outline of a floor that no room, wall or stair uses. */
+function emptyIn({ homes, shared, stair }) {
+  const rects = [...homes.flatMap((h) => allRects(h.cells)), ...allRects(shared), ...(stair ? [stair] : [])];
+  const box = around(rects);
+  // Each room with half of the walls around it.
+  return Math.max(0, box.w * box.h - rects.reduce((s, r) => s + (r.w + THIN) * (r.h + THIN), 0));
 }
 
 // --- Whole houses ---
@@ -106,6 +137,8 @@ function houses(program, site, brief, cache) {
     const spare = site.w - w;
     const shift = site.carSide === 'left' ? spare : site.carSide === 'right' ? 0 : spare / 2;
     const here = { ...site, x0: r3(site.x0 + shift), x1: r3(site.x0 + shift + w), w: r3(w) };
+    // The balcony counts as a part of the house for its directions.
+    const deck = program.floors.some((f) => f.balcony) ? [{ x: here.x0, y: here.y1, w: here.w, h: Math.min(4 + THICK, brief.plotLength - here.y1) }] : [];
     for (const mirror of site.notch ? [site.carSide === 'right'] : inside ? [false, true] : [null]) {
       // For each floor: the best placed homes, by where the stairs are.
       const floors = program.floors.map((floor, f) => {
@@ -118,23 +151,25 @@ function houses(program, site, brief, cache) {
             for (const [at, list] of layoutsFor(cache, region.w, region.h, home.rooms, inside, here.notch)) {
               const placed = list.flatMap((layout) => (mirror === null ? [false, true] : [mirror]).map((m) => {
                 const p = place(layout, region, here, m, home.rooms);
-                return p && (!f || cut.shared.length || landsInHall(p.cells, here)) && { ...p, kind: `${layout.kind}${m ? ' ⇄' : ''}`, strain: layout.strain + vastuStrain(p.cells, brief, here) };
+                if (!p || (f && !cut.shared.length && !landsInHall(p.cells, here))) return null;
+                const vastu = vastuStrain(p.cells, brief, around([...allRects(p.cells), ...deck, ...(floor.homes.length > 1 ? [{ x: here.x0, y: r3(here.y1 - deep), w: here.w, h: deep }] : [])]));
+                return { ...p, kind: `${layout.kind}${m ? ' ⇄' : ''}`, strain: layout.strain + vastu, vastu };
               })).filter(Boolean).sort((a, b) => a.strain - b.strain);
-              if (placed.length) best.set(at, placed.slice(0, 4));
+              if (placed.length) best.set(at, placed.slice(0, 5));
             }
             return best;
           });
           const shared = cut.shared.map((r) => ({ room: { type: 'passage', key: 'lobby', name: 'Lobby' }, rects: [{ x: r3(here.x0 + r.u), y: r3(here.y1 - r.v - r.h), w: r.w, h: r.h }] }));
           for (const at of homes[0].keys()) {
             if (!homes.every((h) => h.has(at))) continue;
-            const list = [0, 1, 2, 3].filter((k) => homes.some((h) => h.get(at)[k])).map((k) => {
+            const list = [0, 1, 2, 3, 4].filter((k) => homes.some((h) => h.get(at)[k])).map((k) => {
               const chosen = homes.map((h) => h.get(at)[Math.min(k, h.get(at).length - 1)]);
               return {
-                shared, stair: chosen[0].stair, kind: chosen.map((c) => c.kind).join(' + '), strain: chosen.reduce((s, c) => s + c.strain, 0),
+                shared, stair: chosen[0].stair, kind: chosen.map((c) => c.kind).join(' + '), strain: chosen.reduce((s, c) => s + c.strain, 0), vastu: chosen.reduce((s, c) => s + c.vastu, 0),
                 homes: chosen.map((c, i) => ({ unit: floor.homes[i].unit, cells: c.cells })),
               };
             });
-            found.set(at, [...(found.get(at) || []), ...list].sort((a, b) => a.strain - b.strain).slice(0, 4));
+            found.set(at, [...(found.get(at) || []), ...list].sort((a, b) => a.strain - b.strain).slice(0, 5));
           }
         }
         return found;
@@ -146,10 +181,11 @@ function houses(program, site, brief, cache) {
         floors.forEach((f, i) => f.get(at).slice(1).forEach((_, k) => picks.push(floors.map((_, j) => (j === i ? k + 1 : 0)))));
         for (const p of picks) {
           const chosen = floors.map((f, i) => f.get(at)[p[i]]);
-          const used = boxOf(chosen.flatMap((c) => c.homes.flatMap((h) => h.cells.flatMap((x) => x.rects.flatMap((r) => [[r.x, r.y], [r.x + r.w, r.y + r.h]])))));
+          const cells = chosen.flatMap((c) => c.homes.flatMap((h) => h.cells));
+          const used = around(allRects(cells));
           out.push({
             site: here, floors: chosen, program,
-            strain: chosen.reduce((s, c) => s + c.strain, 0) / chosen.length + (site.use === 'car in front' ? 3 : 0) + Math.max(0, used.w / 40 - 1) * 6,
+            strain: chosen.reduce((s, c) => s + c.strain - c.vastu + emptyIn(c) * EMPTY, 0) / chosen.length + vastuStrain(cells, brief, around([...allRects(cells), ...deck])) + stairsStrain(chosen[0].stair || here.yard.find((i) => i.type === 'stairs'), brief) + (site.use === 'car in front' ? 3 : 0) + Math.max(0, used.w / 40 - 1) * 6,
             look: `${site.use}|${at ? 'i' : 'o'}|${chosen.map((c) => c.kind).join('|')}`,
           });
         }
@@ -181,11 +217,10 @@ function joined(a, b) {
  * stairs, and over the car where the house steps back for it. Null when there is no space before the house.
  */
 function frontBalcony(site, stairs, brief) {
-  const ask = brief.sizes.balcony;
   const from = r3(site.y1 + THICK);
-  const deep = r3(Math.min(ask ? Math.min(ask.w, ask.h) : 4, brief.plotLength - from - THICK));
+  const deep = r3(Math.min(4, brief.plotLength - from - THICK));
   const { x0, x1 } = site; // its railing stands in line with the side walls
-  if (deep < (ask ? Math.min(ask.w, ask.h) : 3) - 0.01) return null;
+  if (deep < 2.99) return null;
   const strip = (p, q) => ({ x: r3(p), y: from, w: r3(q - p), h: deep });
   if (site.notch) {
     const isRight = site.carSide === 'right';
@@ -214,7 +249,7 @@ function toDesign(house, brief) {
         give(type, f, pts, { ...(c.room.type === 'passage' ? {} : { name: c.room.name }), ...(home.unit ? { unit: home.unit } : {}) });
       }
     }
-    if (f && program.balcony) {
+    if (program.floors[f].balcony) {
       const decks = frontBalcony(site, program.stairs === 'outside' ? stairs : null, brief);
       if (!decks) return null;
       // It belongs to the home on that floor, or to all of them.
@@ -230,8 +265,8 @@ function toDesign(house, brief) {
   return { v: 1, ...(program.stairs ? { stairs: program.stairs } : {}), setbacks: { ...brief.setbacks }, rooms, openings: {} };
 }
 
-/** The opening between the kitchen and the room before it, as wide as the kind of kitchen wants. */
-function openKitchens(design, kind, candidate) {
+/** The door between the kitchen and the room before it is wide. */
+function widenKitchens(design, candidate) {
   for (const fp of candidate.floors) {
     for (const d of fp.connectivity.doors) {
       if (!d.key?.includes('|') || d.isOpenSeam) continue;
@@ -247,8 +282,7 @@ function openKitchens(design, kind, candidate) {
       const view = viewPoint(mid, candidate.input);
       const box = boxOf(kitchen.pts);
       if (!b) continue;
-      const wide = kind === 'open' ? Math.min(7, wall.length - 1) : 3;
-      design.openings[`${fp.floorIndex}:${d.key}`] = { room: kitchen.id, fx: r3((view.x - box.x) / box.w), fy: r3((view.y - box.y) / box.h), own: true, w: r3(wide), ...(kind === 'open' ? { open: true } : {}) };
+      design.openings[`${fp.floorIndex}:${d.key}`] = { room: kitchen.id, fx: r3((view.x - box.x) / box.w), fy: r3((view.y - box.y) / box.h), own: true, w: 3 };
     }
   }
 }
@@ -266,15 +300,8 @@ const faultsOf = (problems) => problems.filter((p) => FAULTS.has(p.id.split(':')
 
 /** Draws the promising houses until enough are sound. */
 function solve(brief, { enough = ENOUGH, mostDrawn = MOST_DRAWN, cache = new Map() } = {}) {
-  const list = CATEGORIES[brief.category].programs(brief).flatMap((program, n) => {
-    for (const r of program.floors.flatMap((f) => f.homes.flatMap((h) => h.rooms))) {
-      const key = Object.keys(SIZED).find((k) => SIZED[k].types.includes(r.type));
-      if (key && brief.sizes[key]) r.ask = brief.sizes[key];
-      if (brief.focus === 'bedrooms' && isBedroom(r.type)) r.want = 1.2;
-      if (brief.focus === 'hall' && (r.type === 'living' || r.type === 'lounge')) r.want = 1.3;
-    }
-    return sites(brief, { stairsOutside: program.stairs === 'outside' }).flatMap((site) => houses(program, site, brief, cache)).map((h) => ({ ...h, strain: h.strain + n * 2 }));
-  }).sort((a, b) => a.strain - b.strain);
+  const list = programs(brief).flatMap((program, n) => sites(brief, { stairsOutside: program.stairs === 'outside' })
+    .flatMap((site) => houses(program, site, brief, cache)).map((h) => ({ ...h, strain: h.strain + n * 2 }))).sort((a, b) => a.strain - b.strain);
 
   // Not all from the same family: each look gives its best ones first.
   const seen = new Map();
@@ -288,8 +315,9 @@ function solve(brief, { enough = ENOUGH, mostDrawn = MOST_DRAWN, cache = new Map
   const sound = [];
   const faults = new Map();
   let drawn = 0;
+  let clean = 0; // without a Vastu point
   for (const house of list) {
-    if (drawn >= mostDrawn || sound.length >= enough) break;
+    if (drawn >= mostDrawn || clean >= enough) break;
     const design = toDesign(house, brief);
     if (!design) {
       faults.set('balcony', (faults.get('balcony') || 0) + 1);
@@ -303,9 +331,10 @@ function solve(brief, { enough = ENOUGH, mostDrawn = MOST_DRAWN, cache = new Map
       for (const p of wrong) faults.set(p.id.split(':')[0], (faults.get(p.id.split(':')[0]) || 0) + 1);
       continue;
     }
-    openKitchens(design, house.program.kitchen, plan.candidate);
+    widenKitchens(design, plan.candidate);
     const vastu = plan.problems.filter((p) => p.kind === 'vastu');
-    sound.push({ house, design, input, plan, vastu, strain: house.strain + vastu.length * VASTU_WEIGHT[brief.vastu] * 0.5 - (brief.light ? airiness(plan.candidate) * 12 : 0) + sideDoor(plan.candidate, input) });
+    if (!vastu.length) clean += 1;
+    sound.push({ house, design, input, plan, vastu, strain: house.strain - airiness(plan.candidate) * 6 + sideDoor(plan.candidate, input) });
   }
   return { sound, faults, tried: list.length, drawn };
 }
@@ -347,14 +376,13 @@ function factsOf(s, brief) {
     return Math.round(parts.reduce((t, p) => t + p.w * p.h, 0));
   };
   const named = (test) => s.design.rooms.filter(test);
-  const cost = estimateCost(measurePlan(candidate), { location: findLocation(`${brief.city} ${brief.state}`) });
+  const cost = estimateCost(measurePlan(candidate));
   const homes = s.house.program.floors.flatMap((f, floor) => f.homes.map((h) => ({
     name: h.name, floor, unit: h.unit,
     area: Math.round(named((r) => r.floor === floor && (r.unit || 0) === h.unit && !['stairs', 'car', 'bike', 'open_terrace'].includes(r.type)).reduce((t, r) => t + size(r), 0)),
   })));
   return {
     cost: cost.total, builtUp: cost.builtUpSqFt, openGround: Math.round(brief.plotWidth * brief.plotLength - (candidate.plotGeom.outerAreaSqFt || 0)),
-    overBudget: brief.budget ? Math.max(0, Math.round(cost.total - brief.budget)) : null,
     vastu: problems.filter((p) => p.kind === 'vastu').map((p) => p.text),
     bedroomArea: Math.round(named((r) => isBedroom(r.type)).reduce((t, r) => t + size(r), 0)),
     hallArea: Math.round(named((r) => r.type === 'living').reduce((t, r) => t + size(r), 0)),
@@ -378,29 +406,15 @@ function praise(options) {
   }
 }
 
+/** Only plans with the fewest Vastu points are shown: none at all wherever that is possible. */
 function pickDifferent(sound, most) {
-  const list = [...sound].sort((a, b) => a.strain - b.strain);
+  const fewest = Math.min(...sound.map((s) => s.vastu.length));
+  const list = sound.filter((s) => s.vastu.length === fewest).sort((a, b) => a.strain - b.strain);
   const out = list.slice(0, 1);
   const looks = [(s) => s.house.look.replaceAll(' ⇄', ''), (s) => s.house.look, (s) => JSON.stringify(s.design.rooms.map((r) => [r.type, r.pts.map((p) => p.map((v) => Math.round(v / 1.5)))]))];
   for (const look of looks) {
     for (const s of list) if (out.length < most && !out.includes(s) && !out.some((o) => look(o) === look(s))) out.push(s);
   }
-  return out;
-}
-
-/** The brief with one wish made smaller, most painless first. */
-function easierBriefs(brief) {
-  const out = [];
-  for (const key of Object.keys(brief.sizes)) {
-    const { [key]: _, ...sizes } = brief.sizes;
-    out.push({ text: `Let the planner choose the size of: ${SIZED[key].name.toLowerCase()}`, brief: { ...brief, sizes } });
-  }
-  if (brief.garden) out.push({ text: 'Keep less ground for the garden', brief: { ...brief, garden: false } });
-  if (brief.car && brief.bike) out.push({ text: 'Park bikes outside the plan and keep the car', brief: { ...brief, bike: false } });
-  out.push(...CATEGORIES[brief.category].easier(brief));
-  if (brief.car) out.push({ text: 'Leave out the car parking', brief: { ...brief, car: false } });
-  const next = CATEGORIES[brief.category].floors[CATEGORIES[brief.category].floors.indexOf(brief.floors) + 1];
-  if (next && brief.category !== 'rental') out.push({ text: `Build one more floor (${next})`, brief: { ...brief, floors: next, [brief.category]: { ...brief[brief.category], split: null } } });
   return out;
 }
 
@@ -419,8 +433,7 @@ const WHY = {
 function reasonsFor(brief, { faults, tried }, suggestions) {
   const room = buildable(brief);
   const out = [];
-  const programs = CATEGORIES[brief.category].programs(brief);
-  const list = programs.length ? programs.map((p) => p.floors.map((f) => f.homes.reduce((s, h) => s + leastArea(h.rooms), 0) + (p.stairs === 'inside' ? 90 : 0))) : [];
+  const list = programs(brief).map((p) => p.floors.map((f) => f.homes.reduce((s, h) => s + leastArea(h.rooms), 0) + (p.stairs === 'inside' ? 90 : 0)));
   const [best] = list.sort((a, b) => Math.max(...a) - Math.max(...b));
   best?.forEach((need, f) => {
     if (need > room * 0.97) out.push(`${FLOOR_NAMES[f]}: these rooms need about ${need} sq ft even at their smallest. Your plot has ${room} sq ft inside its open edges.`);
@@ -440,16 +453,17 @@ function suggest(brief, most = 4) {
     return !errors.length && solve(again, { enough: 1, mostDrawn: 12, cache }).sound.length > 0;
   };
   const out = [];
-  for (const e of easierBriefs(brief)) {
-    if (out.length >= most) break;
+  const end = Date.now() + MOST_TRIED;
+  for (const e of easier(brief)) {
+    if (out.length >= most || Date.now() > end) break;
     const same = JSON.stringify(e.brief);
     if (!out.some((o) => JSON.stringify(o.brief) === same) && works(e.brief)) out.push(e);
   }
   if (out.length) return out;
   const texts = [];
   let now = brief;
-  for (let i = 0; i < 8; i++) {
-    const [next] = easierBriefs(now).filter((e) => !/^(Put the stairs|Build one more)/.test(e.text));
+  for (let i = 0; i < 12 && Date.now() < end; i++) {
+    const [next] = easier(now);
     if (!next) break;
     now = next.brief;
     texts.push(next.text);
@@ -460,17 +474,8 @@ function suggest(brief, most = 4) {
 
 /** What the plan cannot show but the architect should know. */
 export function notesFor(brief) {
-  const notes = [];
-  const r = brief.rental;
-  if (r?.meters) notes.push('A separate electricity meter for each home.');
-  if (r?.water) notes.push('A separate water connection for each home.');
-  if (r && r.tenants !== 'any') notes.push(`Planned for ${{ families: 'families', professionals: 'working professionals', students: 'students' }[r.tenants]}.`);
-  if ((brief.duplex || r)?.kitchen === 'modular') notes.push('Modular kitchen units.');
-  const tight = ['left', 'right', 'rear'].filter((k) => brief.setbacks && brief.setbacks[k] < 2).map((k) => (k === 'rear' ? 'back' : k));
-  if (tight.length) notes.push(`There is less than 2 ft open at the ${tight.join(' and ')}. Ask whether windows are allowed on that side.`);
-  if (brief.expansion) notes.push('Foundations and columns strong enough for another floor later.');
-  if (brief.roadWidth) notes.push(`Road width: ${brief.roadWidth} ft. Your local office may limit the height of the house by it.`);
-  return notes;
+  const tight = ['left', 'right', 'rear'].filter((k) => brief.setbacks[k] < 2).map((k) => (k === 'rear' ? 'back' : k));
+  return tight.length ? [`There is less than 2 ft open at the ${tight.join(' and ')}. Ask whether windows are allowed on that side.`] : [];
 }
 
 /** @returns {{ ok, brief, errors, options, reasons, suggestions, notes }} */
@@ -478,11 +483,6 @@ export function planHouse(raw, { most = 3 } = {}) {
   const { brief, errors } = cleanBrief(raw);
   const empty = { ok: false, brief, errors, options: [], reasons: [], suggestions: [], notes: [] };
   if (errors.length) return empty;
-  if (CATEGORIES[brief.category].isStudio) {
-    const made = planStudioHouse(brief, most);
-    praise(made.options);
-    return { ...empty, ...made, notes: made.ok ? notesFor(brief) : [] };
-  }
   const found = solve(brief);
   if (!found.sound.length) {
     const suggestions = suggest(brief);

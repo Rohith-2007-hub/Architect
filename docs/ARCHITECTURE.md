@@ -41,9 +41,11 @@ Files are in two private stores, `avatars` and `project-files`, under a folder n
 ## Plan My House
 
 The guided page (`/plan-house`, scripts in `src/web/planHouse`) sends its answers to `planHouse()` in `src/engine/planner`.
-`brief.js` checks the answers, `categories/` decides which rooms go on which floor, and `arrange.js` tries many layouts. The best are drawn by the engine of Design It Yourself, and only those without a fault are offered.
-Individual houses are not placed by it: `studio.js` hands them to the strategies of the design studio (`/studio`), with the same choices, and they are saved and opened there.
-To add a kind of house, add a module to `categories/` and its questions to `planHouse/steps.js`. The answers are saved with the plan as `input.brief`.
+It has four screens: the house and plot, the floors, the rooms of each floor as one list of checkboxes, and the plans.
+`brief.js` checks the answers, `program.js` holds the rooms that can be ticked and turns them into homes and floors, and `arrange.js` tries many layouts. The best are drawn by the engine of Design It Yourself, and only those without a fault are offered.
+Layouts against Vastu or with empty corners cost the most in the choice, and only plans with the fewest Vastu points are shown.
+All three kinds of house are placed by it. The design studio (`/studio`) keeps its own strategies.
+To add a room or a kind of house, add it to the lists at the top of `program.js`. The answers are saved with the plan as `input.brief`.
 
 ## Ready plans, shared links and the PDF
 

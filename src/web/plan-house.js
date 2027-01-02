@@ -1,64 +1,50 @@
-/** "Plan My House": seven steps from the kind of house to plans that can be compared and edited. */
+/** "Plan My House": four screens from the kind of house to plans that can be compared and edited. */
 
-import { toCents } from '../engine/floorPlanEngine.js';
-import { lakhs } from '../engine/costEstimator.js';
 import { cleanBrief } from '../engine/planner/brief.js';
+import { withBedrooms } from '../engine/planner/program.js';
 import { api, goToLogin, showError, toast } from './kit.js';
 import { makeHousePlans } from './planHouse/make.js';
 import { noPlanHtml, plansHtml, sheet, waitHtml } from './planHouse/results.js';
 import { plotSketch } from './planHouse/sketch.js';
-import { floorCount, fromBrief, get, keep, load, put, setbacksOf, settle, toBrief } from './planHouse/state.js';
-import { stepsFor, summary } from './planHouse/steps.js';
+import { fromBrief, keep, load, setCategory, settle } from './planHouse/state.js';
+import { STEPS } from './planHouse/steps.js';
 
 const $ = (id) => document.getElementById(id);
 const [form, side, out, body, steps] = ['phForm', 'phSide', 'phOut', 'phBody', 'phSteps'].map($);
 let { state, step } = load();
-// The questions depend on the kind of house.
-const list = () => stepsFor(state);
-const last = () => list().length - 1;
+const LAST = STEPS.length - 1;
 let made = null; // the plans on show
 let floor = 0;
 let running = null;
 const saved = new Map(); // option number -> project, so that a second press does not save it twice
 
-const errorsOf = (i) => cleanBrief(toBrief(state)).errors.filter((e) => e.step === list()[i].id);
+const errorsOf = (i) => cleanBrief(state).errors.filter((e) => e.step === STEPS[i].id);
 /** The first step before `i` that still has something to put right. */
-const firstWrong = (i) => list().slice(0, i).findIndex((_, k) => errorsOf(k).length);
+const firstWrong = (i) => STEPS.slice(0, i).findIndex((_, k) => errorsOf(k).length);
 
 // --- Drawing the page ---
 
 function drawSteps(now) {
-  steps.innerHTML = [...list().map((s) => s.short), 'Plans'].map((name, i) => `<li class="${i < now ? 'is-done' : ''}">${i < now && i <= last()
+  steps.innerHTML = [...STEPS.map((s) => s.short), 'Plans'].map((name, i) => `<li class="${i < now ? 'is-done' : ''}">${i < now
     ? `<button type="button" data-go="${i}"><i>${i + 1}</i>${name}</button>` : `<span${i === now ? ' aria-current="step"' : ''}><i>${i + 1}</i>${name}</span>`}</li>`).join('');
   steps.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 
-function drawSide() {
-  const rows = step > 0 && state.category ? summary(state).filter(([i]) => i < step && i !== 1).flatMap(([, , r]) => r) : [];
-  side.innerHTML = `${plotSketch(state)}${rows.length ? `<dl>${rows.slice(0, 7).map(([k, v]) => `<div><dt></dt><dd></dd></div>`).join('')}</dl>` : ''}`;
-  side.querySelectorAll('dl > div').forEach((d, i) => {
-    [d.firstChild.textContent, d.lastChild.textContent] = rows[i];
-  });
-  const area = form.querySelector('[data-area]');
-  const sq = Number(state.plotWidth) * Number(state.plotLength);
-  if (area) area.textContent = sq > 0 ? `${Math.round(sq).toLocaleString('en-IN')} sq ft, ${toCents(sq).toFixed(2)} cents, ${(sq / 9).toFixed(0)} sq yards` : '';
-  const money = form.querySelector('[data-budget]');
-  if (money) money.textContent = Number(state.budget) >= 100000 ? `Your budget: ${lakhs(Number(state.budget))}` : '';
-}
+const drawSide = () => { side.innerHTML = plotSketch(state); };
 
 function draw({ focus = null } = {}) {
   settle(state);
-  const s = list()[step];
+  const s = STEPS[step];
   body.hidden = false;
   out.hidden = true;
-  form.innerHTML = `<h2 tabindex="-1">${s.title}</h2>${s.html(state)}<div class="ph-nav">${step ? '<button class="btn btn-quiet" type="button" data-prev>Back</button>' : '<span></span>'}<button class="btn btn-main btn-big" type="submit">${step === last() ? 'Make my plans' : 'Next'}</button></div>`;
+  form.innerHTML = `<h2 tabindex="-1">${s.title}</h2>${s.html(state)}<div class="ph-nav">${step ? '<button class="btn btn-quiet" type="button" data-prev>Back</button>' : '<span></span>'}<button class="btn btn-main btn-big" type="submit">${step === LAST ? 'Make my plans' : 'Next'}</button></div>`;
   drawSteps(step);
   drawSide();
   if (focus) form.querySelector(focus)?.focus();
 }
 
 function goTo(i, { isSilent = false } = {}) {
-  step = Math.max(0, Math.min(last(), i));
+  step = Math.max(0, Math.min(LAST, i));
   keep(state, step);
   draw();
   if (isSilent) return;
@@ -80,49 +66,48 @@ function showErrors(errors) {
     at.closest('details')?.setAttribute('open', '');
     form.querySelector(`[data-field="${field}"]`)?.setAttribute('aria-invalid', 'true');
   }
-  const first = form.querySelector('[aria-invalid="true"]') || form.querySelector('[data-err]:not([hidden])')?.closest('fieldset, .field, .ph-floor, form')?.querySelector('input, select, button');
+  const first = form.querySelector('[aria-invalid="true"]') || form.querySelector('[data-err]:not([hidden])')?.closest('fieldset, .field, .ph-group, form')?.querySelector('input, select, button');
   first?.focus();
 }
 
 // --- Answers ---
 
-/** Answers that change which questions are shown. */
-const REDRAWS = /^(category|floors|duplex\.bedrooms)$/;
-
 form.addEventListener('input', (e) => {
   const f = e.target;
-  if (f.dataset.split) {
-    const own = state[f.dataset.split];
-    const n = floorCount(state);
-    // An even share to start from, the lower floors first.
-    own.split = f.checked ? Array.from({ length: n }, (_, i) => Math.floor(own.bedrooms / n) + (i < own.bedrooms % n ? 1 : 0)) : null;
-    keep(state, step);
-    return draw({ focus: `[data-split="${f.dataset.split}"]` });
-  }
-  const { k } = f.dataset;
-  if (!k) return undefined;
-  if (k.startsWith('setbacks.')) state.setbacks ||= { ...setbacksOf(state) };
-  const isNumber = f.type === 'number' || 'number' in f.dataset;
-  put(state, k, f.type === 'checkbox' ? f.checked : isNumber && f.value !== '' ? Number(f.value) : f.value);
-  if (/\.bedrooms$/.test(k)) state[k.split('.')[0]].split = null;
+  const d = f.dataset;
+  const at = (path) => path.split('.');
+  let again = null; // what to draw the screen again for, and where to go on
+  if ('category' in d) {
+    setCategory(state, f.value);
+    again = '[data-category]:checked';
+  } else if (d.beds) {
+    const [floorAt, i] = at(d.beds);
+    const home = state.levels[floorAt].homes[i];
+    home.rooms = withBedrooms(home.rooms, Number(f.value));
+  } else if (d.room) {
+    const [floorAt, i, key] = at(d.room);
+    const home = state.levels[floorAt].homes[i];
+    home.rooms = f.checked ? [...home.rooms, key] : home.rooms.filter((k) => k !== key);
+  } else if (d.balcony) state.levels[d.balcony].balcony = f.checked;
+  else if (d.k) {
+    state[d.k] = f.type === 'checkbox' ? f.checked : f.type === 'number' && f.value !== '' ? Number(f.value) : f.value;
+    if (d.k === 'floors') again = '[data-k="floors"]:checked';
+  } else return undefined;
   f.removeAttribute('aria-invalid');
-  const err = form.querySelector(`[data-err="${f.dataset.field || k.split('.').at(-1)}"]`);
+  const err = f.closest('.field, .ph-rooms, .ph-group')?.querySelector('[data-err]');
   if (err) err.hidden = true;
+  if (again) settle(state);
   keep(state, step);
-  if (REDRAWS.test(k)) return draw({ focus: `[data-k="${k}"][value="${CSS.escape(String(get(state, k)))}"]` });
-  if (/^plot(Width|Length)$/.test(k) && !state.setbacks && state.category !== 'individual') {
-    for (const [name, v] of Object.entries(setbacksOf(state))) form.querySelector(`[data-k="setbacks.${name}"]`).value = v;
-  }
-  return drawSide();
+  return again ? draw({ focus: again }) : drawSide();
 });
 
 form.addEventListener('submit', (e) => {
   e.preventDefault();
   const errors = errorsOf(step);
   if (errors.length) return showErrors(errors);
-  if (step < last()) return goTo(step + 1);
-  const wrong = firstWrong(last());
-  if (wrong < 0) return make(toBrief(state));
+  if (step < LAST) return goTo(step + 1);
+  const wrong = firstWrong(LAST);
+  if (wrong < 0) return make(state);
   goTo(wrong);
   return showErrors(errorsOf(wrong));
 });
@@ -136,24 +121,23 @@ $('planHouse').addEventListener('click', (e) => {
     return goTo(Number(d.go));
   }
   if ('prev' in d) return goTo(step - 1);
-  if ('back' in d) return goTo(last());
+  if ('back' in d) return goTo(LAST);
   if ('stop' in d) return running?.abort();
   if (d.add) {
-    state.rental.floors[d.add].homes.push({ use: 'rent', bhk: 1 });
+    state.levels[d.add].homes.push({ rooms: withBedrooms(['hall', 'kitchen'], 1) });
     keep(state, step);
-    return draw({ focus: `[data-k="rental.floors.${d.add}.homes.${state.rental.floors[d.add].homes.length - 1}.use"]` });
+    return draw({ focus: `[data-beds="${d.add}.${state.levels[d.add].homes.length - 1}"]:checked` });
   }
   if (d.drop) {
     const [f, i] = d.drop.split('.');
-    state.rental.floors[f].homes.splice(i, 1);
+    state.levels[f].homes.splice(i, 1);
     keep(state, step);
     return draw({ focus: `[data-add="${f}"]` });
   }
   if (d.tip) {
     state = fromBrief(state, made.suggestions[d.tip].brief);
-    settle(state);
     keep(state, step);
-    return make(toBrief(state));
+    return make(state);
   }
   if (d.floor) {
     floor = Number(d.floor);
@@ -173,7 +157,7 @@ function show(html) {
   body.hidden = true;
   out.hidden = false;
   out.innerHTML = html;
-  drawSteps(list().length);
+  drawSteps(STEPS.length);
   out.querySelector('h2').focus({ preventScroll: true });
   $('planHouse').scrollIntoView({ block: 'start' });
 }
@@ -189,11 +173,11 @@ async function make(brief) {
     made = result;
     floor = 0;
     if (result.errors.length) {
-      goTo(Math.max(0, list().findIndex((s) => s.id === result.errors[0].step)));
+      goTo(Math.max(0, STEPS.findIndex((s) => s.id === result.errors[0].step)));
       showErrors(result.errors);
     } else show(result.ok ? plansHtml(result, floor) : noPlanHtml(result));
   } catch (err) {
-    if (running === mine && out.querySelector('[data-stop]')) goTo(last());
+    if (running === mine && out.querySelector('[data-stop]')) goTo(LAST);
     if (err.name !== 'AbortError') toast('The plans could not be worked out. Change an answer and try again.', { bad: true });
   }
 }
@@ -230,13 +214,12 @@ const save = (i, button) => whileBusy(button, async () => {
   if (!saved.has(i)) saved.set(i, { id: (await api('/api/projects', { method: 'POST', body: { name: nameOf(made.brief, o) } })).project.id });
   const project = saved.get(i);
   if (!project.version) {
-    // The studio keeps all its options; the drawing board has the one that was chosen.
-    const plan = { input: o.input, result: made.result || { ok: true, feasible: true, candidates: [o.candidate] } };
-    project.version = (await api(`/api/projects/${project.id}/plans`, { method: 'POST', body: { plan, option: made.result ? i : 0, floor: 0 } })).version;
+    const plan = { input: o.input, result: { ok: true, feasible: true, candidates: [o.candidate] } };
+    project.version = (await api(`/api/projects/${project.id}/plans`, { method: 'POST', body: { plan, option: 0, floor: 0 } })).version;
     // A missing picture on the card is not worth stopping for.
     await import('../ui/projectSession.js').then((m) => m.savePicture(project.id, project.version, o.candidate)).catch(() => {});
   }
-  location.href = `${made.result ? '/studio' : '/design'}?project=${project.id}`;
+  location.href = `/design?project=${project.id}`;
 });
 
 let viewer = null;
