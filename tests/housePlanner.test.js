@@ -215,6 +215,23 @@ for (const facing of FACINGS) {
   });
 }
 
+/** Passages longer than the small ones at the bathrooms. The lobby that several homes share is none. */
+const corridors = (o) => o.candidate.floors.flatMap((f) => f.rooms.filter((r) => r.type === 'passage' && r.name !== 'Lobby' && Math.max(r.w, r.h) > 11));
+for (const facing of FACINGS) {
+  test(`the hall lies between the rooms, without a corridor, on a ${facing} road`, () => {
+    for (const [category, w, l, floors] of [['individual', 30, 50, 'G'], ['individual', 30, 50, 'G+1'], ['individual', 40, 60, 'G+1'], ['duplex', 30, 60, 'G+1'], ['duplex', 40, 60, 'G+1'], ['rental', 30, 50, 'G+1']]) {
+      const label = `${category} ${w}×${l} ${floors} ${facing}`;
+      const plan = planHouse(ask(category, w, l, floors, null, { car: true, facing }));
+      assert.ok(plan.ok, label);
+      for (const o of plan.options) {
+        checkOption(o, plan.brief, label);
+        assert.deepEqual(corridors(o), [], `${label}: a corridor`);
+        assert.deepEqual(o.facts.vastu, [], label);
+      }
+    }
+  });
+}
+
 test('the strategies are left out where they do not know the house', () => {
   for (const raw of [ask('duplex', 30, 50, 'G+1'), ask('rental', 30, 50, 'G+1'), ask('individual', 40, 60, 'G', null, { level: [ticked('hall', 'kitchen', 'bed1', 'bath1')] })]) {
     const { brief } = cleanBrief(raw);

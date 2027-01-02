@@ -14,16 +14,17 @@ import { buildCustomPlan } from '../custom/plan.js';
 import { FLOOR_KEYS, FLOOR_NAMES, isBath, isBedroom } from '../custom/roomKinds.js';
 import { boxOf, r3, rectPoints } from '../custom/shapes.js';
 import { THICK, THIN } from '../custom/walls.js';
-import { arrangements, leastArea } from './arrange.js';
+import { CORRIDOR, STAIR, arrangements, isStrip, leastArea } from './arrange.js';
 import { cleanBrief } from './brief.js';
+import { hallBetween } from './corners.js';
 import { easier, programs } from './program.js';
 import { boardType } from './rooms.js';
 import { buildable, sites } from './site.js';
 import { splits } from './split.js';
-import { strategyHouses } from './strategies.js';
+import { joinParts, strategyHouses } from './strategies.js';
 
 const KEEP = 3; // layouts kept of those with the same rooms in the same corners
-const MOST_KEPT = 90; // layouts kept for one home in one rectangle and one place of the stairs
+const MOST_KEPT = 160; // layouts kept for one home in one rectangle and one place of the stairs
 const MOST_DRAWN = 36; // houses drawn and checked for one request
 const MOST_STRATEGIES = 16; // of those, houses that come from the strategies of the studio
 const ENOUGH = 8; // sound houses without a Vastu point to choose from
@@ -37,19 +38,25 @@ const EMPTY = 0.3; // what each square foot of an empty corner inside the outlin
 
 /**
  * Where the rooms that Vastu speaks of stand, in thirds of the home. The best few of each are kept, so that
- * a layout that suits one direction of the road is not lost to those that only have better sizes.
+ * a layout that suits one direction of the road is not lost to those that only have better sizes. The front
+ * corners that the hall reaches count too: outside stairs stand at one of them and lead into it upstairs.
  */
 function cornersOf({ cells, depth }, w) {
   const third = (v, all) => Math.min(2, Math.floor((v / all) * 3));
-  return cells.filter((c) => VASTU[c.room.type]).map((c) => `${c.room.type}${third(c.rects[0].u + c.rects[0].w / 2, w)}${third(c.rects[0].v + c.rects[0].h / 2, depth)}`).sort().join();
+  const reaches = (from) => cells.some((c) => ENTRY.has(c.room.type) && c.rects.some((r) => r.v < 0.02 && Math.min(r.u + r.w, from + STAIR.deep) - Math.max(r.u, from) >= 3.9));
+  const rooms = cells.filter((c) => VASTU[c.room.type]).map((c) => `${c.room.type}${third(c.rects[0].u + c.rects[0].w / 2, w)}${third(c.rects[0].v + c.rects[0].h / 2, depth)}`).sort().join();
+  return `${rooms}|${reaches(0)}|${reaches(w - STAIR.deep)}`;
 }
 
 /** The best layouts for a rectangle, for each place the stairs can have. */
-function layoutsFor(cache, w, h, rooms, stairs, notch) {
-  const key = JSON.stringify([w, h, stairs, notch, rooms.map((r) => [r.type, r.key])]);
+function layoutsFor({ cache, isOpen }, w, h, rooms, stairs, notch) {
+  const key = JSON.stringify([isOpen, w, h, stairs, notch, rooms.map((r) => [r.type, r.key])]);
   if (!cache.has(key)) {
     const byStair = new Map();
-    for (const a of arrangements(w, h, rooms, { stairs, notch })) {
+    for (const a of [...hallBetween(w, h, rooms, { stairs, notch }), ...arrangements(w, h, rooms, { stairs, notch })]) {
+      if (isOpen && a.cells.some((c) => isLong(c.room.type, c.rects[0]))) continue;
+      // Less of the plot left unused is better.
+      a.strain += Math.max(0, Math.min(h, 46) - a.depth) * 0.8;
       const at = a.stair ? [a.stair.u, a.stair.v, a.stair.w].map((v) => v.toFixed(2)).join() : '';
       if (!byStair.has(at)) byStair.set(at, []);
       byStair.get(at).push(a);
@@ -67,6 +74,7 @@ function layoutsFor(cache, w, h, rooms, stairs, notch) {
   return cache.get(key);
 }
 
+const isLong = (type, r) => type === 'passage' && Math.max(r.w, r.h) > CORRIDOR;
 const MOST_TRIED = 15000; // ms to look for changes that help
 const needsAir = (type) => isBedroom(type) || isBath(type) || type === 'kitchen';
 
@@ -185,6 +193,7 @@ function houses(program, site, brief, cache) {
         for (const p of picks) {
           const chosen = floors.map((f, i) => f.get(at)[p[i]]);
           const cells = chosen.flatMap((c) => c.homes.flatMap((h) => h.cells));
+          if (!cache.isOpen && !cells.some((c) => isLong(c.room.type, c.rects[0]))) continue; // drawn before
           const used = around(allRects(cells));
           out.push({
             site: here, floors: chosen, program,
@@ -247,7 +256,7 @@ function toDesign(house, brief) {
     for (const home of floor.homes) {
       for (const c of home.cells) {
         const type = boardType(c.room.type);
-        const pts = c.rects.length > 1 ? joined(c.rects[0], c.rects[1]) : rectOutline(c.rects[0]);
+        const pts = joinParts(c.rects);
         if (!pts) return null;
         give(type, f, pts, { ...(c.room.type === 'passage' ? {} : { name: c.room.name }), ...(home.unit ? { unit: home.unit } : {}) });
       }
@@ -266,6 +275,22 @@ function toDesign(house, brief) {
   }
   for (const i of site.yard) if (i.type !== 'stairs') give(i.type, 0, rectOutline(i));
   return { v: 1, ...(program.stairs ? { stairs: program.stairs } : {}), setbacks: { ...brief.setbacks }, rooms, openings: {} };
+}
+
+/** Looks for a place of the pooja's door that no bathroom door faces. Null, and nothing changed, when there is none. */
+function turnPooja(design, plan, draft) {
+  const pooja = design.rooms.find((r) => r.type === 'pooja');
+  const door = pooja && plan.candidate.floors[pooja.floor].connectivity.doors.find((d) => d.key?.split('|').includes(pooja.id));
+  if (!door) return null;
+  const key = `${pooja.floor}:${door.key}`;
+  for (const [fx, fy] of [[0, 0.3], [1, 0.3], [0, 0.7], [1, 0.7], [0.3, 1], [0.7, 1]]) {
+    design.openings[key] = { room: pooja.id, fx, fy, own: true, w: 2.5 };
+    const next = draft();
+    const isMoved = next.plan.candidate.floors[pooja.floor].connectivity.doors.some((d) => d.key === door.key);
+    if (next.plan.canBuild && !next.wrong.length && isMoved) return next;
+  }
+  delete design.openings[key];
+  return null;
 }
 
 /** The door between the kitchen and the room before it is wide. */
@@ -309,17 +334,23 @@ function solve(brief, { enough = ENOUGH, mostDrawn = MOST_DRAWN, cache = new Map
   /** Draws a house with the engine of the drawing board and keeps it when nothing is wrong with it. */
   const check = (house, design) => {
     const input = engineInput(brief, house.program);
-    const plan = buildCustomPlan(design, input, { furnish: false });
-    const wrong = [...faultsOf(plan.problems), ...poorEntries(plan.candidate), ...hiddenBaths(plan.candidate)];
+    const draft = () => {
+      const plan = buildCustomPlan(design, input, { furnish: false });
+      return { plan, wrong: [...faultsOf(plan.problems), ...poorEntries(plan.candidate), ...hiddenBaths(plan.candidate)] };
+    };
+    let { plan, wrong } = draft();
+    if (plan.canBuild && wrong.length && wrong.every((p) => p.id.startsWith('poojafront'))) ({ plan, wrong } = turnPooja(design, plan, draft) || { plan, wrong });
     if (!plan.canBuild || wrong.length) {
       for (const p of wrong) faults.set(p.id.split(':')[0], (faults.get(p.id.split(':')[0]) || 0) + 1);
       return;
     }
     widenKitchens(design, plan.candidate);
     const vastu = plan.problems.filter((p) => p.kind === 'vastu');
-    if (!vastu.length) clean += 1;
+    const isCorridor = hasCorridor(plan.candidate);
+    const hasStrip = !house.strategy && house.floors.some((f) => f.homes.some((h) => h.cells.some((c) => c.rects.some((q) => isStrip(c.room.type, q)))));
+    if (!vastu.length && !isCorridor && !hasStrip) clean += 1;
     const isSideDoor = sideDoor(plan.candidate, input);
-    sound.push({ house, design, input, plan, vastu, isSideDoor: isSideDoor > 0, strain: house.strain - airiness(plan.candidate) * 6 + isSideDoor });
+    sound.push({ house, design, input, plan, vastu, isCorridor, isStrip: hasStrip, isSideDoor: isSideDoor > 0, strain: house.strain - airiness(plan.candidate) * 6 + isSideDoor });
   };
   const studio = strategyHouses(brief, programs(brief)).slice(0, MOST_STRATEGIES);
   for (const house of studio) {
@@ -329,30 +360,40 @@ function solve(brief, { enough = ENOUGH, mostDrawn = MOST_DRAWN, cache = new Map
   if (enough === 1 && sound.length) return { sound, faults, tried: studio.length };
   clean = 0;
 
-  const list = programs(brief).flatMap((program, n) => sites(brief, { stairsOutside: program.stairs === 'outside' })
-    .flatMap((site) => houses(program, site, brief, cache)).map((h) => ({ ...h, strain: h.strain + n * 2 }))).sort((a, b) => a.strain - b.strain);
-
-  // Not all from the same family: each look gives its best ones first.
-  const seen = new Map();
-  for (const h of list) {
-    const k = seen.get(h.look) || 0;
-    seen.set(h.look, k + 1);
-    h.turn = h.strain + k * 7;
+  // First only homes without a corridor; with one only where that gives no house that follows Vastu.
+  let tried = studio.length;
+  for (const isOpen of [true, false]) {
+    tried += draw(isOpen);
+    if (sound.some((s) => !s.isCorridor && !s.vastu.length) || (enough === 1 && sound.length)) break;
   }
-  list.sort((a, b) => a.turn - b.turn);
+  return { sound, faults, tried };
 
-  let drawn = 0;
-  for (const house of list) {
-    if (drawn >= mostDrawn || clean >= enough) break;
-    const design = toDesign(house, brief);
-    if (!design) {
-      faults.set('balcony', (faults.get('balcony') || 0) + 1);
-      continue;
+  function draw(isOpen) {
+    const list = programs(brief).flatMap((program, n) => sites(brief, { stairsOutside: program.stairs === 'outside' })
+      .flatMap((site) => houses(program, site, brief, { cache, isOpen })).map((h) => ({ ...h, strain: h.strain + n * 2 }))).sort((a, b) => a.strain - b.strain);
+
+    // Not all from the same family: each look gives its best ones first.
+    const seen = new Map();
+    for (const h of list) {
+      const k = seen.get(h.look) || 0;
+      seen.set(h.look, k + 1);
+      h.turn = h.strain + k * 7;
     }
-    drawn += 1;
-    check(house, design);
+    list.sort((a, b) => a.turn - b.turn);
+
+    let drawn = 0;
+    for (const house of list) {
+      if (drawn >= mostDrawn || clean >= enough) break;
+      const design = toDesign(house, brief);
+      if (!design) {
+        faults.set('balcony', (faults.get('balcony') || 0) + 1);
+        continue;
+      }
+      drawn += 1;
+      check(house, design);
+    }
+    return list.length;
   }
-  return { sound, faults, tried: list.length + studio.length };
 }
 
 /** Doors from outside that open into a bedroom, a bathroom or the like. */
@@ -371,6 +412,9 @@ function hiddenBaths(candidate) {
     return from.length && from.every((r) => r && isBedroom(r.type));
   })).map(() => ({ id: 'bathway' }));
 }
+
+/** A long passage inside a home. The lobby that several homes share is none. */
+const hasCorridor = (candidate) => candidate.floors.some((fp) => fp.rooms.some((r) => r.name !== 'Lobby' && isLong(r.type, r)));
 
 /** A main door on a narrow side passage is a poor way in. */
 function sideDoor(candidate, input) {
@@ -431,13 +475,19 @@ function praise(options) {
 }
 
 /**
- * Only plans with the fewest Vastu points are shown: none at all wherever that is possible. Of those, the
- * plans of the studio's strategies go first, unless their main door is in a narrow side gap.
+ * Only plans with the fewest Vastu points are shown: none at all wherever that is possible. Plans with
+ * a corridor are shown only when there are no others, and then next to plans without one that have a point more. The plans of the studio's strategies go first, unless
+ * their main door is in a narrow side gap.
  */
 function pickDifferent(sound, most) {
   const fewest = Math.min(...sound.map((s) => s.vastu.length));
-  const list = sound.filter((s) => s.vastu.length === fewest)
-    .sort((a, b) => a.isSideDoor - b.isSideDoor || Boolean(b.house.strategy) - Boolean(a.house.strategy) || a.strain - b.strain);
+  const best = sound.filter((s) => s.vastu.length === fewest);
+  const wide = best.filter((s) => !s.isCorridor && !s.isStrip);
+  const open = wide.length ? wide : best.filter((s) => !s.isCorridor);
+  const inOrder = (a, b) => a.isSideDoor - b.isSideDoor || Boolean(b.house.strategy) - Boolean(a.house.strategy) || a.strain - b.strain;
+  // Only a corridor makes the house follow Vastu fully: one such plan, then those without a corridor and one more point.
+  const instead = open.length ? [] : sound.filter((s) => !s.isCorridor && s.vastu.length === fewest + 1).sort(inOrder);
+  const list = open.length ? open.sort(inOrder) : instead.length ? [best.sort(inOrder)[0], ...instead] : best.sort(inOrder);
   const out = list.slice(0, 1);
   const looks = [(s) => s.house.look.replaceAll(' ⇄', ''), (s) => s.house.look, (s) => JSON.stringify(s.design.rooms.map((r) => [r.type, r.pts.map((p) => p.map((v) => Math.round(v / 1.5)))]))];
   for (const look of looks) {

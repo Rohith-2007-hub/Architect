@@ -99,7 +99,7 @@ function giveLooseParts(rooms) {
 }
 
 /** One outline around the parts of a room, which may stand the width of a wall apart. */
-function joinParts(parts) {
+export function joinParts(parts) {
   if (parts.length === 1) return rectPoints(parts[0].x, parts[0].y, parts[0].w, parts[0].h);
   const bridges = [];
   for (const a of parts) {

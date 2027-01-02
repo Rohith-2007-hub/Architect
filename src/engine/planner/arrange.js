@@ -10,15 +10,18 @@ import { THICK, THIN } from '../custom/walls.js';
 import { SIZES } from './rooms.js';
 
 const PASSAGE = 3.5;
-const STAIR = { long: 10.5, deep: 7 };
+export const STAIR = { long: 10.5, deep: 7 };
 const BY_BATH = 45; // what a pooja against the wall of a bathroom costs
+/** A passage longer than this is a corridor. It is only built where no other layout fits. */
+export const CORRIDOR = 11;
+const LOST = 28; // what it costs, a little less than a room against Vastu
 const WAY = 2.9; // this much shared wall is enough for a door
 const COMMON = new Set(['living', 'lounge', 'dining', 'passage']);
-const isBed = (r) => r.type === 'master_bedroom' || r.type === 'other_bedroom';
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+export const isBed = (r) => r.type === 'master_bedroom' || r.type === 'other_bedroom';
+export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 /** How deep a room may be when it is `w` wide, or null when that width cannot work. */
-function depths(room, w) {
+export function depths(room, w) {
   const s = SIZES[room.type];
   if (w < s.side - 0.01) return null;
   const min = Math.max(s.side, s.least / w);
@@ -49,7 +52,7 @@ function groupsOf(rooms, isPaired) {
 }
 
 /** The rows of a column with their possible depths, for a column `w` wide. Null when a room is too wide for it. */
-function measure(rows, w) {
+export function measure(rows, w) {
   const out = [];
   for (const row of rows) {
     if (row.stairs) {
@@ -67,7 +70,7 @@ function measure(rows, w) {
     }
     // A bathroom on the outer wall, with a small room or a dressing corner of the bedroom beside it.
     const side = partner ? SIZES[partner.type].side : 3;
-    const wide = isBath ? clamp(w * 0.58, 5.5, 7.5) : r3(w * 0.5);
+    const wide = partner?.type === 'attached_bath' ? r3(w - THIN - 4.7) : partner?.type === 'common_bath' ? r3((w - THIN) / 2) : isBath ? clamp(w * 0.58, 5.5, 7.5) : r3(w * 0.5);
     const rest = r3(w - wide - THIN);
     if (rest < side) {
       if (partner) return null;
@@ -80,14 +83,15 @@ function measure(rows, w) {
     const b = partner ? depths(partner, rest) : { min: 0, good: 0, max: 99 };
     if (!a || !b) return null;
     const min = Math.max(a.min, b.min);
-    const max = Math.max(min, Math.min(a.max, b.max));
+    // A bathroom beside the kitchen may be as long as the bedroom it belongs to.
+    const max = Math.max(min, Math.min(a.max, partner?.type === 'attached_bath' ? SIZES.attached_bath.most / rest : b.max));
     out.push({ min, good: clamp(a.good, min, max), max, cells: [{ room, from: 0, w: wide }, { room: partner || null, from: r3(wide + THIN), w: rest, nook: !partner }] });
   }
   return out;
 }
 
 /** Depth of each row so that the column fits `deep`; rows share what is left over. */
-function solve(rows, deep) {
+export function solve(rows, deep) {
   const gap = (i) => (i && (rows[i].stairs || rows[i - 1].stairs) ? THICK : THIN);
   const gaps = rows.reduce((s, _, i) => s + (i ? gap(i) : 0), 0);
   const room = deep - gaps;
@@ -106,7 +110,7 @@ function solve(rows, deep) {
   });
 }
 
-const endOf = (solved) => solved.at(-1).v + solved.at(-1).d;
+export const endOf = (solved) => solved.at(-1).v + solved.at(-1).d;
 /**
  * Two columns that end at the same wall, so that no empty corner is left behind the shorter one. The
  * longer one gives way as far as its rooms allow. `more` is how much further back the first one starts.
@@ -125,7 +129,7 @@ function level([a, rowsA], [b, rowsB], more = 0) {
 }
 
 /** Turn a solved column into placed rooms. `outer` is the side of its outer wall. */
-function put(solved, u0, w, v0, outer, groups) {
+export function put(solved, u0, w, v0, outer, groups) {
   const cells = [];
   let stair = null;
   const at = (from, wide) => (outer === 'left' ? r3(u0 + from) : r3(u0 + w - from - wide));
@@ -181,7 +185,7 @@ function isReachable(cells) {
   });
 }
 
-function permutations(list, most) {
+export function permutations(list, most) {
   const out = [];
   const go = (head, rest) => {
     if (out.length >= most) return;
@@ -195,7 +199,7 @@ function permutations(list, most) {
 }
 
 /** Orders of the groups of one column, with own baths behind or in front of their bedroom. */
-function orders(groups, most = 5) {
+export function orders(groups, most = 5) {
   const out = [];
   for (const p of permutations(groups, most)) {
     for (const flip of groups.some((g) => g.bath) ? [0, 1] : [0]) {
@@ -223,7 +227,7 @@ function strain(cells) {
   let bad = 0;
   for (const c of cells) {
     if (c.room.type === 'passage') {
-      bad += c.rects[0].h * 0.35;
+      bad += c.rects[0].h * 0.35 + (Math.max(c.rects[0].w, c.rects[0].h) > CORRIDOR ? LOST : 0);
       continue;
     }
     const s = SIZES[c.room.type];
@@ -241,6 +245,16 @@ function strain(cells) {
   const pooja = find('pooja');
   if (pooja && cells.some((c) => /_bath$/.test(c.room.type) && meet(c, pooja) > 0.5)) bad += BY_BATH;
   return bad;
+}
+
+/** A strip of the hall between two rooms: open to the hall, but walked through like a passage. */
+export const isStrip = (type, r) => (type === 'living' || type === 'lounge') && r.w >= 9 && r.h < 4.9;
+
+/** A finished layout, or null when a room has no way in. */
+export function finish(kind, cells, stair) {
+  if (!isReachable(cells)) return null;
+  const depth = Math.max(...cells.flatMap((c) => c.rects.map((r) => r.v + r.h)), stair ? stair.v + stair.h : 0);
+  return { kind, cells, stair, depth: r3(depth), strain: strain(cells) + (cells.some((c) => c.rects.some((r) => isStrip(c.room.type, r))) ? LOST : 0) };
 }
 
 /**
@@ -261,11 +275,6 @@ function* layouts(w, deep, rooms, { stairs, notch }) {
   const canPair = ['kitchen', 'dining'].every((t) => rooms.some((r) => r.type === t));
   const isLounge = hall.type === 'lounge';
   const passage = { type: 'passage', key: 'passage', name: 'Passage' };
-  const finish = (kind, cells, stair) => {
-    if (!isReachable(cells)) return null;
-    const depth = Math.max(...cells.flatMap((c) => c.rects.map((r) => r.v + r.h)), stair ? stair.v + stair.h : 0);
-    return { kind, cells, stair, depth: r3(depth), strain: strain(cells) };
-  };
   const stairRow = stairs ? [{ stairs: true }] : [];
 
   for (const [isPaired, beside] of [[false, true], [false, false], ...(canPair ? [[true, true]] : [])]) {
