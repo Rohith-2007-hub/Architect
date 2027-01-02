@@ -105,6 +105,12 @@ function checkOption(o, brief, label) {
   const faults = o.problems.filter((p) => p.id.split(':')[0] !== 'vastu');
   assert.deepEqual(faults.map((p) => `${p.id} ${p.text}`), [], label);
   const house = design.rooms.filter((r) => !['car', 'bike', 'stairs', 'open_terrace'].includes(r.type));
+  // The stairs stand at a corner of the house.
+  const stairs = design.rooms.find((r) => r.type === 'stairs');
+  if (stairs) {
+    const [a, b] = [boxOf(stairs.pts), boxOf([...house.filter((r) => r.floor === 0), ...(design.stairs === 'inside' ? [stairs] : [])].flatMap((r) => r.pts))];
+    assert.ok(Math.min(Math.abs(a.x - b.x), Math.abs(b.x + b.w - a.x - a.w)) < 2.6, `${label}: the stairs are not at a corner`);
+  }
   // Exactly the rooms that were ticked, on the floor where they were ticked.
   const [program] = programs(brief);
   program.floors.forEach((f, i) => {

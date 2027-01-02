@@ -34,6 +34,7 @@ Separate staircases for each rental home (Stage 2). The studio at `/studio` stay
 -> `buildCustomPlan` (walls, doors, windows, checks) -> keep the sound ones, score them, pick three that differ.
 
 - Rooms stand in the corners with the hall between them, so each has an outer wall and opens from the hall. A long passage is used only when nothing else follows Vastu as well.
+- Stairs stand at a corner of the house, never before the middle of it.
 - Stairs take the same place on every floor.
 - Each room may carry `unit`, the home it belongs to. Doors and openings never join two homes. Each home gets its own
   entrance from outside or from a shared lobby.

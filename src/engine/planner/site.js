@@ -30,8 +30,8 @@ export function sites(brief, { stairsOutside = false } = {}) {
   /** Places for outside stairs and bikes in front of the house, keeping a way to the door. */
   const front = (site, taken) => {
     const spots = (w) => {
-      const edges = [site.x0, r3(site.x1 - w), ...taken.flatMap((t) => [r3(t.x - 3.1 - w), r3(t.x + t.w + 3.1)])];
-      return [...new Set(edges)].filter((x) => x >= EDGE && x + w <= W - EDGE && taken.every((t) => x + w + 0.5 <= t.x || t.x + t.w + 0.5 <= x));
+      // At a corner of the house, never before the middle of it.
+      return [...new Set([site.x0, r3(site.x1 - w)])].filter((x) => x >= EDGE && x + w <= W - EDGE && taken.every((t) => x + w + 0.5 <= t.x || t.x + t.w + 0.5 <= x));
     };
     const isOpen = (items) => {
       let from = site.x0;
@@ -41,7 +41,7 @@ export function sites(brief, { stairsOutside = false } = {}) {
       }
       return site.x1 - from >= PATH;
     };
-    for (const x of stairsOutside ? spots(STAIR.w).slice(0, 3) : [null]) {
+    for (const x of stairsOutside ? spots(STAIR.w) : [null]) {
       const items = [...taken, ...(x === null ? [] : [stairAt(x, site.y1)])];
       if (!bike || site.hasBike) {
         if (isOpen(items)) add({ ...site, yard: [...items, ...(site.hasBike ? [site.hasBike] : [])] });

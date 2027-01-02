@@ -24,6 +24,7 @@ const LEAST_USED = 0.8; // the share of a floor's outline that its rooms have to
 const BALCONY = 4;
 const GARDEN = 8;
 const BIKE = { w: 6, h: 7 };
+const AT_CORNER = 2.5; // how far stairs at a corner of the house may be from its side
 const PATH = 3.3; // the way to the door
 const LEAST_OPEN = 2; // the strategies may build closer to the edges than the page suggests, but not closer than this
 const NEVER = new Set(['guest', 'study', 'store']); // rooms that no strategy has
@@ -229,6 +230,7 @@ function toHouse(raw, brief, program) {
   const rooms = [];
   const give = (type, floor, pts, name) => rooms.push({ id: `r${rooms.length + 1}`, type, floor, pts, ...(name ? { name } : {}) });
   const stairs = program.stairs ? toView(raw.externalStair.rect, brief) : null;
+  if (stairs && Math.min(Math.abs(stairs.x - box.x), Math.abs(box.x + box.w - stairs.x - stairs.w)) > AT_CORNER) return null;
   for (const [f, list] of floors.entries()) {
     for (const r of list) {
       const pts = joinParts(r.rects);
