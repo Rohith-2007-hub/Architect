@@ -3,7 +3,7 @@
 /** `side` is the shortest side allowed; least, good and most are areas. */
 export const SIZES = Object.freeze({
   living: { side: 9, least: 100, good: 190, most: 430 },
-  lounge: { side: 7.5, least: 70, good: 130, most: 360 },
+  lounge: { side: 7.5, least: 70, good: 130, most: 480 },
   drawing: { side: 8.5, least: 85, good: 120, most: 200 },
   master_bedroom: { side: 9, least: 100, good: 150, most: 260 },
   other_bedroom: { side: 9, least: 88, good: 125, most: 230 },

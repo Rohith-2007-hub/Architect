@@ -227,7 +227,7 @@ export function placeDoors({ parts, walls, floorIndex, facing, stair, blocked, m
   const out = { mainEntrance: null, upperStairDoor: null, upperHouseEntryDoor: null, rearDoor: null };
   const liking = { living: 50, drawing: 48, passage: 34, dining: 20, family_lounge: 40 };
 
-  // Each home gets one door from the shared lobby, if there is one.
+  // Each home gets one door from the shared lobby, if there is one. Upstairs the others get theirs from the open landing.
   const homes = [...new Set(mains.map(homeOf))].filter(Boolean).sort((a, b) => a - b);
   const fromLobby = new Set();
   for (const home of homes) {
@@ -307,6 +307,25 @@ export function placeDoors({ parts, walls, floorIndex, facing, stair, blocked, m
     if (free.some((f) => touches(deck, f.at)) && (exact || hidden(`deck:${deck.room}`))) continue;
     const list = outer.filter((w) => w.terraceRoomId && byId.get(w.terraceRoomId).room === deck.room && w.length >= 2.6);
     if (!list.length) continue;
+    // A landing that several homes share: one front door for their lobby, and one for each home without a door from it.
+    if (floorIndex && homes.length > 1 && !homeOf(deck)) {
+      const before = doors.length;
+      for (const home of [0, ...homes]) {
+        const key = home ? `main${home}` : `deck:${deck.room}`;
+        if (fromLobby.has(home) || doors.some((d) => d.key === key)) continue;
+        const want = moved(key);
+        const score = (w) => (want ? -distance(w, want) : liking[byId.get(w.roomId).type] + Math.min(8, w.length));
+        const w = list.filter((x) => homeOf(byId.get(x.roomId)) === home && liking[byId.get(x.roomId).type]).sort((a, b) => score(b) - score(a))[0];
+        if (!w) continue;
+        const room = byId.get(w.roomId);
+        const door = outerDoor(w, room, want ? (w.orientation === 'h' ? want.x : want.y) : w.orientation === 'h' ? (w.x0 + w.x1) / 2 : (w.y0 + w.y1) / 2, WIDTH.mainDoorWidthFt, { id: `door_home${home}_${doors.length + 1}`, key, isHomeEntrance: true, isMainUpperEntry: true });
+        doors.push(door);
+        if (hidden(key)) continue;
+        join(room.room, deck.room);
+        out.upperHouseEntryDoor ||= door;
+      }
+      if (doors.length > before) continue;
+    }
     const key = `deck:${deck.room}`;
     const want = moved(key);
     const score = (w) => (want ? -distance(w, want) : ({ family_lounge: 50, living: 48, passage: 46, dining: 30, drawing: 28, master_bedroom: 24, other_bedroom: 20 })[byId.get(w.roomId).type] ?? -50) + (want ? 0 : Math.min(8, w.length));

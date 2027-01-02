@@ -49,10 +49,10 @@ export function withBedrooms(rooms, count) {
   const rest = rooms.filter((k) => !/^(bed|bath|common)/.test(k));
   return inOrder([...rest, ...BEDS.slice(0, count), ...(count > 1 ? ['bath1', 'common'] : count ? [rooms.includes('kitchen') ? 'common' : 'bath1'] : [])]);
 }
-/** What is ticked to begin with. */
+/** What is ticked to begin with. No balcony: upper floors are built out like the ground floor until one is ticked. */
 export function usualLevel(category, floor) {
-  if (category === 'rental') return { homes: [{ rooms: withBedrooms(['hall', 'kitchen'], 2) }], ...(floor ? { balcony: true } : {}) };
-  return floor ? { homes: [{ rooms: withBedrooms(['hall'], 2) }], balcony: true }
+  if (category === 'rental') return { homes: [{ rooms: withBedrooms(['hall', 'kitchen'], 2) }] };
+  return floor ? { homes: [{ rooms: withBedrooms(['hall'], 2) }] }
     : { homes: [{ rooms: withBedrooms(['hall', 'kitchen', 'dining', 'pooja'], category === 'duplex' ? 1 : 2) }] };
 }
 

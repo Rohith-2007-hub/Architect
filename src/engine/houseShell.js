@@ -100,8 +100,10 @@ function stairWallsOf(candidate, floorIndex) {
   const open = arrival ? sideOfEdge(arrival, r) : OPPOSITE[facing];
   const rooms = candidate.floors[floorIndex].rooms;
   let sides;
+  // Stairs that end at one end of a long side, at a landing beside them, keep the wall along their steps.
+  const isBeside = Boolean(stair.isDrawn && arrival && (arrival.orientation === 'h' ? r.w : r.h) - (arrival.end - arrival.start) > 3);
   if (stair.isHandPlaced) {
-    sides = ['north', 'south', 'west', 'east'].filter((s) => s !== open);
+    sides = ['north', 'south', 'west', 'east'].filter((s) => isBeside || s !== open);
   } else {
     sides = [stair.positionLabel === 'rear' ? OPPOSITE[facing] : facing, OPPOSITE[open]];
   }
@@ -114,6 +116,7 @@ function stairWallsOf(candidate, floorIndex) {
     if (stair.isHandPlaced) {
       // Where the customer's own rooms stand against the stairs there is a wall already.
       const near = grow(box, 1);
+      if (isBeside && side === open) cuts.push([arrival.start - 0.3, arrival.end + 0.3]);
       for (const q of rooms) if (overlapArea(near, q) > 0.4) cuts.push([q[k] - HOUSE_WALL, q[k] + q[size] + HOUSE_WALL]);
     }
     for (const [a, b] of without(box[k], box[k] + box[size], cuts, 1)) {

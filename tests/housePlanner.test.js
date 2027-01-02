@@ -70,7 +70,7 @@ const ask = (category, plotWidth, plotLength, floors, beds = null, more = {}) =>
   category, plotWidth, plotLength, floors, facing: 'east', car: false, ...more,
   levels: Array.from({ length: floorCount({ floors }) }, (_, f) => {
     const usual = usualLevel(category, f);
-    return { ...usual, homes: beds ? [beds[f]].flat().map((n) => ({ rooms: withBedrooms(usual.homes[0].rooms, n) })) : usual.homes, ...(more.level?.[f] || {}) };
+    return { ...usual, ...(more.balcony && f ? { balcony: true } : {}), homes: beds ? [beds[f]].flat().map((n) => ({ rooms: withBedrooms(usual.homes[0].rooms, n) })) : usual.homes, ...(more.level?.[f] || {}) };
   }),
 });
 const ticked = (...rooms) => ({ homes: [{ rooms }] });
@@ -99,6 +99,27 @@ test('a number of bedrooms ticks the bedrooms and their bathrooms, and leaves th
   for (const n of [0, 1, 2, 3, 4]) assert.equal(bedroomsOf(withBedrooms(['hall', 'kitchen'], n)), n);
 });
 
+test('Two homes upstairs have no passage: each has its own front door on an open landing at the stairs', async () => {
+  for (const facing of ['north', 'east', 'south', 'west']) {
+    for (const beds of [[1, 1], [2, 2]]) {
+      const levels = [0, 1].map((f) => ({ homes: beds.map((n) => ({ rooms: withBedrooms(usualLevel('rental', f).homes[0].rooms, n) })) }));
+      const plan = planHouse({ category: 'rental', plotWidth: beds[0] > 1 ? 50 : 40, plotLength: 60, facing, floors: 'G+1', car: true, levels });
+      assert.ok(plan.options.length, `${facing} ${beds}`);
+      for (const o of plan.options) {
+        const up = o.candidate.floors[1];
+        const label = `${facing} ${beds}`;
+        assert.deepEqual(up.rooms.filter((r) => r.type === 'passage').map((r) => r.name), [], label);
+        assert.ok(up.connectivity.upperStairDoor.isTerraceGate, `${label}: the stairs do not lead to the landing`);
+        const doors = up.connectivity.doors.filter((d) => d.isHomeEntrance);
+        assert.deepEqual(doors.map((d) => homeOf(up, d.roomA)).sort(), [...new Set(up.rooms.map((r) => r.unit).filter(Boolean))].sort(), label);
+        for (const d of doors) assert.equal(up.rooms.find((r) => r.id === d.roomB).name, 'Landing', label);
+        const [ground, top] = [0, 1].map((f) => boxOf(o.design.rooms.filter((r) => r.floor === f && !['car', 'bike', 'stairs', 'open_terrace'].includes(r.type)).flatMap((r) => r.pts)));
+        assert.ok(ground.w * ground.h - top.w * top.h < 130, `${label}: the top floor is not built out`);
+      }
+    }
+  }
+});
+
 /** What must hold for every plan that is offered. */
 function checkOption(o, brief, label) {
   const { candidate, design } = o;
@@ -116,7 +137,7 @@ function checkOption(o, brief, label) {
   program.floors.forEach((f, i) => {
     const wanted = f.homes.flatMap((h) => h.rooms.map((r) => r.name)).sort();
     assert.deepEqual(house.filter((r) => r.floor === i && r.type !== 'passage').map((r) => r.name).sort(), wanted, `${label}, floor ${i}`);
-    assert.equal(design.rooms.some((r) => r.floor === i && r.type === 'open_terrace'), f.balcony, `${label}: balcony on floor ${i}`);
+    assert.equal(design.rooms.some((r) => r.floor === i && r.type === 'open_terrace' && r.name !== 'Landing'), f.balcony, `${label}: balcony on floor ${i}`);
   });
   for (const type of ['car', 'bike']) assert.equal(design.rooms.some((r) => r.type === type), brief[type], `${label}: ${type}`);
 
@@ -174,8 +195,8 @@ function filled(o, floor) {
 
 const HOUSES = [
   ['individual', 30, 40, 'G'], ['individual', 30, 50, 'G+1', null, { car: true }], ['individual', 40, 60, 'G+2', null, { car: true }],
-  ['duplex', 30, 50, 'G+1', null, { car: true }], ['duplex', 40, 60, 'G+1', [2, 3], { car: true, bike: true }],
-  ['rental', 30, 50, 'G+1'], ['rental', 30, 50, 'G+2', [2, 2, 2], { bike: true }], ['rental', 40, 60, 'G+1', [[1, 1], 2], { car: true }], ['rental', 50, 80, 'G+1', [[1, 1, 1, 1], [1, 1, 1]], { car: true }],
+  ['duplex', 30, 50, 'G+1', null, { car: true, balcony: true }], ['duplex', 40, 60, 'G+1', [2, 3], { car: true, bike: true }],
+  ['rental', 30, 50, 'G+1', null, { balcony: true }], ['rental', 30, 50, 'G+2', [2, 2, 2], { bike: true }], ['rental', 40, 60, 'G+1', [[1, 1], 2], { car: true }], ['rental', 50, 80, 'G+1', [[1, 1, 1, 1], [1, 1, 1]], { car: true }],
 ];
 for (const facing of FACINGS) {
   test(`houses on a ${facing} road have the ticked rooms, follow Vastu and leave no space empty`, () => {
@@ -210,8 +231,8 @@ for (const facing of FACINGS) {
       const plan = planHouse(ask('individual', w, l, floors, null, { car: true, facing }));
       assert.ok(plan.ok, label);
       const own = plan.options.filter((o) => o.strategy);
-      // For these their layouts leave about a quarter of the first floor empty, so they are refused.
-      if (!/(30×50 G\+1 north|G\+1 west)$/.test(label)) assert.ok(own.length, `${label}: none of the plans is from a strategy`);
+      // On two floors theirs leave a part of the upper floor open, so fuller plans go before them.
+      if (floors === 'G') assert.ok(own.length, `${label}: none of the plans is from a strategy`);
       for (const o of own) {
         assert.match(o.strategy, new RegExp(`^${facing[0].toUpperCase()}_`));
         assert.deepEqual(o.facts.vastu, [], label);
@@ -229,9 +250,13 @@ for (const facing of FACINGS) {
       const label = `${category} ${w}×${l} ${floors} ${facing}`;
       const plan = planHouse(ask(category, w, l, floors, null, { car: true, facing }));
       assert.ok(plan.ok, label);
+      // The first plan is built out on every floor.
+      const [ground, ...upper] = plan.options[0].candidate.floors.map((_, f) => boxOf(plan.options[0].design.rooms.filter((r) => r.floor === f && !['car', 'bike', 'stairs'].includes(r.type)).flatMap((r) => r.pts)));
+      for (const b of upper) assert.ok(ground.w * ground.h - b.w * b.h < 130, `${label}: the upper floor leaves ${Math.round(ground.w * ground.h - b.w * b.h)} sq ft open`);
       for (const o of plan.options) {
         checkOption(o, plan.brief, label);
         assert.deepEqual(corridors(o), [], `${label}: a corridor`);
+        assert.ok(!o.design.rooms.some((r) => r.type === 'open_terrace' && r.name !== 'Landing'), `${label}: a balcony that nobody ticked`);
         // No upper floor stands on columns over empty ground.
         const [below, ...above] = o.candidate.floors.map((_, f) => boxOf(o.design.rooms.filter((r) => !['car', 'bike', 'open_terrace'].includes(r.type) && (r.floor === f || (r.type === 'stairs' && o.design.stairs === 'inside')) && (r.type !== 'stairs' || o.design.stairs === 'inside')).flatMap((r) => r.pts)));
         for (const b of above) assert.ok(b.w * b.h - overlapArea(b, below) < 35, `${label}: ${Math.round(b.w * b.h - overlapArea(b, below))} sq ft stand over empty ground`);
