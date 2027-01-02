@@ -68,6 +68,8 @@ export class WalkthroughController {
 
     this._onKeyDown = (e) => {
       if (!this.active) return;
+      // With Alt, Ctrl or the Windows key the system may take over, and the release is never told to the page.
+      if (e.altKey || e.ctrlKey || e.metaKey) return this.letGo();
       this._keys.add(e.code);
       if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         this._markNavigated();
@@ -76,6 +78,8 @@ export class WalkthroughController {
     this._onKeyUp = (e) => {
       this._keys.delete(e.code);
     };
+    // A notification or another window takes the keyboard: keys released meanwhile are never told to the page.
+    this._onAway = () => this.letGo();
     this._onPointerDown = (e) => {
       if (!this.active) return;
       if (e.pointerType !== 'touch' && e.button !== 0) return;
@@ -114,6 +118,21 @@ export class WalkthroughController {
         this._activeSurface = null;
       }
     };
+  }
+
+  /** Stand still, as if every key, the stick and the mouse were released. */
+  letGo() {
+    this._keys.clear();
+    this._moveVec.strafe = 0;
+    this._moveVec.fwd = 0;
+    this._velX = 0;
+    this._velZ = 0;
+    if (this._lookPointerId !== null && this._activeSurface?.hasPointerCapture?.(this._lookPointerId)) {
+      try { this._activeSurface.releasePointerCapture?.(this._lookPointerId); } catch { /* ignore */ }
+    }
+    this._dragging = false;
+    this._lookPointerId = null;
+    this._activeSurface = null;
   }
 
   _markNavigated() {
@@ -233,6 +252,8 @@ export class WalkthroughController {
       window.addEventListener('pointermove', this._onPointerMove);
       window.addEventListener('pointerup', this._onPointerUp);
       window.addEventListener('pointercancel', this._onPointerUp);
+      window.addEventListener('blur', this._onAway);
+      document.addEventListener('visibilitychange', this._onAway);
     }
     this._attachLookListeners();
     this._listenersAttached = true;
@@ -245,6 +266,8 @@ export class WalkthroughController {
       window.removeEventListener('pointermove', this._onPointerMove);
       window.removeEventListener('pointerup', this._onPointerUp);
       window.removeEventListener('pointercancel', this._onPointerUp);
+      window.removeEventListener('blur', this._onAway);
+      document.removeEventListener('visibilitychange', this._onAway);
     }
     this._detachLookListeners();
     this._listenersAttached = false;
@@ -262,14 +285,7 @@ export class WalkthroughController {
     const wasActive = this.active;
     this.active = true;
     this._hasNavigated = false;
-    this._dragging = false;
-    this._lookPointerId = null;
-    this._activeSurface = null;
-    this._keys.clear();
-    this._moveVec.strafe = 0;
-    this._moveVec.fwd = 0;
-    this._velX = 0;
-    this._velZ = 0;
+    this.letGo();
 
     // Capture exterior camera state only on initial transition into walkthrough
     if (!wasActive) {
@@ -324,17 +340,7 @@ export class WalkthroughController {
 
   exit() {
     this.active = false;
-    if (this._lookPointerId !== null && this._activeSurface?.hasPointerCapture?.(this._lookPointerId)) {
-      try { this._activeSurface.releasePointerCapture?.(this._lookPointerId); } catch { /* ignore */ }
-    }
-    this._dragging = false;
-    this._lookPointerId = null;
-    this._activeSurface = null;
-    this._keys.clear();
-    this._moveVec.strafe = 0;
-    this._moveVec.fwd = 0;
-    this._velX = 0;
-    this._velZ = 0;
+    this.letGo();
     // Close all doors smoothly back to clean architectural exterior state
     for (const d of this.house?.doorInteractables || []) {
       d.isOpen = false;
@@ -517,6 +523,8 @@ export class WalkthroughController {
     this.yaw += (this._targetYaw - this.yaw) * rotSmooth;
     this.pitch += (this._targetPitch - this.pitch) * rotSmooth;
 
+    // Some popups take the keyboard without telling the page first.
+    if (this._keys.size && typeof document !== 'undefined' && document.hasFocus?.() === false) this.letGo();
     let fwd = this._moveVec.fwd;
     let strafe = this._moveVec.strafe;
     if (this._keys.has('KeyW') || this._keys.has('ArrowUp')) fwd += 1;

@@ -12,6 +12,7 @@
 
 import * as THREE from '../vendor/three/three.module.js';
 import { formatDims, formatArea, formatLength } from '../engine/config/units.js';
+import { houseSize } from '../engine/schedules.js';
 import { adaptFloorPlanTo3D } from './floorPlanDataAdapter.js';
 import { validate3DSceneData } from './geometryValidator3d.js';
 import { generateBlenderModel } from './blenderApiClient.js';
@@ -589,8 +590,8 @@ export class Viewer3DModal {
       }
 
       const inp = this.sceneData.input;
-      const ob = this.sceneData.envelope?.outerBounds;
-      const bldgDims = ob ? ` · Bldg ${formatDims(ob.wFt, ob.dFt, unit)}` : '';
+      const house = houseSize(candidate);
+      const bldgDims = house ? ` · House ${formatDims(...house, unit)}` : '';
       this.el.querySelector('#v3dTitle').textContent = `${inp.facing.charAt(0).toUpperCase() + inp.facing.slice(1)}-facing ${inp.floors}${inp.bhk ? ` ${inp.bhk} BHK` : ''}`;
       this.el.querySelector('#v3dSubtitle').textContent =
         `Plot ${formatDims(inp.plotWidth, inp.plotLength, unit)}${bldgDims} · ${check.stats.rooms} rooms`;
@@ -1437,6 +1438,7 @@ export class Viewer3DModal {
     };
     pad.addEventListener('pointerup', endStick);
     pad.addEventListener('pointercancel', endStick);
+    pad.addEventListener('lostpointercapture', (e) => { if (e.pointerId === stickPtr) resetStick(); });
   }
 
   async _openRoom(roomId) {

@@ -13,6 +13,7 @@ import { CameraController, FOV, houseOutline, houseView } from '../src/viewer3d/
 import { CinematicPreview, TOUR } from '../src/viewer3d/cinematicPreview.js';
 import { buildingBoxFor } from '../src/viewer3d/gltfHouseLoader.js';
 import { LEVELS, PictureLoad, firstLevel } from '../src/viewer3d/pictureLoad.js';
+import { WalkthroughController } from '../src/viewer3d/walkthroughController.js';
 import { clearSpot, roomSizeText } from '../src/viewer3d/roomLabels.js';
 
 const base = { unit: 'ft', buildingType: 'individual', parking: 'single_car', hasPooja: true, hasDrawing: true };
@@ -271,4 +272,38 @@ test('The picture gets lighter on a slow device, finer again on a fast one, and 
   for (let t = 0; t < 40000; t += 16.7) guess.measure(16.7, true);
   assert.equal(guess.level, 0);
   assert.equal(new PictureLoad({ ...pc, dpr: 1 }, () => {}).ratio, 1);
+});
+
+test('A popup that takes the keyboard stops the walk, and the keys work again afterwards', () => {
+  const before = { window: globalThis.window, document: globalThis.document };
+  const page = new EventTarget();
+  Object.assign(page, { hasFocus: () => true, pointerLockElement: null });
+  globalThis.window = new EventTarget();
+  globalThis.document = page;
+  try {
+    const sd = adaptFloorPlanTo3D(generateFloorPlans({ unit: 'ft', buildingType: 'individual', plotWidth: 35, plotLength: 50, facing: 'east', floors: 'G', bhk: 2, parking: 'single_car' }).candidates[0]);
+    const camera = new THREE.PerspectiveCamera();
+    const walk = new WalkthroughController(camera, null, sd, { manifest: { colliders: [], doors: [], stairWalkZones: [] }, doorInteractables: [] });
+    walk.enter();
+    const press = (type, code, more = {}) => window.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { code, ...more }));
+    const moved = () => {
+      const from = camera.position.clone();
+      for (let i = 0; i < 20; i++) walk.update(0.03);
+      return Math.hypot(camera.position.x - from.x, camera.position.z - from.z);
+    };
+    // The key is never released as far as the page knows: the popup got that.
+    for (const away of [() => window.dispatchEvent(new Event('blur')), () => page.dispatchEvent(new Event('visibilitychange')), () => press('keydown', 'Tab', { altKey: true })]) {
+      press('keydown', 'KeyW');
+      assert.ok(moved() > 0.2, 'the key walks');
+      away();
+      assert.ok(moved() < 0.001, 'still walking by itself');
+    }
+    press('keydown', 'KeyS');
+    assert.ok(moved() > 0.2, 'the keys work again');
+    page.hasFocus = () => false; // a popup that did not say it took over
+    assert.ok(moved() < 0.001);
+    walk.exit();
+  } finally {
+    Object.assign(globalThis, before);
+  }
 });
