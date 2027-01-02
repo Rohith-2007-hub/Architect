@@ -9,20 +9,8 @@
  */
 
 import { FURNITURE_SPECS } from './config/furnitureConfig.js';
+import { isOpenPlan } from './openPlan.js';
 import { rectsOverlapArea, roundFt, EPS } from './config/units.js';
-
-const OPEN_PLAN_TYPES = new Set(['living', 'dining', 'passage', 'family_lounge']);
-
-function isOpenPlanSeam(typeA, typeB) {
-  if (!typeA || !typeB) return false;
-  if (typeA === 'dining' && (OPEN_PLAN_TYPES.has(typeB) || typeB === 'kitchen')) return true;
-  if (typeB === 'dining' && (OPEN_PLAN_TYPES.has(typeA) || typeA === 'kitchen')) return true;
-  if (typeA === 'kitchen' && OPEN_PLAN_TYPES.has(typeB)) return true;
-  if (typeB === 'kitchen' && OPEN_PLAN_TYPES.has(typeA)) return true;
-  if (typeA === 'passage' && OPEN_PLAN_TYPES.has(typeB)) return true;
-  if (typeB === 'passage' && OPEN_PLAN_TYPES.has(typeA)) return true;
-  return false;
-}
 
 function subtractIntervals(lo, hi, cuts) {
   const clean = cuts
@@ -105,7 +93,7 @@ export function getRoomWallMeta(room, doors, windows, allRooms = []) {
         else zRect = { x: room.x + room.w - clearDepth, y: d.y, w: clearDepth, h: d.yEnd - d.y };
 
         if (d.kind === 'open_arch') {
-          if (room.walled || otherRoom?.walled || !isOpenPlanSeam(room.type, otherRoom?.type)) {
+          if (room.walled || otherRoom?.walled || !isOpenPlan(room.type, otherRoom?.type)) {
             nonMergeArchZones.push(zRect);
           }
         } else {
@@ -134,7 +122,7 @@ export function getRoomWallMeta(room, doors, windows, allRooms = []) {
   for (const other of allRooms || []) {
     if (other.id === room.id) continue;
     const sameMerge = Boolean(room.mergeGroup && other.mergeGroup && room.mergeGroup === other.mergeGroup);
-    if (!sameMerge && (room.walled || other.walled || !isOpenPlanSeam(room.type, other.type))) continue;
+    if (!sameMerge && (room.walled || other.walled || !isOpenPlan(room.type, other.type))) continue;
     const ovY = [Math.max(room.y, other.y), Math.min(room.y + room.h, other.y + other.h)];
     const ovX = [Math.max(room.x, other.x), Math.min(room.x + room.w, other.x + other.w)];
     if (ovY[1] - ovY[0] > 0.35) {

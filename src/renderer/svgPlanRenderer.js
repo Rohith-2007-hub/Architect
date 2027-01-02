@@ -8,6 +8,7 @@
 
 import { formatLength, formatDims, formatArea, formatCents, roundFt } from '../engine/config/units.js';
 import { getVastuZoneForPoint } from '../engine/directionMapper.js';
+import { isOpenSeam, openJoints } from '../engine/openPlan.js';
 import { houseShell } from '../engine/houseShell.js';
 
 export const ROOM_FILLS = Object.freeze({
@@ -441,95 +442,24 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
     }
   }
 
-  // 5b. Unify seamless merged room seams (Living Hall, Dining, Lounge, Bed wings, L-wing) AND Open Terrace seams!
+  // 5b. No wall where rooms flow into each other, and no dots or bits of wall where their parts meet
   const roomsById = new Map(fp.rooms.map((r) => [r.id, r]));
-  const mergedWallIds = new Set();
-  const mergedSegs = [];
+  const openWallIds = new Set();
+  const clearWall = (v, fill, grow) => out.push(`<rect x="${px(v.x) - grow}" y="${py(v.y) - grow}" width="${Math.max(1, ps(v.w)) + 2 * grow}" height="${Math.max(1, ps(v.h)) + 2 * grow}" fill="${fill}"/>`);
   for (const w of fp.connectivity?.internalWalls || []) {
     const a = roomsById.get(w.roomA);
     const b = roomsById.get(w.roomB);
-    const sameMergeGroup = Boolean(a?.mergeGroup && b?.mergeGroup && a.mergeGroup === b.mergeGroup);
-    const bothTerrace = a?.type === 'open_terrace' && b?.type === 'open_terrace';
-    const bothPassage = a?.type === 'passage' && b?.type === 'passage';
-    const openLivingDining = candidate.strategyId === 'W_SPINE_VASTU' &&
-      ((a?.type === 'living' && b?.type === 'dining') || (a?.type === 'dining' && b?.type === 'living'));
-    if (!sameMergeGroup && !bothTerrace && !bothPassage && !openLivingDining) continue;
-
-    mergedWallIds.add(w.id);
+    if (!isOpenSeam(w, a, b)) continue;
+    openWallIds.add(w.id);
     const vw = wallSegToViewRect(w, vt);
-    const fill = openLivingDining ? ROOM_FILLS.living : (ROOM_FILLS[a.type] || '#fbfaf9');
-    const groupKey = sameMergeGroup
-      ? `mg:${a.mergeGroup}`
-      : openLivingDining
-        ? 'ld_open'
-        : bothTerrace
-          ? 'terrace'
-          : 'passage';
-    mergedSegs.push({ ...vw, fill, groupKey, bothTerrace });
-    if (bothTerrace) {
-      // Zero internal wall lines or dashed seams across Open Terrace bays — seamless open tiled deck!
-      out.push(`<rect x="${px(vw.x) - 0.8}" y="${py(vw.y) - 0.8}" width="${Math.max(1, ps(vw.w)) + 1.6}" height="${Math.max(1, ps(vw.h)) + 1.6}" fill="${ROOM_FILLS.open_terrace}"/>`);
-      out.push(`<rect x="${px(vw.x) - 0.8}" y="${py(vw.y) - 0.8}" width="${Math.max(1, ps(vw.w)) + 1.6}" height="${Math.max(1, ps(vw.h)) + 1.6}" fill="url(#hatchTerrace)" opacity="0.85"/>`);
+    if (a.type === 'open_terrace') {
+      clearWall(vw, ROOM_FILLS.open_terrace, 0.8);
+      clearWall(vw, 'url(#hatchTerrace)" opacity="0.85', 0.8);
     } else {
-      out.push(`<rect x="${px(vw.x) - 0.5}" y="${py(vw.y) - 0.5}" width="${Math.max(1, ps(vw.w)) + 1}" height="${Math.max(1, ps(vw.h)) + 1}" fill="${fill}"/>`);
+      clearWall(vw, ROOM_FILLS[[a, b].find((r) => r.type !== 'kitchen' && r.type !== 'dining')?.type || 'living'], 0.5);
     }
   }
-
-  // 5c. Eliminate tiny 4.5" T-junction corner squares inside seamlessly merged halls & L-wings!
-  const insidePlinthView = (rect) => {
-    const inMain = rect.x >= vInner.x - 0.05 && rect.y >= vInner.y - 0.05 &&
-      rect.x + rect.w <= vInner.x + vInner.w + 0.05 && rect.y + rect.h <= vInner.y + vInner.h + 0.05;
-    if (inMain) return true;
-    if (!vWingInner) return false;
-    return rect.x >= vWingInner.x - 0.05 && rect.y >= vWingInner.y - 0.05 &&
-      rect.x + rect.w <= vWingInner.x + vWingInner.w + 0.05 && rect.y + rect.h <= vWingInner.y + vWingInner.h + 0.05;
-  };
-  for (let i = 0; i < mergedSegs.length; i++) {
-    for (let j = i + 1; j < mergedSegs.length; j++) {
-      const s1 = mergedSegs[i];
-      const s2 = mergedSegs[j];
-      if (s1.groupKey !== s2.groupKey || s1.bothTerrace || s2.bothTerrace) continue;
-      const s1Horiz = s1.w >= s1.h;
-      const s2Horiz = s2.w >= s2.h;
-      if (s1Horiz === s2Horiz) continue;
-      const hSeg = s1Horiz ? s1 : s2;
-      const vSeg = s1Horiz ? s2 : s1;
-      if (hSeg.h > 0.6 || vSeg.w > 0.6) continue;
-      const gapX = Math.max(hSeg.x - (vSeg.x + vSeg.w), vSeg.x - (hSeg.x + hSeg.w), 0);
-      const gapY = Math.max(vSeg.y - (hSeg.y + hSeg.h), hSeg.y - (vSeg.y + vSeg.h), 0);
-      if (gapX <= 0.6 && gapY <= 0.6) {
-        const corner = { x: vSeg.x, y: hSeg.y, w: vSeg.w, h: hSeg.h };
-        if (insidePlinthView(corner)) {
-          out.push(`<rect x="${px(corner.x) - 0.6}" y="${py(corner.y) - 0.6}" width="${Math.max(1, ps(corner.w)) + 1.2}" height="${Math.max(1, ps(corner.h)) + 1.2}" fill="${hSeg.fill}"/>`);
-        }
-      }
-    }
-  }
-  // Also fill diagonal 4.5" corner notches between two rooms in the same mergeGroup (or open Living/Dining).
-  const vRooms = fp.rooms.map((r) => ({ room: r, vr: vt.toViewRect(r) }));
-  for (let i = 0; i < vRooms.length; i++) {
-    for (let j = i + 1; j < vRooms.length; j++) {
-      const a = vRooms[i];
-      const b = vRooms[j];
-      const sameMg = Boolean(a.room.mergeGroup && b.room.mergeGroup && a.room.mergeGroup === b.room.mergeGroup);
-      const openLD = candidate.strategyId === 'W_SPINE_VASTU' &&
-        ((a.room.type === 'living' && b.room.type === 'dining') || (a.room.type === 'dining' && b.room.type === 'living'));
-      if (!sameMg && !openLD) continue;
-      const gx0 = Math.min(a.vr.x + a.vr.w, b.vr.x + b.vr.w);
-      const gx1 = Math.max(a.vr.x, b.vr.x);
-      const gy0 = Math.min(a.vr.y + a.vr.h, b.vr.y + b.vr.h);
-      const gy1 = Math.max(a.vr.y, b.vr.y);
-      const dw = gx1 - gx0;
-      const dh = gy1 - gy0;
-      if (dw > 0.02 && dw <= 0.6 && dh > 0.02 && dh <= 0.6) {
-        const corner = { x: gx0, y: gy0, w: dw, h: dh };
-        if (insidePlinthView(corner)) {
-          const fill = openLD ? ROOM_FILLS.living : (ROOM_FILLS[a.room.type] || '#fbfaf9');
-          out.push(`<rect x="${px(corner.x) - 0.6}" y="${py(corner.y) - 0.6}" width="${Math.max(1, ps(corner.w)) + 1.2}" height="${Math.max(1, ps(corner.h)) + 1.2}" fill="${fill}"/>`);
-        }
-      }
-    }
-  }
+  if (!fp.shell) for (const r of openJoints(fp, [inner, wingInnerSrc].filter(Boolean))) clearWall(vt.toViewRect(r), ROOM_FILLS.living, 0.6);
 
   // 6. Optional Vastu 3×3 zone overlay (rotated accurately with true cardinal labels upright!)
   if (showVastuGrid) {
@@ -558,9 +488,9 @@ export function renderFloorPlanSvg(candidate, floorIndex = 0, opts = {}) {
     }
   }
 
-  // 8. Doors, Open Arches & Main/Upper Entrance (skip dashed arch lines across seamlessly merged room seams!)
+  // 8. Doors, Open Arches & Main/Upper Entrance (an open seam has no arch)
   for (const d of fp.connectivity?.doors || []) {
-    if (d.isOpenSeam || (d.kind === 'open_arch' && mergedWallIds.has(d.wallId))) continue;
+    if (d.isOpenSeam || (d.kind === 'open_arch' && openWallIds.has(d.wallId))) continue;
     drawDoor(out, d, px, py, ps, vt, { floorIndex: fp.floorIndex, upperHouseEntryDoorId });
   }
 
@@ -1594,7 +1524,15 @@ function drawUpperFloorTerraceAndShell(out, enclosedRooms, terraceRooms, vInner,
 
   // C. Thin 6" light-slate parapet rail strictly along exposed outer open-sky edges of Open Terrace!
   const parapetFt = 0.28; // ~4 px crisp open-deck railing, visibly much lighter than 9" house wall!
+  const decks = [...allDeck, ...(ctx.vPassage || [])];
+  const isDeck = (x, y) => decks.some((d) => x > d.x && x < d.x + d.w && y > d.y && y < d.y + d.h);
   const drawParapet = (x, y, w, h) => {
+    // A railing guards an edge: with terrace on both sides there is nothing to guard.
+    const reach = 1;
+    const isInside = [0.1, 0.5, 0.9].every((t) => (w >= h
+      ? isDeck(x + w * t, y - reach) && isDeck(x + w * t, y + h + reach)
+      : isDeck(x - reach, y + h * t) && isDeck(x + w + reach, y + h * t)));
+    if (isInside) return;
     out.push(`<rect class="terrace-parapet" x="${px(x)}" y="${py(y)}" width="${Math.max(2.5, ps(w))}" height="${Math.max(2.5, ps(h))}" fill="#d9d6d3" stroke="#7d7772" stroke-width="0.9"/>`);
   };
   const passage = ctx.vPassage || [];
