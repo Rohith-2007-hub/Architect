@@ -225,13 +225,16 @@ for (const facing of FACINGS) {
 const corridors = (o) => o.candidate.floors.flatMap((f) => f.rooms.filter((r) => r.type === 'passage' && r.name !== 'Lobby' && Math.max(r.w, r.h) > 11));
 for (const facing of FACINGS) {
   test(`the hall lies between the rooms, without a corridor, on a ${facing} road`, () => {
-    for (const [category, w, l, floors] of [['individual', 30, 50, 'G'], ['individual', 30, 50, 'G+1'], ['individual', 40, 60, 'G+1'], ['duplex', 30, 60, 'G+1'], ['duplex', 40, 60, 'G+1'], ['rental', 30, 50, 'G+1']]) {
+    for (const [category, w, l, floors] of [['individual', 30, 50, 'G'], ['individual', 30, 50, 'G+1'], ['individual', 40, 60, 'G+1'], ['duplex', 30, 60, 'G+1'], ['duplex', 40, 60, 'G+1'], ['rental', 30, 50, 'G+1'], ['rental', 40, 60, 'G+1']]) {
       const label = `${category} ${w}×${l} ${floors} ${facing}`;
       const plan = planHouse(ask(category, w, l, floors, null, { car: true, facing }));
       assert.ok(plan.ok, label);
       for (const o of plan.options) {
         checkOption(o, plan.brief, label);
         assert.deepEqual(corridors(o), [], `${label}: a corridor`);
+        // No upper floor stands on columns over empty ground.
+        const [below, ...above] = o.candidate.floors.map((_, f) => boxOf(o.design.rooms.filter((r) => !['car', 'bike', 'open_terrace'].includes(r.type) && (r.floor === f || (r.type === 'stairs' && o.design.stairs === 'inside')) && (r.type !== 'stairs' || o.design.stairs === 'inside')).flatMap((r) => r.pts)));
+        for (const b of above) assert.ok(b.w * b.h - overlapArea(b, below) < 35, `${label}: ${Math.round(b.w * b.h - overlapArea(b, below))} sq ft stand over empty ground`);
         assert.deepEqual(o.facts.vastu, [], label);
       }
     }
